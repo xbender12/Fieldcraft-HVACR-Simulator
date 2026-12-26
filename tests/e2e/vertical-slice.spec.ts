@@ -1,0 +1,3425 @@
+import { test, expect, Page } from '@playwright/test';
+import {
+  CARRIER_PROTECTED_ZONES,
+  validateLayoutClearance,
+  YARD_LAYOUT_SPECS
+} from '../../apps/web/src/render/environments/yardLayout.js';
+import {
+  KITCHEN_LAYOUT_SPECS,
+  PITCO_PROTECTED_ZONES,
+  validateKitchenLayoutClearance
+} from '../../apps/web/src/render/environments/kitchenLayout.js';
+
+interface SimDebugStats {
+  sceneMode: 'menu' | 'play';
+  controlMode: 'walk' | 'work';
+  crouched: boolean;
+  pointerLocked: boolean;
+  playerPos: [number, number, number];
+  cameraTarget?: [number, number, number];
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  fps: number;
+  graphicsQuality?: string;
+  resolvedPreset?: 'potato' | 'performance' | 'balanced' | 'max';
+  contextLost: boolean;
+}
+
+interface SimDebugBridge {
+  getStats: () => SimDebugStats;
+  getSceneMode: () => 'menu' | 'play';
+  getSnapshot: () => any;
+  setCameraPreset: (preset: string) => void;
+  enterWorkMode: (preset?: string) => void;
+  enterWalkMode: () => void;
+  setGraphicsQuality?: (q: string) => void;
+  setMouseSensitivity?: (s: number) => void;
+  stepSim: (dtMs: number) => void;
+  triggerContextLoss: () => void;
+  sendCommand: (cmd: Record<string, unknown>) => void;
+  startCareer: () => void;
+  loadTicketById: (ticketId: string, mode?: 'career' | 'sandbox') => boolean | void;
+  getInvoice: () => any;
+  getCareerProfile?: () => any;
+  getDebriefQuestions?: () => Array<{ id: string; conceptId: string; authoritativeCitation: string }>;
+  getToolDeployState?: () => {
+    meterDeployed: boolean;
+    manifoldDeployed: boolean;
+    meterVisible: boolean;
+    manifoldVisible: boolean;
+    bagVisible: boolean;
+    bagRingVisible: boolean;
+  };
+  getBagToolsVisibility?: () => {
+    bagPlaced: boolean;
+    bagOpen: boolean;
+    tools: Array<{ id: string; visible: boolean; clickable: boolean }>;
+  };
+  getSessionPhotos?: () => Array<{ id: string; dataUrl: string; timestamp: string; zoneLabel: string }>;
+  getAppVersion: () => string;
+  getAudioDiagnostics: () => Record<string, unknown> | null;
+  getHighlightState?: () => {
+    kind: 'none' | 'macro' | 'micro';
+    targetId: string | null;
+    targetIds?: string[];
+    batchCount?: number;
+    label: string | null;
+    macroBeaconVisible: boolean;
+    microOverlayVisible: boolean;
+    microActive: boolean;
+    directEmissiveActive?: boolean;
+    directEmissiveIntensity?: number;
+    toolGlowVisible?: boolean;
+    onScreen: boolean;
+    offScreenPreset: string | null;
+    color: string;
+    brightness: number;
+  };
+  projectTargetToScreen?: (targetId: string) => { x: number; y: number; visible: boolean } | null;
+  probeRaycastAtScreen?: (clientX: number, clientY: number) => Record<string, unknown> | null;
+  probeGlbFallback?: (url: string) => Promise<{ url: string; socketCount: number } | null>;
+  getGlbHeroStatus?: () => {
+    loadedCount: number;
+    totalExpected: number;
+    contactorLoaded: boolean;
+    capLoaded: boolean;
+    disconnectLoaded: boolean;
+    compLoaded: boolean;
+    valvesLoaded: boolean;
+    shellLoaded: boolean;
+    plungerFound: boolean;
+    socketCount: number;
+  };
+  getLoadedGlbSummary?: () => {
+    applianceCount: number;
+    toolCount: number;
+    propCount: number;
+    pitcoCount?: number;
+    kitchenCount?: number;
+    yardCount?: number;
+    totalLoaded: number;
+    totalExpected: number;
+  };
+  setEnvironment?: (env: Record<string, unknown>) => Record<string, unknown>;
+  getEnvironmentState?: () => Record<string, unknown>;
+  setVisualSeed?: (seed: string | number, options?: { isOnboarding?: boolean; careerTier?: number }) => any;
+  getJobsiteVariation?: () => any;
+  getManifoldVisualMode?: () => {
+    isProDigital: boolean;
+    analogBodyVisible: boolean;
+    digitalBodyVisible: boolean;
+  };
+}
+
+declare global {
+  interface Window {
+    __SIM_DEBUG__?: SimDebugBridge;
+  }
+}
+
+function attachErrorCollectors(page: Page) {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message || String(err));
+  });
+
+  return { consoleErrors, pageErrors };
+}
+
+async function waitForSimReady(page: Page) {
+  await page.waitForFunction(
+    () => Boolean(window.__SIM_DEBUG__ && window.__SIM_DEBUG__.getStats && window.__SIM_DEBUG__.getSnapshot()),
+    undefined,
+    { timeout: 20_000 }
+  );
+}
+
+async function waitForPlayReady(page: Page) {
+  await page.waitForFunction(
+    () => {
+      const dbg = window.__SIM_DEBUG__;
+      if (!dbg) return false;
+      const stats = dbg.getStats();
+      return stats.sceneMode === 'play' && stats.drawCalls > 0;
+    },
+    undefined,
+    { timeout: 20_000 }
+  );
+  // Wait for loading overlay fade-out if present
+  await page.waitForTimeout(350);
+}
+
+async function sendAndStep(page: Page, cmd: Record<string, unknown>, stepMs = 150) {
+  await page.evaluate(
+    ({ c, ms }) => {
+      const dbg = window.__SIM_DEBUG__;
+      if (!dbg) throw new Error('window.__SIM_DEBUG__ missing');
+      dbg.sendCommand(c);
+      if (ms > 0) dbg.stepSim(ms);
+    },
+    { c: cmd, ms: stepMs }
+  );
+  await page.waitForTimeout(120);
+}
+
+async function assertElementInViewport(
+  locator: ReturnType<Page['locator']>,
+  viewportWidth: number,
+  viewportHeight: number,
+  label: string
+) {
+  await expect(locator, `${label} should be visible`).toBeVisible();
+  const box = await locator.boundingBox();
+  expect(box, `${label} should have a bounding box`).not.toBeNull();
+  expect(box!.width, `${label} width > 0`).toBeGreaterThan(0);
+  expect(box!.height, `${label} height > 0`).toBeGreaterThan(0);
+  expect(box!.x, `${label} left >= 0`).toBeGreaterThanOrEqual(0);
+  expect(box!.y, `${label} top >= 0`).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width, `${label} right <= ${viewportWidth}`).toBeLessThanOrEqual(viewportWidth);
+  expect(box!.y + box!.height, `${label} bottom <= ${viewportHeight}`).toBeLessThanOrEqual(viewportHeight);
+}
+
+async function assertFullHudInsideViewport(
+  page: Page,
+  viewportWidth: number,
+  viewportHeight: number,
+  viewLabel: string
+) {
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(scrollWidth, `${viewLabel}: no horizontal overflow`).toBeLessThanOrEqual(viewportWidth + 1);
+
+  const camRail = page.locator('.cam-rail');
+  const walkBtn = camRail.locator('button', { hasText: /^Walk(\s*\[Q\])?$/ }).first();
+  if (viewportWidth >= 768) {
+    await assertElementInViewport(walkBtn, viewportWidth, viewportHeight, `${viewLabel} cam-rail Walk`);
+  } else {
+    // Desktop FPS Walk toggle is intentionally hidden on mobile (<768px) tap-to-focus OrbitControls
+    await expect(walkBtn, `${viewLabel} cam-rail Walk attached`).toBeAttached();
+  }
+  for (const btnText of ['Unit', 'Bag', 'Disc', 'Elec Bay', 'Meter', 'Valves', 'Gauges', 'Comp', 'Fan']) {
+    await assertElementInViewport(
+      camRail.getByRole('button', { name: btnText, exact: true }),
+      viewportWidth,
+      viewportHeight,
+      `${viewLabel} cam-rail ${btnText}`
+    );
+  }
+
+  const topRight = page.locator('.hud-top-right');
+  await assertElementInViewport(
+    topRight.locator('button', { hasText: /^[14]×$/ }).first(),
+    viewportWidth,
+    viewportHeight,
+    `${viewLabel} hud-top-right timeLapse`
+  );
+  for (const btnText of ['X-Ray', 'FLIR', 'CVD', '⚙']) {
+    await assertElementInViewport(
+      topRight.getByRole('button', { name: btnText, exact: true }),
+      viewportWidth,
+      viewportHeight,
+      `${viewLabel} hud-top-right ${btnText}`
+    );
+  }
+
+  // TutorialCoach card or minimized pill
+  await assertElementInViewport(
+    page.locator('.tutorial-coach, .tutorial-pill').first(),
+    viewportWidth,
+    viewportHeight,
+    `${viewLabel} TutorialCoach`
+  );
+
+  // Bottom Tool Dock
+  const dock = page.locator('.bag-controls');
+  await assertElementInViewport(
+    dock.locator('button', { hasText: /^(SET BAG \[B\]|\[BAG\]|\[UNIT\])$/ }).first(),
+    viewportWidth,
+    viewportHeight,
+    `${viewLabel} tool-dock Bag`
+  );
+  for (const btnText of ['1: Driver', '2: Meter', '3: Gauges', '4: Soap', 'T: Tablet']) {
+    await assertElementInViewport(
+      dock.getByRole('button', { name: btnText, exact: true }),
+      viewportWidth,
+      viewportHeight,
+      `${viewLabel} tool-dock ${btnText}`
+    );
+  }
+}
+
+test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural Environments & Fryer Academy E2E Suite', () => {
+  test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // Assert v0.11.0 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.0');
+    const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
+    expect(appVersion).toBe('0.11.0');
+
+    // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
+    const glbProbe = await page.evaluate(
+      () => window.__SIM_DEBUG__?.probeGlbFallback?.('/models/nonexistent_fallback_test.glb') ?? 'MISSING_HOOK'
+    );
+    expect(glbProbe).toBeNull();
+
+    // Start Career and wait for Play scene
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Confirm all 12 modular Blender GLBs loaded via ModelRegistry with plunger + SOCK_* empties
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getGlbHeroStatus?.()), { timeout: 15_000 })
+      .toMatchObject({
+        loadedCount: 12,
+        totalExpected: 12,
+        contactorLoaded: true,
+        capLoaded: true,
+        disconnectLoaded: true,
+        compLoaded: true,
+        valvesLoaded: true,
+        shellLoaded: true,
+        plungerFound: true
+      });
+    const glbHero = await page.evaluate(() => window.__SIM_DEBUG__?.getGlbHeroStatus?.());
+    expect(glbHero?.socketCount ?? 0).toBeGreaterThanOrEqual(20);
+
+    // Confirm all 21/21 Carrier + shared tool/prop GLBs + 5 modular yard GLBs loaded (Pitco + Kitchen 7 GLBs lazy-load on Pitco switch)
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()), { timeout: 15_000 })
+      .toMatchObject({
+        applianceCount: 12,
+        toolCount: 5,
+        propCount: 4,
+        yardCount: 5,
+        totalLoaded: 21,
+        totalExpected: 28
+      });
+
+    // Confirm deterministic seeded RNG jobsite variation updates cleanly
+    const varA1 = await page.evaluate(() => window.__SIM_DEBUG__?.setVisualSeed?.('TEST-SEED-A', { isOnboarding: false, careerTier: 2 }));
+    const varB = await page.evaluate(() => window.__SIM_DEBUG__?.setVisualSeed?.('TEST-SEED-B', { isOnboarding: false, careerTier: 2 }));
+    const varA2 = await page.evaluate(() => window.__SIM_DEBUG__?.setVisualSeed?.('TEST-SEED-A', { isOnboarding: false, careerTier: 2 }));
+    expect(varA1).toEqual(varA2);
+    expect(varA1.seedHash).not.toBe(varB.seedHash);
+
+    // Load OB-03 (contains ac_pitted_contactor + ac_weak_cap_18)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-03'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-03',
+      undefined,
+      { timeout: 15_000 }
+    );
+    await page.waitForTimeout(350);
+
+    // Confirm both target faults are active (inject if somehow absent)
+    const initialFaults: string[] = await page.evaluate(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.activeFaultIds ?? []
+    );
+    expect(initialFaults).toContain('ac_pitted_contactor');
+    expect(initialFaults).toContain('ac_weak_cap_18');
+
+    // 1. Set bag -> unzip -> equip 5/16" nut driver -> remove 4 elec screws -> lift panel
+    await sendAndStep(page, { type: 'PLACE_BAG' });
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: true });
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' });
+    for (const screwId of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId }, 50);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true });
+
+    // Verify pitted contactor live voltage drop across L1 <-> T1 BEFORE disconnecting power
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 50);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'T1' }, 200);
+    const pittedCheck = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        panelRemoved: snap?.workspace?.elecPanelRemoved,
+        contactorDropVac: snap?.electrical?.contactorDropVac,
+        meterValue: snap?.electrical?.meterReading?.value
+      };
+    });
+    expect(pittedCheck.panelRemoved).toBe(true);
+    expect(pittedCheck.contactorDropVac).toBeGreaterThan(15);
+    expect(pittedCheck.meterValue).toBeGreaterThan(15);
+
+    // Snap Before Wiring Photo (completes OB-03 wiring_photo_snapped step)
+    await page.getByRole('button', { name: 'Photo [P]' }).click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() =>
+          window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps?.includes('wiring_photo_snapped')
+        )
+      )
+      .toBe(true);
+
+    // 2. Open disconnect door -> pull 60A disconnect -> apply LOTO
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 50);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 150);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 100);
+
+    // 3. Execute NFPA 70E Live-Dead-Live: DL1<->DL2 (live) -> L1<->L2 (dead) -> DL1<->DL2 (live)
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 50);
+    await sendAndStep(
+      page,
+      { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' },
+      150
+    );
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.liveDeadLive?.testedKnownLiveBefore))
+      .toBe(true);
+
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 150);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.liveDeadLive?.testedTargetDead))
+      .toBe(true);
+
+    await sendAndStep(
+      page,
+      { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' },
+      150
+    );
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.liveDeadLive?.verified))
+      .toBe(true);
+
+    // 4. Bleed cap & isolate HERM wire -> verify weak ~18 uF reading
+    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true }, 100);
+    await sendAndStep(page, { type: 'SET_WIRE_STATE', wireId: 'W_HERM_COMPS', status: 'detached' }, 100);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'CAP_UF' }, 50);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'CAP_HERM', blackNode: 'CAP_C' }, 150);
+
+    const capReading = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        storedVolts: snap?.electrical?.capStoredVolts,
+        mode: snap?.electrical?.meterReading?.mode,
+        value: snap?.electrical?.meterReading?.value,
+        unit: snap?.electrical?.meterReading?.unit
+      };
+    });
+    expect(capReading.storedVolts).toBe(0);
+    expect(capReading.mode).toBe('CAP_UF');
+    expect(capReading.value).toBeGreaterThan(15);
+    expect(capReading.value).toBeLessThan(21);
+
+    // 5. Swap weak capacitor and pitted contactor
+    await sendAndStep(page, { type: 'REPLACE_PART', part: 'cap_dual' }, 100);
+    await sendAndStep(page, { type: 'REPLACE_PART', part: 'contactor' }, 100);
+
+    // 6. Reseat HERM wire, clear probes, reinstall cover & all 4 screws
+    await sendAndStep(page, { type: 'SET_WIRE_STATE', wireId: 'W_HERM_COMPS', status: 'seated' }, 100);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: null, blackNode: null }, 50);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 100);
+    for (const screwId of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId }, 50);
+    }
+
+    // 7. Remove LOTO, restore 60A disconnect, close disconnect door, repack bag
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 100);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 150);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 50);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 50);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: false }, 50);
+
+    // Step simulation and verify healthy repaired run state
+    await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(1000));
+    await page.waitForTimeout(250);
+
+    const postRepair = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        activeFaults: snap?.activeFaultIds ?? [],
+        compRunning: snap?.electrical?.compRunning,
+        fanRunning: snap?.electrical?.fanRunning,
+        contactorDropVac: snap?.electrical?.contactorDropVac,
+        capHermUf: snap?.electrical?.capHermUf,
+        elecPanelRemoved: snap?.workspace?.elecPanelRemoved,
+        trayScrewCount: snap?.workspace?.trayScrewCount
+      };
+    });
+    expect(postRepair.activeFaults).toEqual([]);
+    expect(postRepair.compRunning).toBe(true);
+    expect(postRepair.fanRunning).toBe(true);
+    expect(postRepair.contactorDropVac).toBeLessThan(1.0);
+    expect(postRepair.capHermUf).toBe(45);
+    expect(postRepair.elecPanelRemoved).toBe(false);
+    expect(postRepair.trayScrewCount).toBe(0);
+
+    // 8. Submit diagnosis and assert clean non-blocked invoice
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 100);
+    await expect
+      .poll(async () => page.evaluate(() => Boolean(window.__SIM_DEBUG__?.getInvoice?.())))
+      .toBe(true);
+
+    const invoice = await page.evaluate(() => window.__SIM_DEBUG__?.getInvoice?.());
+    expect(invoice).toBeTruthy();
+    expect(invoice.integrityBlocked).toBe(false);
+    expect(invoice.remainingFaults).toEqual([]);
+    expect(invoice.safetyBonusUsd).toBeGreaterThan(0);
+    expect(invoice.totalPayoutUsd).toBeGreaterThan(0);
+
+    // 9. Assert WebGL budgets and zero errors
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats).toBeTruthy();
+    expect(stats!.drawCalls).toBeLessThanOrEqual(45);
+    expect(stats!.triangles).toBeLessThanOrEqual(25000);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 2 — WEBGL_lose_context Recovery', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Trigger simulated webglcontextlost
+    await page.evaluate(() => window.__SIM_DEBUG__?.triggerContextLoss?.());
+
+    // Wait ~1.5s for visibility-aware rebuild (1000ms timer in SceneManager)
+    await page.waitForTimeout(1600);
+
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.contextLost), {
+        timeout: 6000
+      })
+      .toBe(false);
+
+    // Wait a couple animation frames after rebuild and check renderer & canvas health
+    await page.waitForTimeout(300);
+    const recovery = await page.evaluate(() => {
+      const stats = window.__SIM_DEBUG__?.getStats?.();
+      const canvas = document.querySelector('canvas');
+      return {
+        stats,
+        hasCanvas: Boolean(canvas),
+        canvasWidth: canvas?.width ?? 0,
+        canvasHeight: canvas?.height ?? 0
+      };
+    });
+
+    expect(recovery.hasCanvas).toBe(true);
+    expect(recovery.canvasWidth).toBeGreaterThan(0);
+    expect(recovery.canvasHeight).toBeGreaterThan(0);
+    expect(recovery.stats?.contextLost).toBe(false);
+    expect(recovery.stats?.drawCalls).toBeGreaterThan(0);
+    expect(recovery.stats?.drawCalls).toBeLessThanOrEqual(45);
+    expect(recovery.stats?.triangles).toBeLessThanOrEqual(25000);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 3 — Zero Soft-Locks across OB-01..OB-04 & LAB-01..LAB-04 + Equipment Audio Bus', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    const ticketIds = [
+      'OB-01',
+      'OB-02',
+      'OB-03',
+      'OB-04',
+      'LAB-01',
+      'LAB-02',
+      'LAB-03',
+      'LAB-04'
+    ];
+
+    for (const ticketId of ticketIds) {
+      await page.evaluate((id) => window.__SIM_DEBUG__?.loadTicketById?.(id), ticketId);
+      await page.waitForFunction(
+        (id) => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === id,
+        ticketId,
+        { timeout: 12_000 }
+      );
+
+      await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(1000));
+      await page.waitForTimeout(180);
+
+      // Wait 1–2 frames past the single dirty shadow-map rebuild pass triggered on ticket load
+      await expect
+        .poll(async () => page.evaluate(() => {
+          const st = window.__SIM_DEBUG__?.getStats?.();
+          return Boolean(st && st.drawCalls <= 45 && st.triangles <= 25000);
+        }), { timeout: 5_000 })
+        .toBe(true);
+
+      const result = await page.evaluate(() => {
+        const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+        const stats = window.__SIM_DEBUG__?.getStats?.();
+        const voltages = Object.values(snap?.electrical?.nodeVoltagesToGnd ?? {}) as number[];
+        const nanNodes = Object.entries(snap?.electrical?.nodeVoltagesToGnd ?? {})
+          .filter(([, v]) => !Number.isFinite(v as number))
+          .map(([k]) => k);
+        return {
+          ticketId: snap?.ticket?.ticketId ?? null,
+          voltageCount: voltages.length,
+          nanNodes,
+          suctionFinite: Number.isFinite(snap?.thermo?.suctionPsig),
+          liquidFinite: Number.isFinite(snap?.thermo?.liquidPsig),
+          drawCalls: stats?.drawCalls ?? 999,
+          triangles: stats?.triangles ?? 999999
+        };
+      });
+
+      expect(result.ticketId).toBe(ticketId);
+      expect(result.voltageCount).toBeGreaterThan(0);
+      expect(result.nanNodes).toEqual([]);
+      expect(result.suctionFinite).toBe(true);
+      expect(result.liquidFinite).toBe(true);
+      expect(result.drawCalls).toBeLessThanOrEqual(45);
+      expect(result.triangles).toBeLessThanOrEqual(25000);
+    }
+
+    // Open Settings and verify "Unit / Fan Noise" slider & mute toggle work and persist across reload
+    await page.locator('button[title="Settings (Esc)"]').click();
+    const modal = page.locator('.settings-shell');
+    await expect(modal).toBeVisible();
+
+    const equipRow = modal.locator('.setting-row', { hasText: /Unit \/ Fan Noise/i }).first();
+    await expect(equipRow).toBeVisible();
+
+    const equipSlider = equipRow.locator('input[type="range"]');
+    await equipSlider.fill('65');
+    await equipSlider.dispatchEvent('input');
+    await expect(equipRow.locator('.setting-pct')).toContainText('65%');
+
+    // Toggle quick-mute for Unit / Fan Noise
+    const equipMuteBtn = equipRow.locator('button').first();
+    await expect(equipMuteBtn).toBeVisible();
+    await expect(equipMuteBtn).toHaveText('On');
+    await equipMuteBtn.click();
+    await expect(equipMuteBtn).toHaveText('Mute');
+    await expect(equipRow.locator('.setting-pct')).toContainText('0%');
+
+    // Check audio diagnostics expose equipment bus state
+    const audioDiag = await page.evaluate(() => window.__SIM_DEBUG__?.getAudioDiagnostics?.() ?? null);
+    expect(audioDiag).toBeTruthy();
+    expect(audioDiag?.equipmentMuted).toBe(true);
+    expect(Number(audioDiag?.equipmentVolume)).toBeCloseTo(0.65, 2);
+
+    // Reload page and confirm persistence in Settings
+    await page.reload();
+    await waitForSimReady(page);
+    await page.locator('.menu-btn', { hasText: 'Settings' }).click();
+    const reloadedModal = page.locator('.settings-shell');
+    await expect(reloadedModal).toBeVisible();
+
+    const reloadedEquipRow = reloadedModal.locator('.setting-row', { hasText: /Unit \/ Fan Noise/i }).first();
+    await expect(reloadedEquipRow).toBeVisible();
+    await expect(reloadedEquipRow.locator('input[type="range"]')).toHaveValue('65');
+    await expect(reloadedEquipRow.locator('button').first()).toHaveText('Mute');
+    await expect(reloadedEquipRow.locator('.setting-pct')).toContainText('0%');
+
+    // Unmute and confirm 65% restores cleanly
+    await reloadedEquipRow.locator('button').first().click();
+    await expect(reloadedEquipRow.locator('button').first()).toHaveText('On');
+    await expect(reloadedEquipRow.locator('.setting-pct')).toContainText('65%');
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 4 — v0.9.5 Work Mode WASD Pan, 4-Tier Graphics Presets, Full HUD Bounds & Wind Audio Bus', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Load OB-01 so TutorialCoach is active for HUD bounds checks and disconnect/fan controls are live
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01',
+      undefined,
+      { timeout: 12_000 }
+    );
+    await page.waitForTimeout(300);
+
+    // -------------------------------------------------------------------------
+    // 1. Work Mode W/S/A/D Pan + Safe Bounding-Box Clamping
+    // -------------------------------------------------------------------------
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('electrical'));
+    // Wait for smooth camera transition to settle
+    await page.waitForTimeout(750);
+
+    const readCamTarget = async (): Promise<[number, number, number]> => {
+      const target = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? null);
+      expect(Array.isArray(target) && target.length === 3, 'cameraTarget must be [x,y,z]').toBe(true);
+      return target as [number, number, number];
+    };
+
+    const baseTarget = await readCamTarget();
+    expect(Number.isFinite(baseTarget[0]) && Number.isFinite(baseTarget[1]) && Number.isFinite(baseTarget[2])).toBe(true);
+
+    // W pans cameraTarget UP (+Y)
+    await page.keyboard.down('KeyW');
+    await page.waitForTimeout(260);
+    await page.keyboard.up('KeyW');
+    await page.waitForTimeout(80);
+    const afterW = await readCamTarget();
+    expect(afterW[1], 'KeyW should pan cameraTarget up (+Y)').toBeGreaterThan(baseTarget[1] + 0.015);
+
+    // S pans cameraTarget DOWN (-Y)
+    await page.keyboard.down('KeyS');
+    await page.waitForTimeout(420);
+    await page.keyboard.up('KeyS');
+    await page.waitForTimeout(80);
+    const afterS = await readCamTarget();
+    expect(afterS[1], 'KeyS should pan cameraTarget down (-Y)').toBeLessThan(afterW[1] - 0.02);
+
+    // D pans cameraTarget screen-space RIGHT (+X in electrical view)
+    await page.keyboard.down('KeyD');
+    await page.waitForTimeout(260);
+    await page.keyboard.up('KeyD');
+    await page.waitForTimeout(80);
+    const afterD = await readCamTarget();
+    expect(afterD[0], 'KeyD should pan cameraTarget right (+X)').toBeGreaterThan(afterS[0] + 0.015);
+
+    // A pans cameraTarget screen-space LEFT (-X in electrical view)
+    await page.keyboard.down('KeyA');
+    await page.waitForTimeout(420);
+    await page.keyboard.up('KeyA');
+    await page.waitForTimeout(80);
+    const afterA = await readCamTarget();
+    expect(afterA[0], 'KeyA should pan cameraTarget left (-X)').toBeLessThan(afterD[0] - 0.02);
+
+    // Hold W and D long enough to hit clamp bounds and verify safe bounding box
+    await page.keyboard.down('KeyW');
+    await page.keyboard.down('KeyD');
+    await page.waitForTimeout(1600);
+    await page.keyboard.up('KeyW');
+    await page.keyboard.up('KeyD');
+    await page.waitForTimeout(80);
+    const clampedHigh = await readCamTarget();
+    expect(clampedHigh[1], 'cameraTarget Y clamped <= 1.55').toBeLessThanOrEqual(1.56);
+    expect(clampedHigh[1], 'cameraTarget Y clamped >= 0.05').toBeGreaterThanOrEqual(0.04);
+    expect(clampedHigh[0], 'cameraTarget X clamped <= 1.8').toBeLessThanOrEqual(1.81);
+    expect(clampedHigh[0], 'cameraTarget X clamped >= -1.6').toBeGreaterThanOrEqual(-1.61);
+    expect(clampedHigh[2], 'cameraTarget Z clamped <= 1.6').toBeLessThanOrEqual(1.61);
+    expect(clampedHigh[2], 'cameraTarget Z clamped >= -0.9').toBeGreaterThanOrEqual(-0.91);
+
+    // -------------------------------------------------------------------------
+    // 2. 4-Tier Graphics Preset Switching (Potato / Performance / Balanced / Max)
+    // -------------------------------------------------------------------------
+    await page.locator('button[title="Settings (Esc)"]').click();
+    const modal = page.locator('.settings-shell');
+    await expect(modal).toBeVisible();
+    await modal.locator('.settings-nav-btn', { hasText: 'Graphics & LOD' }).click();
+
+    const tiers: Array<{ label: string; resolved: 'potato' | 'performance' | 'balanced' | 'max' }> = [
+      { label: 'Potato', resolved: 'potato' },
+      { label: 'Performance', resolved: 'performance' },
+      { label: 'Balanced', resolved: 'balanced' },
+      { label: 'Max', resolved: 'max' }
+    ];
+
+    for (const tier of tiers) {
+      await modal.getByRole('button', { name: tier.label, exact: true }).click();
+      await expect
+        .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.resolvedPreset), {
+          timeout: 6000
+        })
+        .toBe(tier.resolved);
+      await page.waitForTimeout(150);
+
+      if (tier.resolved === 'performance') {
+        // Wait 1–2 frames past the initial shadow-map rebuild pass triggered when switching Potato -> Performance
+        await expect
+          .poll(async () => page.evaluate(() => {
+            const st = window.__SIM_DEBUG__?.getStats?.();
+            return Boolean(st && st.drawCalls <= 45 && st.triangles <= 25000);
+          }), { timeout: 5_000 })
+          .toBe(true);
+        const perfStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+        expect(perfStats?.drawCalls ?? 999, 'Performance preset drawCalls <= 45').toBeLessThanOrEqual(45);
+        expect(perfStats?.triangles ?? 999999, 'Performance preset triangles <= 25000').toBeLessThanOrEqual(25000);
+      }
+    }
+
+    // Close Settings back to gameplay
+    await modal.getByRole('button', { name: 'Resume (Esc)', exact: true }).click();
+    await expect(modal).toBeHidden();
+
+    // -------------------------------------------------------------------------
+    // 3. Full HUD Presence & Strict Viewport Bounds in Disc & Elec Bay
+    //    (BOTH 1280×800 Desktop AND 390×844 Mobile)
+    // -------------------------------------------------------------------------
+    // Desktop 1280×800
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(250);
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Disc', exact: true }).click();
+    await page.waitForTimeout(300);
+    await assertFullHudInsideViewport(page, 1280, 800, 'Desktop 1280x800 Disc');
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true }).click();
+    await page.waitForTimeout(300);
+    await assertFullHudInsideViewport(page, 1280, 800, 'Desktop 1280x800 Elec Bay');
+
+    // Mobile 390×844
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(350);
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Disc', exact: true }).click();
+    await page.waitForTimeout(300);
+    await assertFullHudInsideViewport(page, 390, 844, 'Mobile 390x844 Disc');
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true }).click();
+    await page.waitForTimeout(300);
+    await assertFullHudInsideViewport(page, 390, 844, 'Mobile 390x844 Elec Bay');
+
+    // Restore desktop viewport for Wind Audio checks
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(250);
+
+    // -------------------------------------------------------------------------
+    // 4. Wind / Outdoor Breeze Control, Persistence & Zero Leak
+    // -------------------------------------------------------------------------
+    const initialAudio = await page.evaluate(() => window.__SIM_DEBUG__?.getAudioDiagnostics?.() ?? null);
+    expect(initialAudio).toBeTruthy();
+    expect(Number(initialAudio?.windVolume)).toBeCloseTo(0.15, 2);
+    expect(initialAudio?.windMuted).toBe(false);
+
+    // Open Settings and verify default 15%, adjust to 40%, toggle quick-mute
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await expect(modal).toBeVisible();
+
+    const windRow = modal.locator('.setting-row', { hasText: /Wind \/ Outdoor Breeze/i }).first();
+    await expect(windRow).toBeVisible();
+    const windSlider = windRow.locator('input[type="range"]');
+    await expect(windSlider).toHaveValue('15');
+    await expect(windRow.locator('.setting-pct')).toContainText('15%');
+
+    await windSlider.fill('40');
+    await windSlider.dispatchEvent('input');
+    await expect(windRow.locator('.setting-pct')).toContainText('40%');
+
+    const windMuteBtn = windRow.locator('button').first();
+    await expect(windMuteBtn).toHaveText('On');
+    await windMuteBtn.click();
+    await expect(windMuteBtn).toHaveText('Mute');
+    await expect(windRow.locator('.setting-pct')).toContainText('0%');
+
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getAudioDiagnostics?.() ?? null))
+      .toMatchObject({ windMuted: true, liveWindGain: 0 });
+    const mutedDiag = await page.evaluate(() => window.__SIM_DEBUG__?.getAudioDiagnostics?.() ?? null);
+    expect(mutedDiag).toBeTruthy();
+    expect(mutedDiag?.windMuted).toBe(true);
+    expect(Number(mutedDiag?.windVolume)).toBeCloseTo(0.4, 2);
+    expect(Number(mutedDiag?.liveWindGain)).toBe(0);
+
+    // Reload and confirm Wind volume & mute state persist
+    await page.reload();
+    await waitForSimReady(page);
+    await page.locator('.menu-btn', { hasText: 'Settings' }).click();
+    const reloadedModal = page.locator('.settings-shell');
+    await expect(reloadedModal).toBeVisible();
+
+    const reloadedWindRow = reloadedModal.locator('.setting-row', { hasText: /Wind \/ Outdoor Breeze/i }).first();
+    await expect(reloadedWindRow).toBeVisible();
+    await expect(reloadedWindRow.locator('input[type="range"]')).toHaveValue('40');
+    await expect(reloadedWindRow.locator('button').first()).toHaveText('Mute');
+    await expect(reloadedWindRow.locator('.setting-pct')).toContainText('0%');
+
+    // Close Settings, enter Play mode, pull 60A disconnect + keep wind muted, verify liveFanGain === 0 & liveWindGain === 0
+    await reloadedModal.getByRole('button', { name: 'Resume (Esc)', exact: true }).click();
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 50);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 3500);
+    await page.waitForTimeout(250);
+
+    const zeroLeakDiag = await page.evaluate(() => window.__SIM_DEBUG__?.getAudioDiagnostics?.() ?? null);
+    expect(zeroLeakDiag).toBeTruthy();
+    expect(zeroLeakDiag?.windMuted).toBe(true);
+    expect(Number(zeroLeakDiag?.liveFanGain)).toBe(0);
+    expect(Number(zeroLeakDiag?.liveWindGain)).toBe(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 5 — v0.9.6 Click-Through Guard, In-Schematic Mini-Meter, Auto-Advance Probes & Wrong-Mode Alert', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Load OB-01 so all guided steps, LOTO sub-steps & Live-Dead-Live are active
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01',
+      undefined,
+      { timeout: 15_000 }
+    );
+    await page.waitForTimeout(300);
+
+    // 1. Closing Settings / Tablet & immediately clicking canvas in Walk Mode MUST NOT trigger world clicks
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await expect(page.locator('.settings-shell')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.settings-shell')).toBeHidden();
+    // Click canvas center immediately inside cooldown & while unlocked in Walk Mode
+    await page.mouse.click(640, 400);
+    await page.waitForTimeout(220);
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await expect(page.locator('.settings-shell')).toBeHidden();
+
+    // Open Tablet via hotkey, close via Escape, immediately click canvas again -> zero Van Parts / modal popup
+    await page.keyboard.press('t');
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await page.mouse.click(640, 400);
+    await page.waitForTimeout(220);
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // 2. Place bag, equip driver, remove screws, lift cover to advance to Step 4/6 (LOTO) & enable SchematicModal
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 50);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 50);
+    for (const screwId of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId }, 30);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 80);
+
+    // Step 4/6: LOTO substep callouts progress Door -> Pull-Out Handle -> Padlock Hasp
+    const coach = page.locator('.tutorial-coach');
+    await expect(coach).toContainText(/disconnect door/i);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 80);
+    await expect(coach).toContainText(/T-handle/i);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 80);
+    await expect(coach).toContainText(/padlock hasp/i);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 80);
+
+    // 3. Open SchematicModal -> verify Active Objective Strip & Smart Mini-Meter (Pull Out Meter [2] when stowed!)
+    await page.keyboard.press('l');
+    const schModal = page.locator('.schematic-modal-box');
+    await expect(schModal).toBeVisible();
+    await expect(schModal.locator('.schematic-objective-strip')).toBeVisible();
+    await expect(schModal.locator('.mini-meter-dock')).toBeVisible();
+    await expect(schModal.getByRole('button', { name: 'Pull Out Meter [2]', exact: true })).toBeVisible();
+    await expect(schModal.locator('.mini-meter-lcd')).toHaveCount(0);
+    await schModal.getByRole('button', { name: 'Pull Out Meter [2]', exact: true }).click();
+    await expect(schModal.locator('.mini-meter-lcd')).toBeVisible();
+
+    // Wrong-mode dial warning when switched to VAC_200 on 240V Live-Dead-Live
+    await schModal.locator('.mini-mode-btn', { hasText: '200V~' }).click();
+    await expect(schModal.locator('.wrong-mode-banner')).toContainText(/600V~/);
+    await expect(schModal.locator('.mini-mode-btn.mode-target-pulse')).toContainText('600V~');
+
+    // Click 600V~ inside Mini-Meter -> warning clears & live reading syncs
+    await schModal.locator('.mini-mode-btn', { hasText: '600V~' }).click();
+    await expect(schModal.locator('.wrong-mode-banner')).toBeHidden();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading?.mode))
+      .toBe('VAC_600');
+
+    // Clicking CONT updates mode immediately
+    await schModal.locator('.mini-mode-btn', { hasText: 'CONT' }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading?.mode))
+      .toBe('CONT');
+
+    // Return to 600V~ and test RED -> BLK auto-advance by clicking first terminal dot (DL1) in SVG
+    await schModal.locator('.mini-mode-btn', { hasText: '600V~' }).click();
+    await expect(schModal.locator('.mini-lead-btn.active-red')).toBeVisible();
+    await schModal.locator('svg g', { hasText: 'DL1' }).first().click({ force: true });
+    await expect(schModal.locator('.mini-lead-btn.active-blk')).toBeVisible();
+    await expect(schModal.locator('.mini-probe-box.red')).toContainText('DL1');
+
+    // Close SchematicModal via Escape -> Mini-Meter completely vanishes & immediate click doesn't open Van Parts
+    await page.keyboard.press('Escape');
+    await expect(schModal).toBeHidden();
+    await expect(page.locator('.mini-meter-dock')).toBeHidden();
+    await page.mouse.click(640, 400);
+    await page.waitForTimeout(220);
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Check mobile 390x844 SchematicModal stacked layout with zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press('l');
+    await expect(schModal).toBeVisible();
+    const mobOverflow = await schModal.locator('.schematic-modal-body').evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+    expect(mobOverflow, 'Mobile SchematicModal must have zero horizontal overflow').toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(schModal).toBeHidden();
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 6 — v0.9.7 Direct Part-Glow vs Macro Beacon, Settings RGB/Brightness & Off-Screen Cam-Rail Pulse', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01',
+      undefined,
+      { timeout: 15_000 }
+    );
+    await page.waitForTimeout(300);
+
+    // 1. Macro target (bag_ring): floating beacon visible, micro overlay hidden
+    const macroState = await page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.() ?? null);
+    expect(macroState).toBeTruthy();
+    expect(macroState!.kind).toBe('macro');
+    expect(macroState!.targetId).toBe('bag_ring');
+    expect(macroState!.macroBeaconVisible).toBe(true);
+    expect(macroState!.microOverlayVisible).toBe(false);
+
+    // 2. Micro batch target (all 4 cover screws): simultaneous pooled InstancedMesh glow, floating macro beacon HIDDEN
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 50);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 50);
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('electrical'));
+    await page.waitForTimeout(450);
+
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()))
+      .toMatchObject({
+        kind: 'micro',
+        targetId: 'SCREW_ELEC_1',
+        batchCount: 4,
+        macroBeaconVisible: false,
+        microOverlayVisible: true
+      });
+    await expect(page.locator('.target-micro-label')).toContainText('4× 5/16" Screws — Remove');
+
+    // 3. Remove screws & panel -> LOTO substep targets disc_hasp (micro, off-screen from Elec Bay -> Disc button pulses!)
+    for (const screwId of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId }, 30);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 60);
+
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()))
+      .toMatchObject({
+        kind: 'micro',
+        targetId: 'disc_hasp',
+        macroBeaconVisible: false,
+        offScreenPreset: 'disconnect'
+      });
+    await expect(page.locator('.cam-rail button.cam-btn-pulse', { hasText: 'Disc' })).toBeVisible();
+
+    // 4. Customize Glow Color & Brightness in Settings -> updates live & persists across reload
+    await page.locator('button[title="Settings (Esc)"]').click();
+    const modal = page.locator('.settings-shell');
+    await modal.locator('.settings-nav-btn', { hasText: 'Tutorial & Display' }).click();
+    await expect(modal.locator('.glow-controls')).toBeVisible();
+    await modal.locator('.glow-swatch', { hasText: 'Magenta' }).click();
+    const brightSlider = modal.locator('input[aria-label="Highlight glow brightness"]');
+    await brightSlider.fill('155');
+    await brightSlider.dispatchEvent('input');
+    await expect(modal.locator('.glow-hex-readout')).toHaveText('#FF2E93');
+    await expect(modal.locator('.glow-preview-pill')).toBeVisible();
+
+    const liveStyle = await page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.());
+    expect(liveStyle?.color).toBe('#FF2E93');
+    expect(liveStyle?.brightness).toBeCloseTo(1.55, 2);
+
+    await page.reload();
+    await waitForSimReady(page);
+    const persisted = await page.evaluate(() => ({
+      color: localStorage.getItem('hvac_glow_color'),
+      bright: localStorage.getItem('hvac_glow_bright')
+    }));
+    expect(persisted.color).toBe('#FF2E93');
+    expect(Number(persisted.bright)).toBeCloseTo(1.55, 2);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 7 — v0.9.8 Batch Fastener Glow & Real-Click Panel/Screw Reinstallation Round-Trip', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01',
+      undefined,
+      { timeout: 15_000 }
+    );
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 50);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_milwaukee_m12' }, 50);
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('exterior'));
+    await page.waitForTimeout(1100);
+
+    // (a) Confirm all 4 cover screws highlight simultaneously on removal
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()))
+      .toMatchObject({
+        kind: 'micro',
+        batchCount: 4,
+        macroBeaconVisible: false,
+        microOverlayVisible: true
+      });
+    await expect(page.locator('.target-micro-label')).toContainText('4× 5/16" Screws — Remove');
+
+    // (b) Click each of the 4 screws directly on the 3D canvas & confirm batchCount drops 4 -> 3 -> 2 -> 1 -> 0
+    const screwIds = ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4'];
+    for (let i = 0; i < screwIds.length; i++) {
+      const sid = screwIds[i];
+      const pt = await page.evaluate((id) => window.__SIM_DEBUG__?.projectTargetToScreen?.(id) ?? null, sid);
+      expect(pt && pt.visible, `Screw ${sid} should be visible on screen`).toBe(true);
+      await page.mouse.click(pt!.x, pt!.y);
+      await page.waitForTimeout(180);
+      await expect
+        .poll(async () =>
+          page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.elecScrewsRemoved?.length ?? -1)
+        )
+        .toBe(i + 1);
+      await expect
+        .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.batchCount ?? -1))
+        .toBe(i < 3 ? 3 - i : 0);
+    }
+
+    // Lift cover off, finish LOTO & Live-Dead-Live steps so Step 6/6 (panel_reinstalled) is active
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 80);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 60);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 50);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 120);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 120);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 120);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: null, blackNode: null }, 50);
+
+    // (c) Reinstall cover back onto unit
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 120);
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('exterior'));
+    await page.waitForTimeout(1300);
+
+    // (d) Confirm all 4 empty screw holes highlight simultaneously on reinstall
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()))
+      .toMatchObject({
+        kind: 'micro',
+        batchCount: 4,
+        macroBeaconVisible: false,
+        microOverlayVisible: true
+      });
+    await expect(page.locator('.target-micro-label')).toContainText('4× 5/16" Screws — Reinstall');
+
+    // Wrong tool check: clicking empty screw hole while Meter is equipped prompts clearly & doesn't swallow or install
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'meter_klein_mm325' }, 50);
+    const hole1 = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('SCREW_ELEC_1') ?? null);
+    expect(hole1 && hole1.visible).toBe(true);
+    await page.mouse.click(hole1!.x, hole1!.y);
+    await page.waitForTimeout(150);
+    await expect(page.locator('.status-toast')).toContainText(/Nut Driver/i);
+    const stillRemoved = await page.evaluate(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.elecScrewsRemoved?.length ?? -1
+    );
+    expect(stillRemoved).toBe(4);
+
+    // Press 1 to equip Nut Driver, then click all 4 glowing empty holes directly on the 3D canvas!
+    await page.keyboard.press('1');
+    await page.waitForTimeout(150);
+    for (let i = 0; i < screwIds.length; i++) {
+      const sid = screwIds[i];
+      const pt = await page.evaluate((id) => window.__SIM_DEBUG__?.projectTargetToScreen?.(id) ?? null, sid);
+      expect(pt && pt.visible, `Empty hole ${sid} should be visible on screen`).toBe(true);
+      await page.mouse.click(pt!.x, pt!.y);
+      await page.waitForTimeout(180);
+      await expect
+        .poll(async () =>
+          page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.elecScrewsRemoved?.length ?? -1)
+        )
+        .toBe(3 - i);
+    }
+
+    // Wait briefly for reverse arc animations to land & verify clean tray + completed step
+    await page.waitForTimeout(900);
+    const afterReinstall = await page.evaluate(() => {
+      const s = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        elecScrewsRemoved: s?.workspace?.elecScrewsRemoved ?? [],
+        trayScrewCount: s?.workspace?.trayScrewCount ?? -1,
+        completed: s?.completedOnboardingSteps ?? []
+      };
+    });
+    expect(afterReinstall.elecScrewsRemoved).toEqual([]);
+    expect(afterReinstall.trayScrewCount).toBe(0);
+    expect(afterReinstall.completed).toContain('panel_reinstalled');
+
+    // (e) Restore LOTO/disconnect/bag, close ticket cleanly
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 60);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 50);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: false }, 50);
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 100);
+    await expect
+      .poll(async () => page.evaluate(() => Boolean(window.__SIM_DEBUG__?.getInvoice?.())))
+      .toBe(true);
+
+    const inv = await page.evaluate(() => window.__SIM_DEBUG__?.getInvoice?.());
+    expect(inv.integrityBlocked).toBe(false);
+    expect(inv.remainingFaults).toEqual([]);
+
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats!.drawCalls).toBeLessThanOrEqual(45);
+    expect(stats!.triangles).toBeLessThanOrEqual(25000);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 8 — v0.9.13 Bag Ring Interior Click, Analog/Digital Manifold Separation & <=45 DC Budget', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()?.totalLoaded ?? 0), { timeout: 15_000 })
+      .toBe(21);
+
+    // 1. Wait for initial LoadingScreen fade-out, verify Walk DC <= 45
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    const walkStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(walkStats!.drawCalls).toBeLessThanOrEqual(45);
+
+    // 2. Load OB-01 cleanly, wait for loading overlay to detach, enter Work Mode, then click dead-center interior of bag circle
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await page.waitForTimeout(250);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('exterior'));
+    let ringPt: { x: number; y: number; visible: boolean } | null = null;
+    for (let i = 0; i < 12; i++) {
+      await page.waitForTimeout(180);
+      const a = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('bag_ring') ?? null);
+      if (a && a.visible && ringPt && Math.hypot(a.x - ringPt.x, a.y - ringPt.y) <= 2) {
+        ringPt = a;
+        break;
+      }
+      ringPt = a;
+    }
+    expect(ringPt && ringPt.visible).toBe(true);
+    await page.mouse.click(ringPt!.x, ringPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.bagPlaced === true), { timeout: 5_000 })
+      .toBe(true);
+
+    // 3. Bag view DC <= 45
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: true });
+    await page.locator('.cam-rail').getByRole('button', { name: 'Bag', exact: true }).click();
+    await page.waitForTimeout(950);
+    const bagStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(bagStats!.drawCalls).toBeLessThanOrEqual(45);
+
+    // 4. Analog mode manifold separation check (Career OB-01 uses Yellow Jacket analog)
+    await page.locator('.bag-controls').getByRole('button', { name: '3: Gauges', exact: true }).click();
+    await page.waitForTimeout(950);
+    const analogMode = await page.evaluate(() => window.__SIM_DEBUG__?.getManifoldVisualMode?.());
+    expect(analogMode).toMatchObject({ isProDigital: false, analogBodyVisible: true, digitalBodyVisible: false });
+
+    // 5. Digital SM482V mode separation check (Sandbox uses SM482V digital — deploy fresh after clean ticket reset!)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'sandbox'));
+    await page.waitForTimeout(250);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.locator('.bag-controls').getByRole('button', { name: '3: Gauges', exact: true }).click();
+    await page.waitForTimeout(700);
+    const digitalMode = await page.evaluate(() => window.__SIM_DEBUG__?.getManifoldVisualMode?.());
+    expect(digitalMode).toMatchObject({ isProDigital: true, analogBodyVisible: false, digitalBodyVisible: true });
+
+    // 6. Open Elec Bay + Meter DC <= 45 AND worst-case Unit with BOTH Meter + Manifold deployed <= 45
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' });
+    for (const s of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: s }, 30);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true });
+    await page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true }).click();
+    await page.waitForTimeout(800);
+    await page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true }).click();
+    await page.waitForTimeout(900);
+    const elecMeterStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(elecMeterStats!.drawCalls).toBeLessThanOrEqual(45);
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Unit', exact: true }).click();
+    await page.waitForTimeout(900);
+    const unitBothStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(unitBothStats!.drawCalls).toBeLessThanOrEqual(45);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 9 — v0.9.14 Real-Click Walkthrough: Occlusion, Bag Tool Glow, Panel Remove/Reinstall, Disconnect Door & LOTO', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    const waitStableTarget = async (targetId: string) => {
+      let prev: { x: number; y: number; visible: boolean } | null = null;
+      for (let i = 0; i < 16; i++) {
+        await page.waitForTimeout(160);
+        const cur = await page.evaluate((id) => window.__SIM_DEBUG__?.projectTargetToScreen?.(id) ?? null, targetId);
+        if (cur && cur.visible && prev && Math.hypot(cur.x - prev.x, cur.y - prev.y) <= 2) {
+          return cur;
+        }
+        prev = cur;
+      }
+      return prev;
+    };
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()?.totalLoaded ?? 0), { timeout: 15_000 })
+      .toBe(21);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // Start OB-01 in career mode
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await page.waitForTimeout(250);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('exterior'));
+
+    // 1. Solid-mesh wall & closed-panel occlusion: NEVER hit interior parts/wires/terminals through walls or closed cover
+    const coverPt = await waitStableTarget('elec_cover');
+    expect(coverPt && coverPt.visible).toBe(true);
+    const coverHit = await page.evaluate((p) => window.__SIM_DEBUG__?.probeRaycastAtScreen?.(p.x, p.y) ?? null, coverPt!);
+    expect(coverHit?.kind).toBe('panel');
+    expect(coverHit?.panel).toBe('elec');
+
+    const louverPt = await waitStableTarget('cabinet_right_louver');
+    expect(louverPt && louverPt.visible).toBe(true);
+    const louverHit = await page.evaluate((p) => window.__SIM_DEBUG__?.probeRaycastAtScreen?.(p.x, p.y) ?? null, louverPt!);
+    expect(louverHit?.kind === 'part' || louverHit?.kind === 'terminal' || louverHit?.kind === 'wire').toBe(false);
+
+    // 2. Click inside blue ground ring -> bag lands closed, stowed pocket tools visible in open-top bag & non-clickable until opened
+    const ringPt = await waitStableTarget('bag_ring');
+    expect(ringPt && ringPt.visible).toBe(true);
+    await page.mouse.click(ringPt!.x, ringPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => {
+        const ws = window.__SIM_DEBUG__?.getSnapshot?.()?.workspace;
+        return Boolean(ws?.bagPlaced && !ws?.bagOpen);
+      }), { timeout: 5_000 })
+      .toBe(true);
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Bag', exact: true }).click();
+    const closedBagPt = await waitStableTarget('bag_body');
+    expect(closedBagPt && closedBagPt.visible).toBe(true);
+    const closedToolProbe = await page.evaluate((p) => window.__SIM_DEBUG__?.probeRaycastAtScreen?.(p.x, p.y) ?? null, closedBagPt!);
+    expect(closedToolProbe?.kind).not.toBe('bag_tool');
+
+    // 3. Click closed bag to unzip -> required 5/16" driver glows inside open bag -> click it to equip!
+    await page.mouse.click(closedBagPt!.x, closedBagPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.bagOpen === true), { timeout: 5_000 })
+      .toBe(true);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.targetId), { timeout: 5_000 })
+      .toBe('bag_tool_driver');
+    const hlTool = await page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.());
+    expect(hlTool?.kind).toBe('micro');
+    expect(hlTool?.macroBeaconVisible).toBe(false);
+
+    const driverPt = await waitStableTarget('bag_tool_driver');
+    expect(driverPt && driverPt.visible).toBe(true);
+    await page.mouse.click(driverPt!.x, driverPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => {
+        const ws = window.__SIM_DEBUG__?.getSnapshot?.()?.workspace;
+        return Boolean(ws?.activeToolId?.startsWith('driver_') && !ws?.bagOpen);
+      }), { timeout: 5_000 })
+      .toBe(true);
+
+    // 4. All 4 screws highlight simultaneously -> click all 4 screws out -> PANEL_ELEC glows directly (NO floating macro beacon!)
+    await page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true }).click();
+    await page.waitForTimeout(800);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.batchCount ?? 0), { timeout: 5_000 })
+      .toBe(4);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      const pt = await waitStableTarget(sid);
+      expect(pt && pt.visible, `${sid} should be visible`).toBe(true);
+      await page.mouse.click(pt!.x, pt!.y);
+      await page.waitForTimeout(160);
+    }
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.elecScrewsRemoved?.length ?? 0), { timeout: 5_000 })
+      .toBe(4);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.targetId), { timeout: 5_000 })
+      .toBe('elec_cover');
+    const panelHl = await page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.());
+    expect(panelHl?.kind).toBe('micro');
+    expect(panelHl?.macroBeaconVisible).toBe(false);
+
+    // 5. Click PANEL_ELEC directly -> removes cleanly!
+    const elecCoverPt = await waitStableTarget('elec_cover');
+    expect(elecCoverPt && elecCoverPt.visible).toBe(true);
+    await page.mouse.click(elecCoverPt!.x, elecCoverPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.elecPanelRemoved === true), { timeout: 5_000 })
+      .toBe(true);
+
+    // 6. Disconnect door starts closed -> click door open -> pull T-handle -> snap red LOTO padlock
+    await page.locator('.cam-rail').getByRole('button', { name: 'Disc', exact: true }).click();
+    await page.waitForTimeout(900);
+    const discInit = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.());
+    expect(discInit.workspace.disconnectDoorOpen).toBe(false);
+
+    const doorPt = await waitStableTarget('disc_door');
+    expect(doorPt && doorPt.visible).toBe(true);
+    await page.mouse.click(doorPt!.x, doorPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.disconnectDoorOpen === true), { timeout: 5_000 })
+      .toBe(true);
+
+    await page.waitForTimeout(550);
+    const handlePt = await waitStableTarget('disc_handle');
+    expect(handlePt && handlePt.visible).toBe(true);
+    await page.mouse.click(handlePt!.x, handlePt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.disconnectClosed === false), { timeout: 5_000 })
+      .toBe(true);
+
+    await page.waitForTimeout(300);
+    const haspPt = await waitStableTarget('disc_hasp');
+    expect(haspPt && haspPt.visible).toBe(true);
+    await page.mouse.click(haspPt!.x, haspPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.lotoInstalled === true), { timeout: 5_000 })
+      .toBe(true);
+
+    // 7. Reinstall PANEL_ELEC + all 4 screws cleanly via real clicks (zero soft-lock)
+    await page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true }).click();
+    await page.waitForTimeout(1000);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 120);
+    await page.waitForTimeout(850);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      const pt = await waitStableTarget(sid);
+      expect(pt && pt.visible, `hole ${sid} should be visible`).toBe(true);
+      await page.mouse.click(pt!.x, pt!.y);
+      await page.waitForTimeout(180);
+    }
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.elecScrewsRemoved?.length ?? 99), { timeout: 5_000 })
+      .toBe(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 10 — v0.9.15 Clean Ticket Reset, Return-to-Service Gate, OB-01 Quiz Relevance, Fan Fault & No-Scroll Settings', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // 1. Deploy 3D meter on OB-01, then switch to Daily Call -> verify complete clean-slate reset
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01');
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 40);
+    await page.keyboard.press('2');
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 40);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await page.waitForTimeout(200);
+    const beforeReset = await page.evaluate(() => window.__SIM_DEBUG__?.getToolDeployState?.());
+    expect(beforeReset?.meterVisible).toBe(true);
+
+    // Return to menu & start Daily Call
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await page.locator('.settings-shell').getByRole('button', { name: 'Main Menu', exact: true }).click();
+    await expect(page.locator('.menu-btn', { hasText: 'Daily' })).toBeVisible();
+    await page.locator('.menu-btn', { hasText: 'Daily' }).click();
+    await waitForPlayReady(page);
+    await page.waitForTimeout(300);
+
+    const afterReset = await page.evaluate(() => ({
+      snap: window.__SIM_DEBUG__?.getSnapshot?.(),
+      deploy: window.__SIM_DEBUG__?.getToolDeployState?.()
+    }));
+    expect(afterReset.snap?.workspace?.bagPlaced).toBe(false);
+    expect(afterReset.snap?.workspace?.activeToolId).toBeNull();
+    expect(afterReset.snap?.electrical?.meterReading?.redNode).toBeNull();
+    expect(afterReset.deploy?.meterDeployed).toBe(false);
+    expect(afterReset.deploy?.meterVisible).toBe(false);
+    expect(afterReset.deploy?.manifoldVisible).toBe(false);
+    expect(afterReset.deploy?.bagRingVisible).toBe(true);
+
+    // 2. OB-01 Return-to-Service closeout block + strict OB-01 quiz concept relevance
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01');
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 30);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 30);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 40);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 30);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: null, blackNode: null }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 40);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 30);
+
+    // Try signing off BEFORE restoring LOTO / disconnect / door -> MUST block!
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 60);
+    await expect(page.locator('.job-complete-shell.blocked')).toBeVisible();
+    const blockedInv = await page.evaluate(() => window.__SIM_DEBUG__?.getInvoice?.());
+    expect(blockedInv?.integrityBlocked).toBe(true);
+    expect((blockedInv?.integrityBlockReasons ?? []).join(' ')).toMatch(/LOTO|disconnect/i);
+    await page.locator('.job-complete-shell.blocked').getByRole('button', { name: 'Back to Unit', exact: true }).click();
+
+    // Restore Return-to-Service and resubmit -> MUST succeed with OB-01-only quiz concepts!
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 40);
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 80);
+
+    await expect(page.locator('.job-complete-shell.success.stage-rewards')).toBeVisible();
+    await expect(page.locator('.payout-hero-num')).toBeVisible();
+    await expect(page.locator('.xp-bar-fill')).toBeVisible();
+    // Stage 1 must NOT show quiz choices yet
+    await expect(page.locator('.quiz-choice-btn')).toHaveCount(0);
+    const quizItems = await page.evaluate(() => window.__SIM_DEBUG__?.getDebriefQuestions?.() ?? []);
+    expect(quizItems).toHaveLength(3);
+    const allowedConcepts = new Set(['loto_safety', 'live_dead_live', 'workmanship_bag']);
+    for (const q of quizItems) {
+      expect(allowedConcepts.has(q.conceptId), `Unexpected OB-01 quiz concept: ${q.conceptId}`).toBe(true);
+    }
+
+    // Advance Stage 1 -> Stage 2 Debrief Quiz, answer first question & assert explanation + citation badge
+    await page.getByRole('button', { name: 'Continue to Debrief Quiz →', exact: true }).click();
+    await expect(page.locator('.job-complete-shell.success.stage-quiz')).toBeVisible();
+    await page.locator('.quiz-choice-btn').first().click();
+    await expect(page.locator('.quiz-explain-card')).toBeVisible();
+    await expect(page.locator('.quiz-explain-card .quiz-citation-badge')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.job-complete-shell')).toBeHidden();
+
+    // 3. Failed condenser fan cap fault cue: blades stop & wobble while compressor runs and head pressure surges
+    // First confirm live stalled-fan + running-compressor surge before 610 psig HPS cutout trips
+    await sendAndStep(page, { type: 'TOGGLE_FAULT', faultId: 'ac_open_fan_cap', enabled: true }, 1200);
+    const fanFault = await page.evaluate(() => {
+      const s = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        fanRunning: s?.electrical?.fanRunning,
+        fanRpm: s?.electrical?.fanRpm,
+        fanWobble: s?.electrical?.fanWobble,
+        compRunning: s?.electrical?.compRunning,
+        hpsTripped: s?.thermo?.hpsTripped,
+        liquidPsig: s?.thermo?.liquidPsig
+      };
+    });
+    expect(fanFault.fanRunning).toBe(false);
+    expect(fanFault.compRunning || fanFault.hpsTripped).toBe(true);
+    expect(fanFault.fanWobble || fanFault.hpsTripped).toBe(true);
+    expect(fanFault.liquidPsig).toBeGreaterThan(360);
+
+    // 4. All 5 Settings tabs fit with zero vertical scrolling at 1280x800
+    await page.locator('button[title="Settings (Esc)"]').click();
+    const settingsShell = page.locator('.settings-shell');
+    await expect(settingsShell).toBeVisible();
+    for (const tabName of ['Audio', 'Graphics & LOD', 'Controls & Camera', 'Tutorial & Display', 'Save & Data']) {
+      await settingsShell.locator('.settings-nav-btn', { hasText: tabName }).click();
+      await page.waitForTimeout(80);
+      const overflow = await settingsShell.locator('.settings-content').evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight
+      }));
+      expect(
+        overflow.scrollHeight,
+        `Settings tab "${tabName}" should not scroll vertically at 1280x800`
+      ).toBeLessThanOrEqual(overflow.clientHeight + 2);
+    }
+    await page.keyboard.press('Escape');
+
+    // 5. Confirm draw call budget <= 45
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 11 — v0.9.17 OB-02 Open-Bag Glow, Persistent Schematic Coach, Debug Toggle & Full Career Reset', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // (a) OB-02 Step 1 with bag open -> 5/16" nut driver MUST glow actively by default (Fading Scaffolds OFF)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02',
+      undefined,
+      { timeout: 15_000 }
+    );
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: true }, 40);
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('bag'));
+    await page.waitForTimeout(900);
+
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()))
+      .toMatchObject({
+        kind: 'micro',
+        targetId: 'bag_tool_driver',
+        directEmissiveActive: true,
+        toolGlowVisible: true
+      });
+    const hl = await page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.());
+    expect(hl?.directEmissiveIntensity ?? 0).toBeGreaterThan(0);
+    await expect(page.locator('.target-micro-label')).toContainText('5/16" Driver — Grab');
+
+    // Change glow color in Settings -> updates live immediately
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await page.locator('.settings-shell .settings-nav-btn', { hasText: 'Tutorial & Display' }).click();
+    await page.locator('.settings-shell .glow-swatch', { hasText: 'Neon Lime' }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.color))
+      .toBe('#39FF14');
+    await page.keyboard.press('Escape');
+
+    // (b) Remove cover and open SchematicModal at 1280x800 -> TutorialCoach stays visible side-by-side with ZERO overlap
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 30);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 60);
+    await page.keyboard.press('l');
+    await expect(page.locator('.schematic-modal-box')).toBeVisible();
+    await expect(page.locator('.tutorial-coach')).toBeVisible();
+
+    const rects = await page.evaluate(() => {
+      const c = document.querySelector('.tutorial-coach')?.getBoundingClientRect();
+      const s = document.querySelector('.schematic-modal-box')?.getBoundingClientRect();
+      return c && s
+        ? {
+            coachRight: c.x + c.width,
+            coachBottom: c.y + c.height,
+            schLeft: s.x,
+            schRight: s.x + s.width,
+            schTop: s.y,
+            schBottom: s.y + s.height,
+            schCenterX: s.x + s.width / 2
+          }
+        : null;
+    });
+    expect(rects).toBeTruthy();
+    expect(rects!.coachRight).toBeLessThanOrEqual(rects!.schLeft - 12);
+    expect(rects!.schRight).toBeLessThanOrEqual(1280);
+    expect(rects!.schTop).toBeGreaterThanOrEqual(20);
+    expect(rects!.schBottom).toBeLessThanOrEqual(760);
+    expect(Math.abs(rects!.schCenterX - 800)).toBeLessThanOrEqual(16);
+
+    // Clicking inside TutorialCoach must NOT close SchematicModal
+    await page.locator('.tutorial-coach .tutorial-head').click();
+    await expect(page.locator('.schematic-modal-box')).toBeVisible();
+
+    // Widescreen desktop (1920x1080): centered inside remaining [340..1900] area (NOT hugged right!)
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(150);
+    const wideOpen = await page.evaluate(() => {
+      const c = document.querySelector('.tutorial-coach')?.getBoundingClientRect();
+      const s = document.querySelector('.schematic-modal-box')?.getBoundingClientRect();
+      return c && s
+        ? {
+            coachRight: c.x + c.width,
+            schLeft: s.x,
+            schRight: s.x + s.width,
+            schCenterX: s.x + s.width / 2,
+            rightMargin: 1920 - (s.x + s.width)
+          }
+        : null;
+    });
+    expect(wideOpen).toBeTruthy();
+    expect(wideOpen!.coachRight).toBeLessThanOrEqual(wideOpen!.schLeft - 12);
+    expect(Math.abs(wideOpen!.schCenterX - 1120)).toBeLessThanOrEqual(20);
+    expect(wideOpen!.rightMargin).toBeGreaterThanOrEqual(120);
+
+    // Collapsing TutorialCoach dead-centers SchematicModal across the full 1920x1080 viewport
+    await page.locator('.tutorial-coach .tutorial-min-btn').click();
+    await page.waitForTimeout(150);
+    const wideClosed = await page.evaluate(() => {
+      const s = document.querySelector('.schematic-modal-box')?.getBoundingClientRect();
+      return s ? { schCenterX: s.x + s.width / 2 } : null;
+    });
+    expect(wideClosed).toBeTruthy();
+    expect(Math.abs(wideClosed!.schCenterX - 960)).toBeLessThanOrEqual(12);
+    await page.locator('.tutorial-pill').click();
+    await expect(page.locator('.tutorial-coach')).toBeVisible();
+
+    // Narrow mobile (390x844): compact Objective Strip visible inside SchematicModal, zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200);
+    await expect(page.locator('.schematic-modal-box')).toBeVisible();
+    await expect(page.locator('.schematic-objective-strip')).toBeVisible();
+    const mobOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    expect(mobOverflow).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.schematic-modal-box')).toBeHidden();
+
+    // (c) Debug Mode clean ON/OFF via × button, F9 hotkey, and Settings -> Save & Data (persists across reload)
+    await expect(page.locator('.dev-pill')).toBeVisible();
+    await page.locator('.dev-pill button[title="Close Dev Mode (F9)"]').click();
+    await expect(page.locator('.dev-pill')).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('hvac_dev'))).toBe('0');
+
+    await page.keyboard.press('F9');
+    await expect(page.locator('.dev-pill')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('hvac_dev'))).toBe('1');
+    await page.keyboard.press('F9');
+    await expect(page.locator('.dev-pill')).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('hvac_dev'))).toBe('0');
+
+    await page.locator('button[title="Settings (Esc)"]').click();
+    const settingsShell = page.locator('.settings-shell');
+    await settingsShell.locator('.settings-nav-btn', { hasText: 'Save & Data' }).click();
+    const devToggle = settingsShell.locator('button[aria-label="Toggle Developer Debug Mode"]');
+    await devToggle.click();
+    await expect(page.locator('.dev-pill')).toBeVisible();
+    await devToggle.click();
+    await expect(page.locator('.dev-pill')).toBeHidden();
+    await page.keyboard.press('Escape');
+
+    await page.reload();
+    await waitForSimReady(page);
+    await expect(page.locator('.dev-pill')).toBeHidden();
+
+    // (d) Full Career Reset wipes cash/XP/tools/completed tickets & returns to fresh Day 1 / OB-01 Main Menu
+    await page.keyboard.press('F9');
+    await expect(page.locator('.dev-pill')).toBeVisible();
+    await page.locator('.dev-pill button', { hasText: 'Inspect' }).click();
+    await page.locator('.dev-tabs button', { hasText: 'QA' }).click();
+    await page.locator('.dev-drawer button', { hasText: '+$1,000 Cash' }).click();
+    await page.locator('.dev-drawer button', { hasText: 'Unlock All Tools' }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getCareerProfile?.()?.cashUsd ?? 0))
+      .toBeGreaterThanOrEqual(1250);
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 30);
+
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await page.locator('.settings-shell .settings-nav-btn', { hasText: 'Save & Data' }).click();
+    const firstResetBtn = page.locator('.settings-shell').getByRole('button', { name: 'Reset All Progress (Start Over)', exact: true });
+    await firstResetBtn.click();
+    // Safety check: single click enters confirm state without wiping profile yet
+    const confirmBtn = page.locator('.settings-shell').getByRole('button', { name: 'Click again to confirm' }).first();
+    await expect(confirmBtn).toBeVisible();
+    const midCash = await page.evaluate(() => window.__SIM_DEBUG__?.getCareerProfile?.()?.cashUsd ?? 0);
+    expect(midCash).toBeGreaterThanOrEqual(1250);
+
+    await confirmBtn.click();
+    await expect(page.locator('.menu-card')).toBeVisible();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSceneMode?.()))
+      .toBe('menu');
+    await expect
+      .poll(async () => page.evaluate(() => {
+        const s = window.__SIM_DEBUG__?.getSnapshot?.();
+        return Boolean(s?.ticket?.ticketId === 'OB-01' && s?.workspace?.bagPlaced === false);
+      }), { timeout: 6_000 })
+      .toBe(true);
+
+    const resetState = await page.evaluate(() => ({
+      profile: window.__SIM_DEBUG__?.getCareerProfile?.(),
+      snap: window.__SIM_DEBUG__?.getSnapshot?.()
+    }));
+    expect(resetState.profile?.cashUsd).toBe(250);
+    expect(resetState.profile?.xp).toBe(0);
+    expect(resetState.profile?.level).toBe(1);
+    expect(resetState.profile?.completedTicketIds).toEqual([]);
+    expect(resetState.snap?.ticket?.ticketId).toBe('OB-01');
+    expect(resetState.snap?.workspace?.bagPlaced).toBe(false);
+
+    // Reload to confirm IndexedDB wipe persisted
+    await page.reload();
+    await waitForSimReady(page);
+    const reloadedCash = await page.evaluate(() => window.__SIM_DEBUG__?.getCareerProfile?.()?.cashUsd ?? -1);
+    expect(reloadedCash).toBe(250);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 12 — v0.9.18 Stow All [X] Fix, Two-Stage Rewards/Quiz Flow & Direct Next Tutorial Handoff', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // 1. Deploy 3D Multimeter + attach probes -> click Stow All [X] on main dock -> confirm complete unmount & detach
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 30);
+    await page.keyboard.press('2');
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 30);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+
+    await expect(page.locator('.bag-controls .stow-all-btn')).toBeVisible();
+    const deployedBefore = await page.evaluate(() => window.__SIM_DEBUG__?.getToolDeployState?.());
+    expect(deployedBefore?.meterVisible).toBe(true);
+
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await page.waitForTimeout(200);
+    const stowedAfterClick = await page.evaluate(() => ({
+      deploy: window.__SIM_DEBUG__?.getToolDeployState?.(),
+      snap: window.__SIM_DEBUG__?.getSnapshot?.()
+    }));
+    expect(stowedAfterClick.deploy?.meterDeployed).toBe(false);
+    expect(stowedAfterClick.deploy?.meterVisible).toBe(false);
+    expect(stowedAfterClick.deploy?.manifoldVisible).toBe(false);
+    expect(stowedAfterClick.snap?.workspace?.activeToolId).toBeNull();
+    expect(stowedAfterClick.snap?.electrical?.meterReading?.redNode).toBeNull();
+    expect(stowedAfterClick.snap?.electrical?.meterReading?.blackNode).toBeNull();
+    await expect(page.locator('.bag-controls .stow-all-btn')).toBeHidden();
+
+    // Test [X] hotkey stowing as well
+    await page.keyboard.press('2');
+    await page.waitForTimeout(150);
+    await expect(page.locator('.bag-controls .stow-all-btn')).toBeVisible();
+    await page.keyboard.press('x');
+    await page.waitForTimeout(200);
+    const stowedAfterKey = await page.evaluate(() => window.__SIM_DEBUG__?.getToolDeployState?.());
+    expect(stowedAfterKey?.meterDeployed).toBe(false);
+    expect(stowedAfterKey?.meterVisible).toBe(false);
+
+    // 2. Complete OB-01 -> submit diagnosis -> verify Stage 1 (Rewards/XP, ZERO quiz questions)
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 40);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 40);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 30);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 40);
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 80);
+
+    await expect(page.locator('.job-complete-shell.stage-rewards')).toBeVisible();
+    await expect(page.locator('.payout-hero-num')).toBeVisible();
+    await expect(page.locator('.xp-bar-fill')).toBeVisible();
+    await expect(page.locator('.quiz-choice-btn')).toHaveCount(0);
+
+    // 3. Advance to Stage 2 (Debrief Quiz) -> Stage 1 hidden, Quiz visible
+    await page.getByRole('button', { name: 'Continue to Debrief Quiz →', exact: true }).click();
+    await expect(page.locator('.job-complete-shell.stage-quiz')).toBeVisible();
+    await expect(page.locator('.job-complete-shell.stage-rewards')).toHaveCount(0);
+
+    // 4. Complete all 3 debrief quiz questions -> Score Summary + Next Tutorial: OB-02 → + Main Menu
+    for (let i = 0; i < 3; i++) {
+      await page.locator('.quiz-choice-btn').first().click();
+      await expect(page.locator('.quiz-explain-card')).toBeVisible();
+      if (i < 2) {
+        await page.getByRole('button', { name: 'Next Question →', exact: true }).click();
+      }
+    }
+    await expect(page.locator('.debrief-score-banner')).toContainText(/\/3 Correct/i);
+    await expect(page.getByRole('button', { name: 'Main Menu', exact: true })).toBeVisible();
+    const nextTutBtn = page.getByRole('button', { name: 'Next Tutorial: OB-02 →', exact: true });
+    await expect(nextTutBtn).toBeVisible();
+
+    // 5. Click Next Tutorial: OB-02 → directly loads OB-02 with clean workspace without visiting Main Menu!
+    await nextTutBtn.click();
+    await expect(page.locator('.job-complete-shell')).toBeHidden();
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    const handoff = await page.evaluate(() => ({
+      mode: window.__SIM_DEBUG__?.getSceneMode?.(),
+      snap: window.__SIM_DEBUG__?.getSnapshot?.(),
+      deploy: window.__SIM_DEBUG__?.getToolDeployState?.(),
+      stats: window.__SIM_DEBUG__?.getStats?.()
+    }));
+    expect(handoff.mode).toBe('play');
+    expect(handoff.snap?.ticket?.ticketId).toBe('OB-02');
+    expect(handoff.snap?.workspace?.bagPlaced).toBe(false);
+    expect(handoff.snap?.workspace?.activeToolId).toBeNull();
+    expect(handoff.deploy?.meterVisible).toBe(false);
+    expect(handoff.deploy?.manifoldVisible).toBe(false);
+    expect(handoff.stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 13 — v0.9.20 Persistent Explanations, Hypothesis Got It & Tablet Tutorial Highlighting', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // 1. OB-01 persistent explanation on TutorialCoach AND SchematicModal (> 3.2s after clearing leads + manual Got It)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+
+    await expect(page.locator('.tutorial-coach .tutorial-translator')).toBeVisible();
+    await expect(page.locator('.tutorial-coach .tutorial-translator')).toContainText(/240|LINE/i);
+
+    // Clear leads and verify explanation persists > 3.2s until Got It is clicked
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: null, blackNode: null }, 30);
+    await page.waitForTimeout(3200);
+    await expect(page.locator('.tutorial-coach .tutorial-translator')).toBeVisible();
+    await expect(page.locator('.tutorial-coach .tutorial-translator')).toContainText(/240|LINE/i);
+    await page.locator('.tutorial-coach .explain-dismiss-btn').click();
+    await expect(page.locator('.tutorial-coach .tutorial-translator')).toBeHidden();
+
+    // Open SchematicModal, pull out Mini-Meter, trigger live reading explanation, clear leads, verify it persists > 3.2s until Got It
+    await page.keyboard.press('l');
+    await expect(page.locator('.schematic-modal-box')).toBeVisible();
+    await page.locator('.mini-pull-meter-btn').click();
+    await expect(page.locator('.mini-meter-lcd')).toBeVisible();
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await expect(page.locator('.sch-explain-banner')).toBeVisible();
+    await page.locator('.mini-lead-toggle-row').getByRole('button', { name: 'Clear Leads', exact: true }).click();
+    await page.waitForTimeout(3200);
+    await expect(page.locator('.sch-explain-banner')).toBeVisible();
+    await page.locator('.sch-explain-banner .explain-dismiss-btn').click();
+    await expect(page.locator('.sch-explain-banner')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.schematic-modal-box')).toBeHidden();
+
+    // 2. OB-02 persistent Hypothesis Check feedback (> 3.2s) + manual Got It / Next ->
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+    await page.keyboard.press('l');
+    await expect(page.locator('.schematic-modal-box')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.schematic-modal-box')).toBeHidden();
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'COIL_A', blackNode: 'SEC_C' }, 60);
+
+    await expect(page.locator('.hyp-box')).toBeVisible();
+    await page.locator('.hyp-btn', { hasText: '24V Class 2 Control Circuit' }).click();
+    await expect(page.locator('.hyp-feedback.ok')).toBeVisible();
+    await page.waitForTimeout(3200);
+    // Must NOT auto-dismiss after 1.25s anymore!
+    await expect(page.locator('.hyp-feedback.ok')).toBeVisible();
+    await page.locator('.hyp-next-btn', { hasText: 'Got It / Next →' }).click();
+    await expect(page.locator('.hyp-box')).toBeHidden();
+
+    // 3. Persistent TutorialCoach beside ServiceTabletModal + exact tab/button highlight progression
+    await page.keyboard.press('t');
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await expect(page.locator('.tutorial-coach')).toBeVisible();
+
+    const tabletRects = await page.evaluate(() => {
+      const c = document.querySelector('.tutorial-coach')?.getBoundingClientRect();
+      const t = document.querySelector('.tablet-shell')?.getBoundingClientRect();
+      return c && t
+        ? { coachRight: c.x + c.width, tabletLeft: t.x, tabletRight: t.x + t.width, tabletCenterX: t.x + t.width / 2 }
+        : null;
+    });
+    expect(tabletRects).toBeTruthy();
+    expect(tabletRects!.coachRight).toBeLessThanOrEqual(tabletRects!.tabletLeft - 12);
+    expect(tabletRects!.tabletRight).toBeLessThanOrEqual(1280);
+    expect(Math.abs(tabletRects!.tabletCenterX - 800)).toBeLessThanOrEqual(24);
+
+    // Clicking inside TutorialCoach must NOT close ServiceTabletModal
+    await page.locator('.tutorial-coach .tutorial-head').click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+
+    // Work Order tab is active -> Van Parts tab must carry .tablet-tut-target + Click Here
+    const vanPartsTab = page.locator('.tablet-tabs button', { hasText: 'Van Parts' });
+    await expect(vanPartsTab).toHaveClass(/tablet-tut-target/);
+    await expect(vanPartsTab).toHaveAttribute('data-tut-target', 'true');
+    await expect(vanPartsTab).toContainText('Click Here');
+
+    // Switch to Van Parts -> Fetch 3A ATC Fuse (Stage) must carry .tablet-tut-target + Click Here
+    await vanPartsTab.click();
+    await expect(vanPartsTab).not.toHaveClass(/tablet-tut-target/);
+    const stageFuseBtn = page.locator('.tablet-body button', { hasText: 'Fetch 3A ATC Fuse (Stage)' });
+    await expect(stageFuseBtn).toHaveClass(/tablet-tut-target/);
+    await expect(stageFuseBtn).toHaveAttribute('data-tut-target', 'true');
+    await expect(stageFuseBtn).toContainText('Click Here');
+
+    // Mobile 390x844 zero horizontal overflow while highlighted button & tablet are visible
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200);
+    const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    expect(mobileOverflow).toBe(true);
+
+    // Return to desktop & click Fetch 3A ATC Fuse (Stage) -> closes tablet & stages fresh 3A fuse in 3D holder
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await stageFuseBtn.click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.fuse_3a?.stagedNew))
+      .toBe(true);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 14 — v0.9.21 Session Wiring Camera, Physical Part Swaps + Miswiring, 3-Strike Safety & Smart Schematic Meter', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // 1. Session Wiring Camera (capture photo -> Tablet Photos -> Pin Reference -> clear on new ticket!)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-03'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-03');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 40);
+    await page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true }).click();
+    await page.waitForTimeout(550);
+
+    await page.keyboard.press('p');
+    await page.waitForTimeout(250);
+    await page.keyboard.press('t');
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: 'Photos' }).click();
+    await expect(page.locator('.photo-thumb-card')).toHaveCount(1);
+    await page.locator('.photo-thumb-card button', { hasText: 'Pin Reference' }).click();
+    await expect(page.locator('.pinned-photo-card')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // 2. Smart Schematic Mini-Meter Toggle (meter is still stowed -> shows Pull Out Meter [2])
+    await page.keyboard.press('l');
+    await expect(page.locator('.schematic-modal-box')).toBeVisible();
+    await expect(page.locator('.mini-pull-meter-btn')).toBeVisible();
+    await expect(page.locator('.mini-meter-lcd')).toHaveCount(0);
+    await page.locator('.mini-pull-meter-btn').click();
+    await expect(page.locator('.mini-meter-lcd')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.schematic-modal-box')).toBeHidden();
+
+    // 3. Hands-On Physical Capacitor Swap + Live MNA Miswiring Detection + <= 45 DC
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 20);
+    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true }, 40);
+    await sendAndStep(page, { type: 'STAGE_PART', part: 'cap_dual' }, 30);
+
+    // Detach HERM & FAN leads -> verify held wire pill & draw calls <= 45
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_HERM_COMPS' }, 40);
+    await expect(page.locator('.held-wire-pill')).toContainText('W_HERM_COMPS');
+    const dcWithStagedAndWire = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.drawCalls ?? 999);
+    expect(dcWithStagedAndWire, 'Open bay + meter + staged cap + dangling wire must stay <= 45 DC').toBeLessThanOrEqual(45);
+
+    // Miswire HERM -> CAP_FAN and FAN -> CAP_HERM -> MNA detects miswiring!
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_HERM_COMPS', targetNodeId: 'CAP_FAN' }, 40);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_FAN_FANS' }, 40);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_FAN_FANS', targetNodeId: 'CAP_HERM' }, 40);
+    const miswiredCheck = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.miswiredWireIds ?? []);
+    expect(miswiredCheck).toContain('W_HERM_COMPS');
+    expect(miswiredCheck).toContain('W_FAN_FANS');
+
+    // Remove remaining cap wire + strap screw -> remove old cap -> install staged new cap -> reland properly
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_HERM_COMPS' }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_FAN_FANS' }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_CAPC', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_CAPC_FANR' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 20);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'cap_dual' }, 30);
+    await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'cap_dual' }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_T1_CAPC', targetNodeId: 'CAP_C', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_CAPC_FANR', targetNodeId: 'CAP_C' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_HERM_COMPS', targetNodeId: 'CAP_HERM' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_FAN_FANS', targetNodeId: 'CAP_FAN' }, 20);
+    const afterCapSwap = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        mountedState: snap?.workspace?.physicalParts?.cap_dual?.mountedState,
+        miswired: snap?.workspace?.miswiredWireIds ?? [],
+        capHermUf: snap?.electrical?.capHermUf
+      };
+    });
+    expect(afterCapSwap.mountedState).toBe('new_installed');
+    expect(afterCapSwap.miswired).toEqual([]);
+    expect(afterCapSwap.capHermUf).toBe(45);
+
+    // 4. Switching tickets clears session photos & pinned reference automatically
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02');
+    await expect(page.locator('.pinned-photo-card')).toBeHidden();
+    const clearedPhotos = await page.evaluate(() => window.__SIM_DEBUG__?.getSessionPhotos?.()?.length ?? -1);
+    expect(clearedPhotos).toBe(0);
+
+    // 5. 3-Strike Electrical Shock Safety System (240V live bare-hand pull -> 1/3 -> 2/3 -> 3/3 Game Over -> Retry Job)
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_COMPC' }, 40);
+    await expect(page.locator('.safety-strike-banner')).toContainText('SAFETY STRIKE 1/3');
+    await expect(page.locator('.shock-vignette-overlay')).toBeVisible();
+
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_COMPC' }, 40);
+    await expect(page.locator('.safety-strike-banner')).toContainText('SAFETY STRIKE 2/3');
+
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_COMPC' }, 40);
+    await expect(page.locator('.safety-gameover-modal')).toBeVisible();
+    await expect(page.locator('.safety-gameover-modal')).toContainText('JOB TERMINATED');
+
+    await page.locator('.safety-gameover-modal').getByRole('button', { name: 'Retry Job', exact: true }).click();
+    await expect(page.locator('.safety-gameover-modal')).toBeHidden();
+    const afterRetry = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.());
+    expect(afterRetry?.safetyStrikes).toBe(0);
+    expect(afterRetry?.safetyGameOver).toBe(false);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 15 — v0.9.22 Upbeat Adventure Menu Theme, Audio Override Zero-404, Choreographed Payout & OB-03 Photo Step', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const failedRequests: string[] = [];
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.0');
+    await page.locator('.menu-music-pill').click();
+    await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
+    await page.waitForTimeout(450);
+
+    const audioDiag = await page.evaluate(() => window.__SIM_DEBUG__?.getAudioDiagnostics?.() ?? null);
+    expect(audioDiag?.musicTheme).toBe('adventure');
+    expect(audioDiag?.musicRunning).toBe(true);
+    expect(audioDiag?.overridesLoaded).toBe(0);
+
+    // Settings Audio tab offers all 3 themes
+    await page.locator('.menu-btn', { hasText: 'Settings' }).click();
+    await expect(page.getByRole('button', { name: 'Adventure (Upbeat)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Horizon (Ambient)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Goth House (Lo-Fi)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Horizon (Ambient)' }).click();
+    await page.getByRole('button', { name: 'Adventure (Upbeat)' }).click();
+    await page.getByRole('button', { name: 'Resume (Esc)' }).click();
+
+    // 2. Start career & verify reworked OB-03 photo step pulses Photo [P] and completes on click
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-03'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-03');
+    await page.waitForTimeout(250);
+
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: true }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'T1' }, 100);
+
+    // Dismiss any pending Hypothesis Check? Photo step is already highlighted on the bottom dock
+    const photoBtn = page.getByRole('button', { name: 'Photo [P]' });
+    await expect(photoBtn).toHaveClass(/dock-btn-pulse/);
+    await photoBtn.click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() =>
+          window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps?.includes('wiring_photo_snapped')
+        )
+      )
+      .toBe(true);
+
+    // 3. Complete OB-01 and verify choreographed Stage 1 payout pacing + Fast-Forward »
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 20);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 20);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: false }, 20);
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 60);
+
+    const rewardsShell = page.locator('.job-complete-shell.stage-rewards');
+    await expect(rewardsShell).toBeVisible();
+    // Should still be actively choreographing right after open (not instant-done!)
+    const initialStage = await rewardsShell.getAttribute('data-anim-stage');
+    expect(['entering', 'rows', 'cash', 'xp']).toContain(initialStage);
+
+    // Wait briefly so at least 1 row pops in
+    await page.waitForTimeout(950);
+    const midRows = Number(await rewardsShell.getAttribute('data-revealed-rows'));
+    expect(midRows).toBeGreaterThanOrEqual(1);
+
+    // Fast-Forward snaps cleanly to done with cash locked
+    await page.getByRole('button', { name: 'Fast-Forward »' }).click();
+    await expect(rewardsShell).toHaveAttribute('data-anim-stage', 'done');
+    await expect(rewardsShell.locator('.payout-hero-num')).toHaveClass(/cash-locked/);
+
+    // Advance cleanly to Stage 2 Debrief Quiz
+    await page.getByRole('button', { name: 'Continue to Debrief Quiz →' }).click();
+    await expect(page.locator('.job-complete-shell.stage-quiz')).toBeVisible();
+
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 16 — v0.9.23 Permanent Open-Top Tool Bag Visibility Invariant', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    const waitStableTarget = async (targetId: string) => {
+      let prev: { x: number; y: number; visible: boolean } | null = null;
+      for (let i = 0; i < 16; i++) {
+        await page.waitForTimeout(140);
+        const cur = await page.evaluate((id) => window.__SIM_DEBUG__?.projectTargetToScreen?.(id) ?? null, targetId);
+        if (cur && cur.visible && prev && Math.hypot(cur.x - prev.x, cur.y - prev.y) <= 2) {
+          return cur;
+        }
+        prev = cur;
+      }
+      return prev;
+    };
+
+    const getVisMap = async () => {
+      const state = await page.evaluate(() => window.__SIM_DEBUG__?.getBagToolsVisibility?.() ?? null);
+      expect(state).toBeTruthy();
+      const map: Record<string, { visible: boolean; clickable: boolean }> = {};
+      for (const t of state!.tools) map[t.id] = { visible: t.visible, clickable: t.clickable };
+      return { bagPlaced: state!.bagPlaced, bagOpen: state!.bagOpen, map };
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()?.totalLoaded ?? 0), { timeout: 15_000 })
+      .toBe(21);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await page.waitForTimeout(250);
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('exterior'));
+    await page.waitForTimeout(750);
+
+    // 1. Before placing bag: bagPlaced=false, all pocket tools hidden
+    const beforePlace = await getVisMap();
+    expect(beforePlace.bagPlaced).toBe(false);
+    expect(beforePlace.bagOpen).toBe(false);
+    for (const id of ['driver_manual_5_16', 'meter_klein_mm325', 'manifold_yj_42004', 'leak_big_blu']) {
+      expect(beforePlace.map[id]).toEqual({ visible: false, clickable: false });
+    }
+
+    // 2. Real-click ground ring -> bagPlaced=true, bagOpen=false -> ALL 4 stowed tools visible === true AND clickable === false!
+    const ringPt = await waitStableTarget('bag_ring');
+    expect(ringPt && ringPt.visible).toBe(true);
+    await page.mouse.click(ringPt!.x, ringPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getBagToolsVisibility?.()?.bagPlaced))
+      .toBe(true);
+    await page.waitForTimeout(200);
+
+    const closedState = await getVisMap();
+    expect(closedState.bagPlaced).toBe(true);
+    expect(closedState.bagOpen).toBe(false);
+    for (const id of ['driver_manual_5_16', 'meter_klein_mm325', 'manifold_yj_42004', 'leak_big_blu']) {
+      expect(closedState.map[id], `${id} must stay visible & non-clickable while bag is closed`).toEqual({
+        visible: true,
+        clickable: false
+      });
+    }
+
+    // 3. Focus Bag camera & probe/click closed bag -> NEVER hits bag_tool while closed; clicking unzips the flap!
+    await page.locator('.cam-rail').getByRole('button', { name: 'Bag', exact: true }).click();
+    const closedBagPt = await waitStableTarget('bag_body');
+    expect(closedBagPt && closedBagPt.visible).toBe(true);
+    const closedProbe = await page.evaluate((p) => window.__SIM_DEBUG__?.probeRaycastAtScreen?.(p.x, p.y) ?? null, closedBagPt!);
+    expect(closedProbe?.kind).not.toBe('bag_tool');
+
+    // Also probe right on the driver's projected screen point while closed -> falls back to tool_bag, never grabs driver
+    const closedDriverPt = await waitStableTarget('bag_tool_driver');
+    if (closedDriverPt && closedDriverPt.visible) {
+      const driverClosedProbe = await page.evaluate(
+        (p) => window.__SIM_DEBUG__?.probeRaycastAtScreen?.(p.x, p.y) ?? null,
+        closedDriverPt
+      );
+      expect(driverClosedProbe?.kind).not.toBe('bag_tool');
+    }
+
+    // Click closed bag -> opens flap without equipping a tool
+    await page.mouse.click(closedBagPt!.x, closedBagPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getBagToolsVisibility?.()?.bagOpen))
+      .toBe(true);
+    await page.waitForTimeout(250);
+
+    const openState = await getVisMap();
+    expect(openState.bagOpen).toBe(true);
+    for (const id of ['driver_manual_5_16', 'meter_klein_mm325', 'manifold_yj_42004', 'leak_big_blu']) {
+      expect(openState.map[id], `${id} must be visible & clickable when bag is open`).toEqual({
+        visible: true,
+        clickable: true
+      });
+    }
+
+    // 4. Real-click driver inside open bag -> ONLY driver hides; other 3 remain visible === true even as flap closes!
+    const driverPt = await waitStableTarget('bag_tool_driver');
+    expect(driverPt && driverPt.visible).toBe(true);
+    await page.mouse.click(driverPt!.x, driverPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.activeToolId))
+      .toBe('driver_manual_5_16');
+    await page.waitForTimeout(220);
+
+    const driverOut = await getVisMap();
+    expect(driverOut.map['driver_manual_5_16'].visible).toBe(false);
+    expect(driverOut.map['meter_klein_mm325'].visible).toBe(true);
+    expect(driverOut.map['manifold_yj_42004'].visible).toBe(true);
+    expect(driverOut.map['leak_big_blu'].visible).toBe(true);
+
+    // 5. Deploy Meter + Manifold + equip Soap -> each deployed/equipped tool hides individually; driver returns to pocket!
+    await page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true }).click();
+    await page.waitForTimeout(200);
+    const meterOut = await getVisMap();
+    expect(meterOut.map['driver_manual_5_16'].visible).toBe(true);
+    expect(meterOut.map['meter_klein_mm325'].visible).toBe(false);
+    expect(meterOut.map['manifold_yj_42004'].visible).toBe(true);
+    expect(meterOut.map['leak_big_blu'].visible).toBe(true);
+
+    await page.locator('.bag-controls').getByRole('button', { name: '3: Gauges', exact: true }).click();
+    await page.waitForTimeout(200);
+    const bothDeployed = await getVisMap();
+    expect(bothDeployed.map['driver_manual_5_16'].visible).toBe(true);
+    expect(bothDeployed.map['meter_klein_mm325'].visible).toBe(false);
+    expect(bothDeployed.map['manifold_yj_42004'].visible).toBe(false);
+    expect(bothDeployed.map['leak_big_blu'].visible).toBe(true);
+
+    await page.locator('.bag-controls').getByRole('button', { name: '4: Soap', exact: true }).click();
+    await page.waitForTimeout(200);
+    const threeOut = await getVisMap();
+    expect(threeOut.map['driver_manual_5_16'].visible).toBe(true);
+    expect(threeOut.map['meter_klein_mm325'].visible).toBe(false);
+    expect(threeOut.map['manifold_yj_42004'].visible).toBe(false);
+    expect(threeOut.map['leak_big_blu'].visible).toBe(false);
+
+    // 6. Click Stow All [X] -> ALL 4 pocket tools reappear inside the closed bag!
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await page.waitForTimeout(250);
+    const afterStow = await getVisMap();
+    expect(afterStow.bagPlaced).toBe(true);
+    expect(afterStow.bagOpen).toBe(false);
+    for (const id of ['driver_manual_5_16', 'meter_klein_mm325', 'manifold_yj_42004', 'leak_big_blu']) {
+      expect(afterStow.map[id], `${id} must reappear inside bag after Stow All [X]`).toEqual({
+        visible: true,
+        clickable: false
+      });
+    }
+
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 17 — v0.9.23 Real-Click Career Chain: OB-01 -> OB-02 -> OB-03 (Photo + Physical Swap) -> OB-04', async ({ page }) => {
+    test.setTimeout(120_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    const completeDebriefAndAdvance = async (expectedNextLabel: string | null) => {
+      const rewardsShell = page.locator('.job-complete-shell.stage-rewards');
+      await expect(rewardsShell).toBeVisible();
+      const ffBtn = rewardsShell.getByRole('button', { name: 'Fast-Forward »' });
+      if (await ffBtn.isVisible().catch(() => false)) {
+        await ffBtn.click();
+      }
+      await rewardsShell.getByRole('button', { name: 'Continue to Debrief Quiz →' }).click();
+      const quizShell = page.locator('.job-complete-shell.stage-quiz');
+      await expect(quizShell).toBeVisible();
+      for (let i = 0; i < 3; i++) {
+        await quizShell.locator('.quiz-choice-btn').first().click();
+        await expect(quizShell.locator('.quiz-explain-card')).toBeVisible();
+        if (i < 2) {
+          await quizShell.getByRole('button', { name: 'Next Question →', exact: true }).click();
+        }
+      }
+      await expect(quizShell.locator('.debrief-score-banner')).toBeVisible();
+      if (expectedNextLabel) {
+        const nextBtn = quizShell.getByRole('button', { name: expectedNextLabel, exact: true });
+        await expect(nextBtn).toBeVisible();
+        await nextBtn.click();
+        await expect(page.locator('.job-complete-shell')).toBeHidden();
+      } else {
+        await quizShell.getByRole('button', { name: 'Main Menu', exact: true }).click();
+        await expect(page.locator('.menu-card')).toBeVisible();
+      }
+    };
+
+    const signOffViaTablet = async () => {
+      await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+      await expect(page.locator('.tablet-shell')).toBeVisible();
+      await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+      const signOffBtn = page.locator('.tablet-body').getByRole('button', { name: /Complete & Sign Off Work Order/ });
+      await signOffBtn.scrollIntoViewIfNeeded();
+      await expect(signOffBtn).toBeVisible();
+      await signOffBtn.click();
+      await expect(page.locator('.tablet-shell')).toBeHidden();
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // Launch OB-01 via real Main Menu click
+    await page.locator('.menu-btn.primary').click();
+    await waitForPlayReady(page);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId))
+      .toBe('OB-01');
+
+    // --- OB-01: Bag -> Driver -> Screws/Cover -> LOTO -> Schematic Pull Out Meter + Live-Dead-Live -> Closeout ---
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: '1: Driver', exact: true }).click();
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 30);
+
+    // Open Schematic via [L], pull out meter via real button click, run Live-Dead-Live via real SVG clicks
+    await page.keyboard.press('l');
+    const sch = page.locator('.schematic-modal-box');
+    await expect(sch).toBeVisible();
+    await sch.getByRole('button', { name: 'Pull Out Meter [2]', exact: true }).click();
+    await expect(sch.locator('.mini-meter-lcd')).toBeVisible();
+    await sch.locator('.mini-mode-btn', { hasText: '600V~' }).click();
+    const probeSvgPair = async (redPrefix: RegExp, blkPrefix: RegExp) => {
+      await sch.locator('.mini-lead-toggle-row').getByRole('button', { name: 'Tap: RED', exact: true }).click();
+      await sch.locator('svg g', { has: page.locator('title', { hasText: redPrefix }) }).first().locator('circle').last().click({ force: true });
+      await expect(sch.locator('.mini-lead-btn.active-blk')).toBeVisible();
+      await sch.locator('svg g', { has: page.locator('title', { hasText: blkPrefix }) }).first().locator('circle').last().click({ force: true });
+      await expect(sch.locator('.mini-lead-btn.active-red')).toBeVisible();
+    };
+    await probeSvgPair(/^60A Disconnect DL1/, /^60A Disconnect DL2/);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.liveDeadLive?.testedKnownLiveBefore))
+      .toBe(true);
+    await probeSvgPair(/^Contactor L1/, /^Contactor L2/);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.liveDeadLive?.testedTargetDead))
+      .toBe(true);
+    await probeSvgPair(/^60A Disconnect DL1/, /^60A Disconnect DL2/);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.liveDeadLive?.verified))
+      .toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(sch).toBeHidden();
+
+    // Button up, restore power, Stow All [X] via dock button, sign off via Tablet -> Next Tutorial: OB-02 ->
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 30);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 30);
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await signOffViaTablet();
+    await completeDebriefAndAdvance('Next Tutorial: OB-02 →');
+
+    // --- OB-02: Hands-on 3A ATC Fuse Staging Swap -> Next Tutorial: OB-03 -> ---
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: '1: Driver', exact: true }).click();
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+    await page.keyboard.press('l');
+    await expect(sch).toBeVisible();
+    await sch.getByRole('button', { name: 'Pull Out Meter [2]', exact: true }).click();
+    await sch.locator('.mini-mode-btn', { hasText: '600V~' }).click();
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'COIL_A', blackNode: 'SEC_C' }, 60);
+    await page.keyboard.press('Escape');
+
+    // Fetch 3A ATC Fuse via Tablet -> Van Parts real click -> physically remove blown & install staged!
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Fetch 3A ATC Fuse (Stage)' }).click();
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'fuse_3a' }, 30);
+    await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'fuse_3a' }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 30);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 20);
+    }
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await signOffViaTablet();
+    await completeDebriefAndAdvance('Next Tutorial: OB-03 →');
+
+    // --- OB-03: Probe L1-T1 -> Photo [P] -> LOTO/Bleed/Isolate -> Physical Staging Swap (Cap + Contactor) -> OB-04 ---
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-03');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: '1: Driver', exact: true }).click();
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+    await page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true }).click();
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'T1' }, 60);
+
+    // Real click Photo [P] button!
+    await page.getByRole('button', { name: 'Photo [P]' }).click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() =>
+          window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps?.includes('wiring_photo_snapped')
+        )
+      )
+      .toBe(true);
+
+    // LOTO + discharge + isolate HERM + uF check
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 20);
+    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true }, 30);
+    await sendAndStep(page, { type: 'SET_WIRE_STATE', wireId: 'W_HERM_COMPS', status: 'detached' }, 30);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'CAP_UF' }, 20);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'CAP_HERM', blackNode: 'CAP_C' }, 50);
+
+    // Physical staging swap for Dual Cap via Tablet -> Van Parts real click
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Fetch 45/5 µF Cap (Stage)' }).click();
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_FAN_FANS' }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_CAPC', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_CAPC_FANR' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 20);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'cap_dual' }, 20);
+    await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'cap_dual' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_T1_CAPC', targetNodeId: 'CAP_C', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_CAPC_FANR', targetNodeId: 'CAP_C' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_HERM_COMPS', targetNodeId: 'CAP_HERM' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_FAN_FANS', targetNodeId: 'CAP_FAN' }, 20);
+
+    // Physical staging swap for Contactor via Tablet -> Van Parts real click
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Fetch C25 Contactor (Stage)' }).click();
+    for (const [wid, end] of [
+      ['W_DISC_L1', 'to'],
+      ['W_DISC_L2', 'to'],
+      ['W_T1_COMPC', 'to'],
+      ['W_T1_FANC', 'to'],
+      ['W_T2_COMPR', 'to'],
+      ['W_T1_CAPC', 'from'],
+      ['W_LPS_COIL', 'to'],
+      ['W_COIL_C', 'to']
+    ] as const) {
+      await sendAndStep(page, { type: 'DETACH_WIRE', wireId: wid, end }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_1' }, 15);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_2' }, 15);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'contactor' }, 20);
+    await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'contactor' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_1' }, 15);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_2' }, 15);
+    for (const [wid, node, end] of [
+      ['W_DISC_L1', 'L1', 'to'],
+      ['W_DISC_L2', 'L2', 'to'],
+      ['W_T1_COMPC', 'T1', 'to'],
+      ['W_T1_FANC', 'T1', 'to'],
+      ['W_T2_COMPR', 'T2', 'to'],
+      ['W_T1_CAPC', 'T2', 'from'],
+      ['W_LPS_COIL', 'COIL_A', 'to'],
+      ['W_COIL_C', 'COIL_B', 'to']
+    ] as const) {
+      await sendAndStep(page, { type: 'LAND_WIRE', wireId: wid, targetNodeId: node, end }, 15);
+    }
+
+    // Button up, restore power, Stow All [X], sign off -> Next Tutorial: OB-04 ->
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 30);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: false }, 25);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 25);
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await signOffViaTablet();
+    await completeDebriefAndAdvance('Next Tutorial: OB-04 →');
+
+    // --- OB-04: Gauges -> Soap -> Recover -> Replace Core -> Evacuate/Decay -> Liquid Charge -> Closeout ---
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-04');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: '3: Gauges', exact: true }).click();
+    await sendAndStep(page, { type: 'MANIFOLD_CONNECT', side: 'suction', connected: true }, 30);
+    await sendAndStep(page, { type: 'MANIFOLD_CONNECT', side: 'liquid', connected: true }, 30);
+    await sendAndStep(page, { type: 'MANIFOLD_PURGE' }, 30);
+    await page.locator('.bag-controls').getByRole('button', { name: '4: Soap', exact: true }).click();
+    await sendAndStep(page, { type: 'APPLY_SOAP_BUBBLES', target: 'suction_valve' }, 30);
+
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 30);
+    await sendAndStep(page, { type: 'START_RECOVERY', running: true }, 50);
+    for (let i = 0; i < 6; i++) {
+      await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(5000));
+    }
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.thermo?.chargeOz ?? 99))
+      .toBeLessThanOrEqual(0.5);
+
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Replace Schrader Core' }).click();
+    await page.keyboard.press('Escape');
+
+    await sendAndStep(page, { type: 'START_VACUUM', running: true }, 50);
+    for (let i = 0; i < 14; i++) {
+      await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(5000));
+    }
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.thermo?.manifoldConnected?.vacuumMicrons ?? 99999))
+      .toBeLessThanOrEqual(350);
+    await sendAndStep(page, { type: 'START_VACUUM_DECAY' }, 50);
+    for (let i = 0; i < 14; i++) {
+      await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(5000));
+    }
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.thermo?.manifoldConnected?.vacuumDecayPassed))
+      .toBe(true);
+    await sendAndStep(page, { type: 'ADD_REFRIGERANT', oz: 104, asLiquid: true }, 100);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: true }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: false }, 25);
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await expect(page.locator('.bag-controls .stow-all-btn')).toBeHidden();
+    await page.waitForTimeout(350);
+    await signOffViaTablet();
+    await completeDebriefAndAdvance(null);
+
+    // Confirm all 4 onboarding tickets completed in career profile
+    const completedIds: string[] = await page.evaluate(
+      () => window.__SIM_DEBUG__?.getCareerProfile?.()?.completedTicketIds ?? []
+    );
+    expect(completedIds).toEqual(expect.arrayContaining(['OB-01', 'OB-02', 'OB-03', 'OB-04']));
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 18 — v0.9.23 Daily Call Clean-Slate, 3-Strike Safety Retry & Reset All Progress', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // 1. Dirty OB-01 workspace (bag placed, meter deployed, photo snapped), then return to Menu & start Daily Call
+    await page.locator('.menu-btn.primary').click();
+    await waitForPlayReady(page);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true }).click();
+    await page.getByRole('button', { name: 'Photo [P]' }).click();
+    await page.waitForTimeout(200);
+
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await page.locator('.settings-shell').getByRole('button', { name: 'Main Menu', exact: true }).click();
+    await expect(page.locator('.menu-btn', { hasText: 'Daily' })).toBeVisible();
+    await page.locator('.menu-btn', { hasText: 'Daily' }).click();
+    await waitForPlayReady(page);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    const dailyClean = await page.evaluate(() => ({
+      snap: window.__SIM_DEBUG__?.getSnapshot?.(),
+      deploy: window.__SIM_DEBUG__?.getToolDeployState?.(),
+      bagVis: window.__SIM_DEBUG__?.getBagToolsVisibility?.(),
+      photos: window.__SIM_DEBUG__?.getSessionPhotos?.()?.length ?? -1
+    }));
+    expect(dailyClean.snap?.workspace?.bagPlaced).toBe(false);
+    expect(dailyClean.snap?.safetyStrikes).toBe(0);
+    expect(dailyClean.deploy?.meterVisible).toBe(false);
+    expect(dailyClean.deploy?.manifoldVisible).toBe(false);
+    expect(dailyClean.bagVis?.bagPlaced).toBe(false);
+    expect(dailyClean.photos).toBe(0);
+
+    // 2. Trigger 3-Strike Safety Game Over -> Retry Job resets strikes & workspace cleanly
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 30);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_COMPC' }, 30);
+    await expect(page.locator('.safety-strike-banner')).toContainText('SAFETY STRIKE 1/3');
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_COMPC' }, 30);
+    await expect(page.locator('.safety-strike-banner')).toContainText('SAFETY STRIKE 2/3');
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_COMPC' }, 30);
+    await expect(page.locator('.safety-gameover-modal')).toBeVisible();
+    await page.locator('.safety-gameover-modal').getByRole('button', { name: 'Retry Job', exact: true }).click();
+    await expect(page.locator('.safety-gameover-modal')).toBeHidden();
+    const afterRetry = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.());
+    expect(afterRetry?.safetyStrikes).toBe(0);
+    expect(afterRetry?.safetyGameOver).toBe(false);
+    expect(afterRetry?.workspace?.bagPlaced).toBe(false);
+
+    // 3. 2-click Reset All Progress -> returns cleanly to fresh Day 1 / $250 / OB-01 Main Menu
+    await page.locator('button[title="Settings (Esc)"]').click();
+    await page.locator('.settings-shell .settings-nav-btn', { hasText: 'Save & Data' }).click();
+    await page.locator('.settings-shell').getByRole('button', { name: 'Reset All Progress (Start Over)', exact: true }).click();
+    await page.locator('.settings-shell').getByRole('button', { name: 'Click again to confirm' }).first().click();
+    await expect(page.locator('.menu-card')).toBeVisible();
+    const resetProfile = await page.evaluate(() => window.__SIM_DEBUG__?.getCareerProfile?.());
+    expect(resetProfile?.cashUsd).toBe(250);
+    expect(resetProfile?.xp).toBe(0);
+    expect(resetProfile?.completedTicketIds).toEqual([]);
+
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 19 — v0.10.0 Pitco SG14 Standing-Pilot Commercial Gas Fryer & Modular Kitchen Walkthrough + Carrier Regression', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const failedRequests: string[] = [];
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // 1. Launch Pitco SG14 via Main Menu "Pitco SG14 Fryer" button -> loads PITCO-01 into modular commercial kitchen
+    const pitcoMenuBtn = page.locator('.menu-btn', { hasText: 'Pitco SG14 Fryer' });
+    await expect(pitcoMenuBtn).toBeVisible();
+    await pitcoMenuBtn.click();
+    await waitForPlayReady(page);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('PITCO-01');
+
+    // Confirm all 7 Pitco + Kitchen GLBs loaded (2 pitco + 5 kitchen)
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()), { timeout: 15_000 })
+      .toMatchObject({
+        pitcoCount: 2,
+        kitchenCount: 5,
+        totalLoaded: 28,
+        totalExpected: 28
+      });
+
+    // Confirm drawCalls <= 45 in Kitchen Walk view
+    const kitchenWalkStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(kitchenWalkStats?.drawCalls ?? 999, 'Pitco Kitchen Walk drawCalls <= 45').toBeLessThanOrEqual(45);
+
+    // 2. Closed FRYER_DOOR raycast occlusion check: switch to Control Bay view while door is CLOSED -> must hit fryer_door, NEVER interior terminal/gas_knob!
+    await page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true }).click();
+    await page.waitForTimeout(950);
+    const closedSnap = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.());
+    expect(closedSnap?.fryer?.doorOpen).toBe(false);
+
+    // Sample a grid over the front door center while closed — verify zero interior terminal/gas_knob hits pass through
+    const closedProbes = await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__;
+      const hits: Array<Record<string, unknown> | null> = [];
+      for (const [x, y] of [[640, 420], [600, 430], [680, 430], [640, 380], [640, 460]]) {
+        hits.push(dbg?.probeRaycastAtScreen?.(x, y) ?? null);
+      }
+      return hits;
+    });
+    expect(closedProbes.some((h) => h?.kind === 'fryer_door')).toBe(true);
+    expect(
+      closedProbes.some(
+        (h) => h?.kind === 'terminal' || h?.kind === 'gas_knob' || h?.kind === 'tstat_dial' || h?.kind === 'hi_limit_reset' || h?.kind === 'wire'
+      )
+    ).toBe(false);
+
+    // Trying to press L while door is closed must NOT open SchematicModal
+    await page.keyboard.press('l');
+    await expect(page.locator('.schematic-modal-box')).toBeHidden();
+
+    // 3. Open front door via real click on closed FRYER_DOOR
+    const doorClickPt = await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__;
+      for (const [x, y] of [[640, 420], [620, 410], [660, 440]]) {
+        const hit = dbg?.probeRaycastAtScreen?.(x, y);
+        if (hit?.kind === 'fryer_door') return { x, y };
+      }
+      return null;
+    });
+    expect(doorClickPt).not.toBeNull();
+    await page.mouse.click(doorClickPt!.x, doorClickPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.doorOpen === true), { timeout: 5_000 })
+      .toBe(true);
+    await page.waitForTimeout(550);
+
+    // Verify open Control Bay drawCalls <= 45
+    const openBayStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(openBayStats?.drawCalls ?? 999, 'Pitco Open Control Bay drawCalls <= 45').toBeLessThanOrEqual(45);
+
+    // 4. Open 2D Millivolt Ladder (L: Schematic), pull out meter, switch to mV DC (VDC_2000MV), probe TP <-> TH_TP and TH <-> TH_TP
+    await page.locator('.bag-controls').getByRole('button', { name: 'L: Schematic', exact: true }).click();
+    const schModal = page.locator('.schematic-modal-box');
+    await expect(schModal).toBeVisible();
+    await expect(schModal).toContainText('Pitco SG14');
+    await expect(schModal.getByRole('button', { name: 'Pull Out Meter [2]', exact: true })).toBeVisible();
+    await schModal.getByRole('button', { name: 'Pull Out Meter [2]', exact: true }).click();
+    await expect(schModal.locator('.mini-meter-lcd')).toBeVisible();
+
+    // Switch Mini-Meter to mV DC
+    await schModal.locator('.mini-mode-btn', { hasText: 'mV DC' }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading?.mode))
+      .toBe('VDC_2000MV');
+
+    // Probe TP <-> TH-TP via 2D Ladder quick button -> verify finite weak-thermopile mV reading (< 200 mV under load)
+    await schModal.getByRole('button', { name: /TP ↔ TH-TP/ }).click();
+    await page.waitForTimeout(200);
+    const tpReading2d = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading);
+    expect(tpReading2d?.unit).toBe('mV');
+    expect(Number.isFinite(tpReading2d?.value)).toBe(true);
+    expect(tpReading2d?.value).toBeGreaterThan(50);
+    expect(tpReading2d?.value).toBeLessThan(200);
+
+    // Probe TH <-> TH-TP via 2D Ladder quick button -> verify finite loaded main-coil mV reading (< 200 mV, failing pull-in)
+    await schModal.getByRole('button', { name: /TH ↔ TH-TP/ }).click();
+    await page.waitForTimeout(200);
+    const thReading2d = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading);
+    expect(thReading2d?.unit).toBe('mV');
+    expect(Number.isFinite(thReading2d?.value)).toBe(true);
+    expect(thReading2d?.value).toBeGreaterThan(50);
+    expect(thReading2d?.value).toBeLessThan(200);
+
+    // Close schematic -> verify 3D Meter probing TP <-> TH_TP & TH <-> TH_TP yields matching finite mV readings & zero NaN
+    await page.keyboard.press('Escape');
+    await expect(schModal).toBeHidden();
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'TP', blackNode: 'TH_TP' }, 100);
+    const tpReading3d = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      const nodes = Object.values(snap?.electrical?.nodeVoltagesToGnd ?? {}) as number[];
+      return {
+        reading: snap?.electrical?.meterReading,
+        allNodesFinite: nodes.length === 9 && nodes.every((v) => Number.isFinite(v)),
+        drawCalls: window.__SIM_DEBUG__?.getStats?.()?.drawCalls ?? 999
+      };
+    });
+    expect(tpReading3d.reading?.unit).toBe('mV');
+    expect(Number.isFinite(tpReading3d.reading?.value)).toBe(true);
+    expect(tpReading3d.allNodesFinite).toBe(true);
+    expect(tpReading3d.drawCalls, 'Pitco Open Bay + 3D Meter drawCalls <= 45').toBeLessThanOrEqual(45);
+
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'TH', blackNode: 'TH_TP' }, 100);
+    const thReading3d = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading);
+    expect(thReading3d?.unit).toBe('mV');
+    expect(Number.isFinite(thReading3d?.value)).toBe(true);
+
+    // 5. Repair weak thermopile safely via Tablet -> Van Parts (shut off gas supply first, replace thermopile, reopen gas, relight pilot, turn knob ON)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: 'Shut Off Gas Valve', exact: true }).click();
+    await page.waitForTimeout(120);
+    await page.locator('.tablet-body').getByRole('button', { name: /Replace Thermopile/ }).click();
+    await page.waitForTimeout(120);
+    await page.locator('.tablet-body').getByRole('button', { name: 'Open Gas Supply', exact: true }).click();
+    await page.waitForTimeout(120);
+
+    // Relight standing pilot & arm main burners via Work Order tab
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: 'Ignite / Hold Pilot', exact: true }).click();
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(3000));
+    await page.waitForTimeout(250);
+
+    const healthyFryer = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        activeFaults: snap?.activeFaultIds ?? [],
+        pilotLit: snap?.fryer?.pilotLit,
+        mainBurnersFiring: snap?.fryer?.mainBurnersFiring,
+        oilTempF: snap?.fryer?.oilTempF ?? 0,
+        tpLoadedMv: snap?.fryer?.thermopileLoadedMv ?? 0,
+        coilMv: snap?.fryer?.gasValveCoilMv ?? 0
+      };
+    });
+    expect(healthyFryer.activeFaults).toEqual([]);
+    expect(healthyFryer.pilotLit).toBe(true);
+    expect(healthyFryer.mainBurnersFiring).toBe(true);
+    expect(healthyFryer.tpLoadedMv).toBeGreaterThanOrEqual(325);
+    expect(healthyFryer.coilMv).toBeGreaterThanOrEqual(280);
+
+    // Close front door via Tablet, exit Tablet, click Stow All [X], then sign off cleanly
+    await page.locator('.tablet-body').getByRole('button', { name: 'Front Door: OPEN', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await page.waitForTimeout(150);
+
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Complete & Sign Off Work Order/ }).click();
+    await expect(page.locator('.job-complete-shell.success.stage-rewards')).toBeVisible();
+    const pitcoInv = await page.evaluate(() => window.__SIM_DEBUG__?.getInvoice?.());
+    expect(pitcoInv?.integrityBlocked).toBe(false);
+    expect(pitcoInv?.remainingFaults).toEqual([]);
+    expect(pitcoInv?.totalPayoutUsd).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+
+    // 6. Switch back to Carrier 24SCA536 (OB-01) and confirm clean workspace reset with zero regressions & <= 45 DC
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01',
+      undefined,
+      { timeout: 15_000 }
+    );
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(350);
+
+    const carrierReset = await page.evaluate(() => ({
+      snap: window.__SIM_DEBUG__?.getSnapshot?.(),
+      deploy: window.__SIM_DEBUG__?.getToolDeployState?.(),
+      stats: window.__SIM_DEBUG__?.getStats?.()
+    }));
+    expect(carrierReset.snap?.applianceId).toBe('carrier_24sca536_3ton');
+    expect(carrierReset.snap?.fryer).toBeUndefined();
+    expect(carrierReset.snap?.workspace?.bagPlaced).toBe(false);
+    expect(carrierReset.deploy?.meterVisible).toBe(false);
+    expect(carrierReset.stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    await expect(page.locator('.cam-rail').getByRole('button', { name: 'Elec Bay', exact: true })).toBeVisible();
+
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 20 — v0.11.0 Real-Click Fryer Tutorials (FRY-01 → FRY-02 → FRY-03), Training Track Selector, Clearance Bounds & Procedural Environments/Seasons/Dusk-Night', async ({ page }) => {
+    test.setTimeout(150_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const failedRequests: string[] = [];
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    // 0. Geometric Clearance Volume Bounds Check: 0 violations across ALL 4 Yard presets & ALL 3 Kitchen presets
+    for (const [preset, spec] of Object.entries(YARD_LAYOUT_SPECS)) {
+      const violations = validateLayoutClearance(spec.propBoxes, CARRIER_PROTECTED_ZONES);
+      expect(violations, `Yard preset "${preset}" must have 0 clearance violations`).toEqual([]);
+    }
+    for (const [preset, spec] of Object.entries(KITCHEN_LAYOUT_SPECS)) {
+      const violations = validateKitchenLayoutClearance(spec.propBoxes, PITCO_PROTECTED_ZONES);
+      expect(violations, `Kitchen preset "${preset}" must have 0 clearance violations`).toEqual([]);
+    }
+
+    const completeFryerDebriefAndAdvance = async (expectedNextBtn: string | null) => {
+      await expect(page.locator('.job-complete-shell.success.stage-rewards')).toBeVisible({ timeout: 12_000 });
+      const ffBtn = page.locator('.job-complete-shell').getByRole('button', { name: 'Fast-Forward »', exact: true });
+      if (await ffBtn.isVisible().catch(() => false)) {
+        await ffBtn.click();
+      }
+      await page.getByRole('button', { name: 'Continue to Debrief Quiz →', exact: true }).click();
+      await expect(page.locator('.job-complete-shell.success.stage-quiz')).toBeVisible();
+
+      for (let i = 0; i < 3; i++) {
+        await page.locator('.quiz-choice-btn').first().click();
+        await expect(page.locator('.quiz-explain-card')).toBeVisible();
+        const nextQBtn = page.locator('.job-complete-shell').getByRole('button', { name: 'Next Question →', exact: true });
+        if (await nextQBtn.isVisible().catch(() => false)) {
+          await nextQBtn.click();
+        }
+      }
+
+      if (expectedNextBtn) {
+        const nextBtn = page.locator('.job-complete-shell').getByRole('button', { name: expectedNextBtn, exact: true });
+        await expect(nextBtn).toBeVisible();
+        await nextBtn.click();
+      } else {
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.job-complete-shell')).toBeHidden();
+      }
+    };
+
+    const signOffFryerViaTablet = async () => {
+      await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+      await expect(page.locator('.tablet-shell')).toBeVisible();
+      await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+      await page.locator('.tablet-body').getByRole('button', { name: /Complete & Sign Off Work Order/ }).click();
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // Start Career to enter Play scene and verify Calendar HUD pill + Training Track Selector
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // 1. Verify Calendar/Atmosphere HUD pill in .hud-top-right
+    const calPill = page.locator('.hud-top-right .calendar-hud-pill');
+    await expect(calPill).toBeVisible();
+    await expect(calPill).toContainText('Jun 15');
+    await expect(calPill).toContainText('Summer');
+    await expect(calPill).toContainText('°F');
+
+    // Open Tablet -> Dispatch / Sandbox and verify Training Track Selector (Cold-Side: AC vs Hot-Side: Fryer)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+
+    const coldTrackBtn = page.locator('.track-toggle-btn', { hasText: 'Cold-Side: AC' });
+    const hotTrackBtn = page.locator('.track-toggle-btn', { hasText: 'Hot-Side: Fryer' });
+    await expect(coldTrackBtn).toBeVisible();
+    await expect(hotTrackBtn).toBeVisible();
+    await expect(page.locator('.track-selector-card')).toContainText('OB-01');
+
+    // Switch to Hot-Side: Fryer track and launch FRY-01 via real click!
+    await hotTrackBtn.click();
+    await expect(page.locator('.track-selector-card')).toContainText('Fryer 1');
+    await expect(page.locator('.track-selector-card')).toContainText('Fryer 2');
+    await expect(page.locator('.track-selector-card')).toContainText('Fryer 3');
+    await page.locator('.track-ticket-row.hot').first().getByRole('button', { name: /Start|Replay/ }).click();
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // =========================================================================
+    // FRY-01: Safety, Pilot & OC vs. Load mV
+    // =========================================================================
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('FRY-01');
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()), { timeout: 15_000 })
+      .toMatchObject({ pitcoCount: 2, kitchenCount: 5, yardCount: 5 });
+
+    // Place bag -> open front door -> pull out meter -> mV DC -> probe TP <-> TH_TP in PILOT (OC mV)
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-body button[data-tut-target="true"]')).toBeVisible();
+    await page.locator('.tablet-body').getByRole('button', { name: /Front Door: CLOSED/ }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Open 2D Millivolt Ladder, pull out meter, switch to mV DC, probe OC mV (knob starts in PILOT)
+    await page.locator('.bag-controls').getByRole('button', { name: 'L: Schematic', exact: true }).click();
+    const schModal = page.locator('.schematic-modal-box');
+    await expect(schModal).toBeVisible();
+    await schModal.getByRole('button', { name: 'Pull Out Meter [2]', exact: true }).click();
+    await schModal.locator('.mini-mode-btn', { hasText: 'mV DC' }).click();
+    await schModal.getByRole('button', { name: /TP ↔ TH-TP/ }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_probed_oc_mv');
+    // Verify pinned explanation readout in SchematicModal
+    await expect(schModal.locator('.sch-explain-banner')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Turn gas knob to ON via Tablet Work Order, then probe loaded TP <-> TH_TP
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Gas Knob: PILOT/ }).click();
+    await page.keyboard.press('Escape');
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'TP', blackNode: 'TH_TP' }, 150);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_probed_loaded_mv');
+    const fry01Loaded = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.thermopileLoadedMv ?? 0);
+    expect(fry01Loaded).toBeGreaterThanOrEqual(325);
+
+    // Close door, Stow All [X], sign off, complete Stage 1 -> Stage 2 -> Next Tutorial: FRY-02 →
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Front Door: OPEN/ }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_returned_to_service');
+    await page.waitForTimeout(180);
+
+    const fry01Stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(fry01Stats?.drawCalls ?? 999, 'FRY-01 drawCalls <= 45').toBeLessThanOrEqual(45);
+
+    await signOffFryerViaTablet();
+    await completeFryerDebriefAndAdvance('Next Tutorial: FRY-02 →');
+
+    // =========================================================================
+    // FRY-02: 2D Millivolt Ladder, Series Drops, Hypothesis Check & Photo Swap
+    // =========================================================================
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('FRY-02');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // Open door -> open 2D Millivolt Ladder -> Pull Out Meter [2] -> mV DC -> probe HL_1 <-> HL_2 (> 100 mV drop!)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Front Door: CLOSED/ }).click();
+    await page.keyboard.press('Escape');
+
+    await page.locator('.bag-controls').getByRole('button', { name: 'L: Schematic', exact: true }).click();
+    await expect(schModal).toBeVisible();
+    await schModal.getByRole('button', { name: 'Pull Out Meter [2]', exact: true }).click();
+    await schModal.locator('.mini-mode-btn', { hasText: 'mV DC' }).click();
+    await schModal.getByRole('button', { name: /HL1 ↔ HL2/ }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_probed_series_drop');
+    const hlDrop = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading?.value ?? 0);
+    expect(hlDrop).toBeGreaterThan(100);
+    await page.keyboard.press('Escape');
+
+    // Verify FRY-02 Hypothesis Check in TutorialCoach, answer correctly & dismiss via Got It / Next →
+    const coach = page.locator('.tutorial-coach');
+    await expect(coach.locator('.hyp-box')).toBeVisible();
+    await coach.locator('.hyp-btn', { hasText: /Corroded/ }).click();
+    await expect(coach.locator('.hyp-feedback')).toBeVisible();
+    await coach.getByRole('button', { name: 'Got It / Next →', exact: true }).click();
+    await expect(coach.locator('.hyp-box')).toBeHidden();
+
+    // Snap Before Wiring Photo [P]
+    await page.locator('.bag-controls').getByRole('button', { name: 'Photo [P]', exact: true }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('wiring_photo_snapped');
+
+    // Open Tablet -> verify Van Parts tab highlight -> Clean Corroded Spade Terminals
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-tabs button[data-tut-target="true"]', { hasText: 'Van Parts' })).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    const cleanSpadesBtn = page.locator('.tablet-body button[data-tut-target="true"]', { hasText: 'Clean Corroded Spade Terminals' });
+    await expect(cleanSpadesBtn).toBeVisible();
+    await cleanSpadesBtn.click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_fault_repaired');
+
+    // Verify burners fire, close door, Stow All [X], sign off, advance -> Next Tutorial: FRY-03 →
+    await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(1500));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.mainBurnersFiring === true))
+      .toBe(true);
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Front Door: OPEN/ }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_returned_to_service');
+
+    await signOffFryerViaTablet();
+    await completeFryerDebriefAndAdvance('Next Tutorial: FRY-03 →');
+
+    // =========================================================================
+    // FRY-03: Weak Thermopile, Runaway 450°F Hi-Limit & Safe Relight
+    // =========================================================================
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('FRY-03');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // Open door -> probe TP <-> TH_TP in mV DC with knob ON (step oil runaway to trigger 450°F Hi-Limit)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Front Door: CLOSED/ }).click();
+    await page.keyboard.press('Escape');
+
+    await page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true }).click();
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VDC_2000MV' }, 60);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'TP', blackNode: 'TH_TP' }, 150);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_probed_loaded_mv');
+
+    // Answer FRY-03 Hypothesis Check in TutorialCoach
+    await expect(coach.locator('.hyp-box')).toBeVisible();
+    await coach.locator('.hyp-btn', { hasText: /Shut gas off/ }).click();
+    await coach.getByRole('button', { name: 'Got It / Next →', exact: true }).click();
+
+    // Shut off gas supply safely via Tablet -> Van Parts -> replace Operating Tstat & Thermopile
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Shut Off Gas Valve/ }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_gas_off');
+
+    await page.locator('.tablet-body').getByRole('button', { name: /Replace Operating Tstat/ }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: /Replace Thermopile/ }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_fault_repaired');
+
+    // Cool oil below 405°F if tripped, reset Hi-Limit if tripped, reopen gas, relight pilot, verify healthy firing
+    await page.evaluate(() => {
+      for (let i = 0; i < 6; i++) window.__SIM_DEBUG__?.stepSim?.(15_000);
+    });
+    await page.waitForTimeout(200);
+    await page.locator('.tablet-body').getByRole('button', { name: /Open Gas Supply/ }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    const hiLimitTripped = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.hiLimitTripped === true);
+    if (hiLimitTripped) {
+      await page.locator('.tablet-body').getByRole('button', { name: /Reset Hi-Limit/ }).click();
+    }
+    await page.locator('.tablet-body').getByRole('button', { name: 'Ignite / Hold Pilot', exact: true }).click();
+    // With oil ~363°F > 355°F setpoint, repaired thermostat cleanly holds burners OFF (preventing runaway!);
+    // click Tstat Dial (+25°F → 375°F) or cool below 345°F to verify clean main-burner ignition on call!
+    await page.locator('.tablet-body').getByRole('button', { name: /Tstat Dial:/ }).click();
+    await page.evaluate(() => window.__SIM_DEBUG__?.stepSim?.(2000));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.mainBurnersFiring === true))
+      .toBe(true);
+
+    // Close door, Stow All [X], sign off FRY-03 -> complete Stage 1 -> Stage 2 Debrief Quiz
+    await page.locator('.tablet-body').getByRole('button', { name: /Front Door: OPEN/ }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('.bag-controls .stow-all-btn').click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('fry_returned_to_service');
+
+    await signOffFryerViaTablet();
+    await completeFryerDebriefAndAdvance(null);
+
+    // Confirm FRY-01, FRY-02, FRY-03 all completed in Career Profile
+    const fryCompleted: string[] = await page.evaluate(
+      () => window.__SIM_DEBUG__?.getCareerProfile?.()?.completedTicketIds ?? []
+    );
+    expect(fryCompleted).toEqual(expect.arrayContaining(['FRY-01', 'FRY-02', 'FRY-03']));
+
+    // =========================================================================
+    // SANDBOX: Cycle ALL 4 Yard layouts, ALL 3 Kitchen layouts, ALL 4 seasons & ALL 4 times of day
+    // =========================================================================
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.locator('.tablet-body').getByRole('button', { name: 'Carrier Split AC', exact: true }).click();
+    await page.waitForTimeout(350);
+    // Loading a new ticket closes the tablet cleanly -> reopen Tablet -> Dispatch / Sandbox
+    if (!(await page.locator('.tablet-shell').isVisible().catch(() => false))) {
+      await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    }
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await expect(page.locator('.sandbox-env-controls')).toBeVisible();
+
+    const yardLayouts = ['open_patio', 'side_yard_alley', 'left_corner_alcove', 'right_breezeway_shrubs'] as const;
+    const seasons = ['Spring', 'Summer', 'Fall', 'Winter'] as const;
+    const timesOfDay = ['Morning', 'Midday', 'Golden Hour', 'Dusk/Night'] as const;
+
+    const yardMemSamples: Array<{ geos: number; texs: number; dc: number }> = [];
+    for (let i = 0; i < yardLayouts.length; i++) {
+      await page.locator('#sandbox-layout-select').selectOption(yardLayouts[i]);
+      await page.locator('.sandbox-env-controls .env-pill-btn', { hasText: seasons[i] }).click();
+      await page.locator('.sandbox-env-controls .env-pill-btn', { hasText: timesOfDay[i] }).click();
+      await page.waitForTimeout(220);
+
+      const sample = await page.evaluate(() => {
+        const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+        const stats = window.__SIM_DEBUG__?.getStats?.();
+        return {
+          layout: snap?.environment?.layoutPreset,
+          season: snap?.environment?.season,
+          timeOfDay: snap?.environment?.timeOfDay,
+          ambient: snap?.thermo?.ambientTempF,
+          dc: stats?.drawCalls ?? 999,
+          geos: stats?.geometries ?? 0,
+          texs: stats?.textures ?? 0
+        };
+      });
+      expect(sample.layout).toBe(yardLayouts[i]);
+      expect(sample.season).toBe(seasons[i].toLowerCase());
+      expect(Number.isFinite(sample.ambient)).toBe(true);
+      expect(sample.dc, `Yard ${yardLayouts[i]} ${seasons[i]} ${timesOfDay[i]} drawCalls <= 45`).toBeLessThanOrEqual(45);
+      yardMemSamples.push({ geos: sample.geos, texs: sample.texs, dc: sample.dc });
+    }
+    // Re-cycle Yard layouts a second time to verify flat WebGL geometry/texture memory (no leaks)
+    for (const preset of yardLayouts) {
+      await page.locator('#sandbox-layout-select').selectOption(preset);
+      await page.waitForTimeout(160);
+    }
+    const yardMemAfter = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(yardMemAfter?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(
+      Math.abs((yardMemAfter?.geometries ?? 0) - yardMemSamples[yardMemSamples.length - 1].geos),
+      'Yard preset switching must not leak geometries'
+    ).toBeLessThanOrEqual(4);
+    expect(
+      Math.abs((yardMemAfter?.textures ?? 0) - yardMemSamples[yardMemSamples.length - 1].texs),
+      'Yard preset switching must not leak textures'
+    ).toBeLessThanOrEqual(2);
+
+    // Switch Sandbox to Pitco SG14 Fryer and cycle ALL 3 Kitchen layouts
+    await page.locator('.tablet-body').getByRole('button', { name: 'Pitco SG14 Fryer', exact: true }).click();
+    await page.waitForTimeout(350);
+    if (!(await page.locator('.tablet-shell').isVisible().catch(() => false))) {
+      await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    }
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await expect(page.locator('.sandbox-env-controls')).toBeVisible();
+
+    const kitchenLayouts = ['wide_chain_cookline', 'tight_diner_corner', 'cluttered_prep_alcove'] as const;
+    const kitchenMemSamples: Array<{ geos: number; texs: number; dc: number }> = [];
+    for (const preset of kitchenLayouts) {
+      await page.locator('#sandbox-layout-select').selectOption(preset);
+      await page.waitForTimeout(220);
+      const sample = await page.evaluate(() => {
+        const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+        const stats = window.__SIM_DEBUG__?.getStats?.();
+        return {
+          layout: snap?.environment?.layoutPreset,
+          ambient: snap?.environment?.ambientTempF,
+          dc: stats?.drawCalls ?? 999,
+          geos: stats?.geometries ?? 0,
+          texs: stats?.textures ?? 0
+        };
+      });
+      expect(sample.layout).toBe(preset);
+      expect(Number.isFinite(sample.ambient)).toBe(true);
+      expect(sample.dc, `Kitchen ${preset} drawCalls <= 45`).toBeLessThanOrEqual(45);
+      kitchenMemSamples.push({ geos: sample.geos, texs: sample.texs, dc: sample.dc });
+    }
+    // Second pass over Kitchen layouts verifying flat WebGL geometry/texture memory
+    for (const preset of kitchenLayouts) {
+      await page.locator('#sandbox-layout-select').selectOption(preset);
+      await page.waitForTimeout(160);
+    }
+    const kitchenMemAfter = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(kitchenMemAfter?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(
+      Math.abs((kitchenMemAfter?.geometries ?? 0) - kitchenMemSamples[kitchenMemSamples.length - 1].geos),
+      'Kitchen preset switching must not leak geometries'
+    ).toBeLessThanOrEqual(4);
+    expect(
+      Math.abs((kitchenMemAfter?.textures ?? 0) - kitchenMemSamples[kitchenMemSamples.length - 1].texs),
+      'Kitchen preset switching must not leak textures'
+    ).toBeLessThanOrEqual(2);
+
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+});

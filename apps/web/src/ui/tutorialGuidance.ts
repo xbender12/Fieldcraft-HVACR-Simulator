@@ -1,0 +1,1414 @@
+import { CameraPresetKey, getApplianceKind, MeterMode, SimSnapshot } from '@hvac/schema';
+
+export type BeaconStyle = 'default' | 'red' | 'black' | 'hasp';
+export type HighlightKind = 'none' | 'macro' | 'micro';
+
+const MACRO_TARGET_KEYS = new Set<string>([
+  'bag_ring',
+  'bag_body',
+  'cover_schematic',
+  'pad_rig',
+  'tablet',
+  'service_van'
+]);
+
+const ELEC_SCREW_IDS = ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4'] as const;
+
+export function classifyHighlightKind(targetId: string | null): HighlightKind {
+  if (!targetId) return 'none';
+  return MACRO_TARGET_KEYS.has(targetId) ? 'macro' : 'micro';
+}
+
+export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey | null {
+  if (!targetId) return null;
+  if (
+    targetId === 'bag_ring' ||
+    targetId === 'bag_body' ||
+    targetId === 'tablet' ||
+    targetId.startsWith('bag_tool_')
+  ) {
+    return 'bag';
+  }
+  if (
+    targetId === 'disc_door' ||
+    targetId === 'disc_handle' ||
+    targetId === 'disc_hasp' ||
+    targetId === 'disc_box' ||
+    targetId === 'DISC_LINE_L1' ||
+    targetId === 'DISC_LINE_L2'
+  ) {
+    return 'disconnect';
+  }
+  if (
+    targetId === 'elec_cover' ||
+    targetId === 'staged_part' ||
+    targetId === 'cover_schematic' ||
+    targetId.startsWith('SCREW_ELEC_') ||
+    targetId === 'contactor_c25' ||
+    targetId === 'cap_dual_45_5' ||
+    targetId === 'fuse_3a_atc' ||
+    targetId === 'L1' ||
+    targetId === 'L2' ||
+    targetId === 'T1' ||
+    targetId === 'T2' ||
+    targetId === 'COIL_A' ||
+    targetId === 'SEC_C' ||
+    targetId === 'SEC_R' ||
+    targetId === 'SEC_FUSE_OUT' ||
+    targetId === 'TSTAT_Y' ||
+    targetId === 'HPS_OUT' ||
+    targetId === 'LPS_OUT' ||
+    targetId === 'GHOST_FLOAT' ||
+    targetId === 'GND' ||
+    targetId === 'CAP_C' ||
+    targetId === 'CAP_HERM' ||
+    targetId === 'CAP_FAN'
+  ) {
+    return 'electrical';
+  }
+  if (targetId.startsWith('SCREW_TOP_')) return 'top_fan';
+  if (targetId === 'valve_suction' || targetId === 'valve_liquid' || targetId === 'valves' || targetId === 'pad_rig') {
+    return 'valves';
+  }
+  if (targetId === 'manifold_wheel_low' || targetId === 'manifold_wheel_high' || targetId === 'gauges') {
+    return 'gauges';
+  }
+  if (targetId === 'meter_dial') return 'meter';
+  if (targetId.startsWith('COMP_')) return 'compressor';
+  if (
+    targetId === 'fryer_door' ||
+    targetId === 'hi_limit_reset' ||
+    targetId === 'tstat_dial' ||
+    targetId === 'drain_handle' ||
+    targetId === 'HL_1' ||
+    targetId === 'HL_2' ||
+    targetId === 'TSTAT_1' ||
+    targetId === 'TSTAT_2' ||
+    targetId === 'DRAIN_1' ||
+    targetId === 'DRAIN_2'
+  ) {
+    return 'control_bay';
+  }
+  if (
+    targetId === 'gas_knob' ||
+    targetId === 'gas_supply_valve' ||
+    targetId === 'TP' ||
+    targetId === 'TH_TP' ||
+    targetId === 'TH'
+  ) {
+    return 'gas_valve';
+  }
+  return null;
+}
+
+export function getMicroTargetLabel(targetId: string | null, nextNodeLead: 'red' | 'black' | null): string | null {
+  if (!targetId || classifyHighlightKind(targetId) !== 'micro') return null;
+  if (targetId.startsWith('SCREW_ELEC_')) {
+    const idx = targetId.slice('SCREW_ELEC_'.length);
+    return `5/16" Screw #${idx}`;
+  }
+  if (targetId.startsWith('SCREW_TOP_')) {
+    const idx = targetId.slice('SCREW_TOP_'.length);
+    return `Top Screw #${idx}`;
+  }
+  if (targetId === 'elec_cover') return 'Electrical Cover';
+  if (targetId === 'bag_tool_driver') return '5/16" Driver — Grab';
+  if (targetId === 'bag_tool_meter') return '3D Multimeter — Grab';
+  if (targetId === 'bag_tool_manifold') return '3D Manifold — Grab';
+  if (targetId === 'bag_tool_soap') return 'Big Blu Soap — Grab';
+  if (targetId === 'disc_door') return 'Disconnect Door';
+  if (targetId === 'disc_handle') return 'Pull-Out T-Handle';
+  if (targetId === 'disc_hasp') return 'LOTO Hasp';
+  if (targetId === 'valve_suction') return '7/8" Suction Valve';
+  if (targetId === 'valve_liquid') return '3/8" Liquid Valve';
+  if (targetId === 'manifold_wheel_low') return 'Blue Handwheel';
+  if (targetId === 'manifold_wheel_high') return 'Red Handwheel';
+  if (targetId === 'meter_dial') return 'Meter Dial';
+  if (targetId === 'contactor_c25') return 'CC1 Contactor';
+  if (targetId === 'cap_dual_45_5') return '45/5 µF Capacitor';
+  if (targetId === 'fuse_3a_atc') return '3A ATC Fuse — Pull Out';
+  if (targetId === 'staged_part') return 'Staged Replacement — Install';
+  if (targetId === 'fryer_door') return 'Front Control Door';
+  if (targetId === 'gas_knob') return 'Gas Valve Knob';
+  if (targetId === 'gas_supply_valve') return 'Manual Gas Shutoff';
+  if (targetId === 'hi_limit_reset') return '450°F Hi-Limit Reset';
+  if (targetId === 'tstat_dial') return 'Operating Tstat Dial';
+  if (targetId === 'drain_handle') return 'Drain Valve Handle';
+  const short = shortNodeLabel(targetId);
+  if (nextNodeLead === 'red') return `${short} • RED`;
+  if (nextNodeLead === 'black') return `${short} • BLK`;
+  return short;
+}
+
+export const METER_MODE_LABELS: Record<MeterMode, string> = {
+  OFF: 'OFF',
+  VAC_AUTO: 'V~ Auto',
+  VAC_600: '600V~',
+  VAC_200: '200V~',
+  VAC_LOZ: 'LoZ',
+  VDC_2000MV: 'mV DC',
+  VDC_20V: 'VDC',
+  OHMS_AUTO: 'Ω Auto',
+  OHMS_200: '200Ω',
+  OHMS_20K: '20kΩ',
+  CONT: 'CONT',
+  CAP_UF: 'µF',
+  AMPS_CLAMP: 'A~'
+};
+
+export const SCHEMATIC_METER_MODES: MeterMode[] = [
+  'OFF',
+  'VAC_600',
+  'VAC_200',
+  'VAC_LOZ',
+  'VDC_2000MV',
+  'VDC_20V',
+  'OHMS_200',
+  'OHMS_20K',
+  'CONT',
+  'CAP_UF',
+  'AMPS_CLAMP'
+];
+
+export const NODE_SHORT_LABELS: Record<string, string> = {
+  DISC_LINE_L1: 'DL1',
+  DISC_LINE_L2: 'DL2',
+  L1: 'L1',
+  L2: 'L2',
+  T1: 'T1',
+  T2: 'T2',
+  COIL_A: 'COIL_A',
+  SEC_C: 'SEC_C',
+  CAP_C: 'CAP_C',
+  CAP_HERM: 'HERM',
+  CAP_FAN: 'FAN',
+  SEC_R: 'R',
+  SEC_FUSE_OUT: 'FU1',
+  TSTAT_Y: 'Y',
+  HPS_OUT: 'HPS',
+  LPS_OUT: 'LPS',
+  GHOST_FLOAT: 'GHOST',
+  GND: 'GND',
+  COMP_C: 'COMP C',
+  COMP_S: 'COMP S',
+  COMP_R: 'COMP R',
+  FAN_C: 'FAN C',
+  FAN_S: 'FAN S',
+  FAN_R: 'FAN R',
+  TP: 'TP',
+  TH_TP: 'TH-TP',
+  TH: 'TH',
+  HL_1: 'HL1',
+  HL_2: 'HL2',
+  TSTAT_1: 'TS1',
+  TSTAT_2: 'TS2',
+  DRAIN_1: 'DR1',
+  DRAIN_2: 'DR2'
+};
+
+export const NODE_PLAIN_ROLES: Record<string, string> = {
+  DISC_LINE_L1: '60A Disconnect DL1 • Live 240V Incoming Line',
+  DISC_LINE_L2: '60A Disconnect DL2 • Live 240V Incoming Line',
+  L1: 'Contactor L1 • Switched Disconnect Load Side (Black)',
+  L2: 'Contactor L2 • Shunted Line Leg (Red)',
+  T1: 'Contactor T1 • Switched Load Output to Comp/Fan C',
+  T2: 'Contactor T2 • Always-Live Shunted L2 Output (When Disc IN)',
+  COIL_A: 'CC1 Coil A • 24VAC Control Input from LPS',
+  SEC_C: 'CC1 Coil B (C) • 24VAC Common Return',
+  CAP_C: 'Dual Cap C • Common Terminal (4-Blade Cluster)',
+  CAP_HERM: 'Dual Cap HERM • Compressor Start Run Leg (45 µF, 3-Blade)',
+  CAP_FAN: 'Dual Cap FAN • Condenser Fan Run Leg (5 µF, 2-Blade)',
+  SEC_R: '24V R (FU1 In) • Transformer Secondary Hot Feed',
+  SEC_FUSE_OUT: '24V FU1 Out • Protected Output to Thermostat R',
+  TSTAT_Y: 'Thermostat Y • 24V Cooling Call Signal',
+  HPS_OUT: 'HPS Out • High-Pressure Safety Test Point (610 PSI)',
+  LPS_OUT: 'LPS Out • Low-Pressure Safety Test Point (48 PSI)',
+  GHOST_FLOAT: 'Floating Wire • Stray-Capacitance Ghost Voltage Test Point',
+  GND: 'Equipment Ground • Chassis Green Bonding Lug',
+  COMP_C: 'Compressor C • Common Fusite Pin (with Internal OL)',
+  COMP_S: 'Compressor S • Start Winding Fusite Pin',
+  COMP_R: 'Compressor R • Run Winding Fusite Pin',
+  FAN_C: 'Fan Motor C • Blue Common Lead',
+  FAN_S: 'Fan Motor S • Purple Start Lead (to Cap FAN)',
+  FAN_R: 'Fan Motor R • Black Run Lead (to T2/Cap C)',
+  TP: 'Gas Valve TP • Thermopile Positive (+600 mV OC)',
+  TH_TP: 'Gas Valve TH-TP • Thermopile Common Return (−)',
+  TH: 'Gas Valve TH • Main Operator Coil Input (2.0 Ω)',
+  HL_1: 'Hi-Limit HL1 • 450°F Manual Reset Switch Input',
+  HL_2: 'Hi-Limit HL2 • Output to Drain Interlock Switch',
+  TSTAT_1: 'Operating Tstat 1 • 200–400°F Capillary Switch Input',
+  TSTAT_2: 'Operating Tstat 2 • Output to Main Gas Valve TH',
+  DRAIN_1: 'Drain Interlock 1 • Microswitch Input (Closed Handle = Closed)',
+  DRAIN_2: 'Drain Interlock 2 • Output to Operating Tstat'
+};
+
+export const WIRE_PLAIN_ROLES: Record<string, string> = {
+  W_DISC_L1: 'W_DISC_L1 (10 AWG Black) • Disconnect Load L1 → Contactor L1',
+  W_DISC_L2: 'W_DISC_L2 (10 AWG Red) • Disconnect Load L2 → Contactor L2',
+  W_T1_CAPC: 'W_T1_CAPC (10 AWG Red) • Shunted Contactor T2 → Cap Common C',
+  W_T1_COMPC: 'W_T1_COMPC (10 AWG Black) • Contactor T1 → Compressor C',
+  W_T2_COMPR: 'W_T2_COMPR (10 AWG Red) • Contactor T2 → Compressor R',
+  W_HERM_COMPS: 'W_HERM_COMPS (12 AWG Yellow) • Cap HERM (45 µF) → Compressor S',
+  W_CAPC_FANR: 'W_CAPC_FANR (12 AWG Brown) • Cap C → Condenser Fan R',
+  W_FAN_FANS: 'W_FAN_FANS (12 AWG Purple) • Cap FAN (5 µF) → Condenser Fan S',
+  W_T1_FANC: 'W_T1_FANC (12 AWG Blue) • Contactor T1 → Condenser Fan C',
+  W_Y_HPS: 'W_Y_HPS (18 AWG Yellow) • Thermostat Y → High-Pressure Switch',
+  W_HPS_LPS: 'W_HPS_LPS (18 AWG Orange) • HPS Out → Low-Pressure Switch',
+  W_LPS_COIL: 'W_LPS_COIL (18 AWG Orange) • LPS Out → Contactor 24V Coil A'
+};
+
+export function shortNodeLabel(nodeId: string | null | undefined): string {
+  if (!nodeId) return '—';
+  return NODE_SHORT_LABELS[nodeId] ?? nodeId;
+}
+
+export function formatGuidedHoverTooltip(
+  hover: { label: string; kind: string; nodeId?: string; wireId?: string },
+  tapProbeTarget: 'red' | 'black',
+  guidedHints: boolean,
+  heldWireId?: string | null
+): string {
+  if (!guidedHints) return hover.label;
+  if (hover.kind === 'loto_hasp') {
+    return 'Steel LOTO Hasp — Click to lock out with red padlock';
+  }
+  if (hover.kind === 'terminal' && hover.nodeId) {
+    if (heldWireId) {
+      return `Click to land ${heldWireId} onto ${shortNodeLabel(hover.nodeId)}`;
+    }
+    const role = NODE_PLAIN_ROLES[hover.nodeId] ?? hover.label;
+    return `${role} — Click to touch ${tapProbeTarget === 'red' ? 'RED' : 'BLK'} probe`;
+  }
+  if (hover.kind === 'wire' && hover.wireId) {
+    const role = WIRE_PLAIN_ROLES[hover.wireId] ?? hover.label;
+    return `${role} — Click to pull/hold spade`;
+  }
+  if (hover.kind === 'mount_screw') {
+    return `${hover.label} — Click with 5/16" Driver to loosen/tighten`;
+  }
+  if (hover.kind === 'staged_part') {
+    return `${hover.label}`;
+  }
+  return hover.label;
+}
+
+export interface MicroStep {
+  label: string;
+  done: boolean;
+}
+
+export interface ActiveObjectiveInfo {
+  stepIndex: number;
+  totalSteps: number;
+  checkKey: string;
+  instruction: string;
+  substepCallout: string | null;
+  microSteps: MicroStep[];
+  beaconKey: string | null;
+  beaconStyle: BeaconStyle;
+  highlightKind: HighlightKind;
+  highlightTargetId: string | null;
+  highlightTargetIds: string[];
+  microLabel: string | null;
+  targetCamPreset: CameraPresetKey | null;
+  requiredMeterModes: MeterMode[] | null;
+  recommendedMeterMode: MeterMode | null;
+  wrongModeWarning: string | null;
+  requiredDockTool: 'driver' | 'meter' | 'manifold' | 'soap' | 'photo' | 'stow' | null;
+  targetNodes: [string, string] | null;
+  nextNodeId: string | null;
+  nextNodeLead: 'red' | 'black' | null;
+}
+
+export function hasAnyToolDeployed(snap: SimSnapshot): boolean {
+  const m = snap.electrical.meterReading;
+  const mc = snap.thermo.manifoldConnected;
+  return Boolean(
+    snap.workspace.activeToolId ||
+    m.redNode ||
+    m.blackNode ||
+    m.clampedWireId ||
+    mc.suction ||
+    mc.liquid
+  );
+}
+
+export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroStep[] {
+  const ws = snap.workspace;
+  const e = snap.electrical;
+  const t = snap.thermo;
+  const mc = t.manifoldConnected;
+
+  switch (checkKey) {
+    case 'elec_panel_removed':
+      return [
+        { label: `Remove 4 × 5/16" hex screws (${ws.elecScrewsRemoved.length}/4)`, done: ws.elecScrewsRemoved.length >= 4 },
+        { label: 'Lift electrical access cover off', done: ws.elecPanelRemoved }
+      ];
+    case 'disc_off_loto':
+    case 'lab_disc_off':
+      return [
+        { label: 'Open 60A disconnect box door', done: ws.disconnectDoorOpen },
+        { label: 'Pull ON/OFF block OUT', done: !e.disconnectClosed },
+        ...(checkKey === 'disc_off_loto'
+          ? [{ label: 'Snap on red LOTO padlock', done: e.lotoInstalled }]
+          : [])
+      ];
+    case 'live_dead_live':
+      return [
+        { label: 'Test LINE DL1 ↔ DL2 (~240V Live)', done: e.liveDeadLive.testedKnownLiveBefore },
+        { label: 'Test LOAD L1 ↔ L2 (0V Dead)', done: e.liveDeadLive.testedTargetDead },
+        { label: 'Re-test LINE DL1 ↔ DL2 (Verify meter)', done: e.liveDeadLive.testedKnownLiveAfter }
+      ];
+    case 'panel_reinstalled':
+      return [
+        { label: 'Click cover to put it back on', done: !ws.elecPanelRemoved },
+        { label: `Reinstall 4 × screws (${4 - ws.elecScrewsRemoved.length}/4)`, done: ws.elecScrewsRemoved.length === 0 }
+      ];
+    case 'returned_to_service':
+      return [
+        { label: 'Remove red LOTO padlock', done: !e.lotoInstalled },
+        { label: 'Push 60A disconnect block back IN (ON)', done: e.disconnectClosed },
+        { label: 'Close 60A NEMA 3R box door', done: !ws.disconnectDoorOpen },
+        { label: 'Stow all tools — click "Stow All [X]" on bottom bar', done: !hasAnyToolDeployed(snap) },
+        { label: 'Zip up Tool Bag — click open bag flap (or press [B])', done: !ws.bagOpen }
+      ];
+    case 'faults_cleared':
+      return [
+        { label: 'Resolve active unit fault(s)', done: snap.activeFaultIds.length === 0 },
+        { label: 'Reinstall electrical cover & 4 screws', done: !ws.elecPanelRemoved && ws.elecScrewsRemoved.length === 0 },
+        { label: 'Stow all tools — click "Stow All [X]" on bottom bar', done: !hasAnyToolDeployed(snap) },
+        { label: 'Zip up Tool Bag — click open bag flap (or press [B])', done: !ws.bagOpen }
+      ];
+    case 'wiring_photo_snapped':
+      return [
+        { label: 'Click "Photo [P]" on bottom bar (Before Wiring Photo)', done: snap.completedOnboardingSteps.includes('wiring_photo_snapped') }
+      ];
+    case 'cap_discharged':
+      return [
+        { label: 'Open 60A disconnect door', done: ws.disconnectDoorOpen || !e.disconnectClosed },
+        { label: 'Pull 60A disconnect OFF', done: !e.disconnectClosed },
+        { label: 'Apply red LOTO padlock', done: e.lotoInstalled },
+        { label: 'Press [BLD] on 3D/Mini Meter to bleed cap', done: snap.completedOnboardingSteps.includes('cap_discharged') }
+      ];
+    case 'tested_cap':
+      return [
+        { label: 'Click [ISO] on Meter (detach HERM)', done: e.wires.W_HERM_COMPS?.status === 'detached' },
+        { label: 'Set dial to µF & probe HERM ↔ C', done: snap.completedOnboardingSteps.includes('tested_cap') }
+      ];
+    case 'manifold_connected':
+      return [
+        { label: 'Hook Blue Suction hose → 7/8" valve', done: mc.suction },
+        { label: 'Hook Red Liquid hose → 3/8" valve', done: mc.liquid },
+        { label: 'Click Blue/Red handwheel to purge', done: mc.purged }
+      ];
+    case 'fuse_replaced': {
+      const fp = snap.workspace.physicalParts?.fuse_3a;
+      return [
+        { label: 'Fetch fresh 3A fuse (Tablet → Van Parts)', done: Boolean(fp?.stagedNew || fp?.mountedState === 'new_installed') },
+        { label: 'Pull blown 3A fuse out of inline holder', done: Boolean(fp && fp.mountedState !== 'original') },
+        { label: 'Click staged fresh 3A fuse to install', done: Boolean(snap.workspace.fuseReplaced || fp?.mountedState === 'new_installed') }
+      ];
+    }
+    case 'core_replaced':
+      return [
+        { label: 'Install new Schrader core (Van Parts)', done: ws.coreReplaced },
+        { label: `Evacuate ≤ 500 µm (${Math.round(mc.vacuumMicrons)} µm)`, done: mc.vacuumMicrons <= 500 },
+        { label: 'Run vacuum decay hold test', done: mc.vacuumDecayPassed || mc.vacuumDecayActive }
+      ];
+    case 'fry_door_opened':
+      return [
+        { label: 'Open Pitco SG14 front access door', done: Boolean(snap.fryer?.doorOpen) }
+      ];
+    case 'fry_probed_oc_mv':
+      return [
+        { label: 'Set gas knob to PILOT', done: snap.fryer?.gasKnob === 'PILOT' },
+        { label: 'Set 3D Meter dial to mV DC', done: e.meterReading.mode === 'VDC_2000MV' },
+        { label: 'Probe TP ↔ TH_TP (expect 550–750 mV OC)', done: snap.completedOnboardingSteps.includes('fry_probed_oc_mv') }
+      ];
+    case 'fry_probed_loaded_mv':
+      return [
+        { label: 'Turn gas knob to ON (main coil load)', done: snap.fryer?.gasKnob === 'ON' },
+        { label: 'Set 3D Meter dial to mV DC', done: e.meterReading.mode === 'VDC_2000MV' },
+        { label: 'Probe TP ↔ TH_TP or TH ↔ TH_TP', done: snap.completedOnboardingSteps.includes('fry_probed_loaded_mv') }
+      ];
+    case 'fry_probed_series_drop':
+      return [
+        { label: 'Set Meter dial to mV DC', done: e.meterReading.mode === 'VDC_2000MV' },
+        { label: 'Probe across HL_1 ↔ HL_2 (or TSTAT_1 ↔ TSTAT_2)', done: snap.completedOnboardingSteps.includes('fry_probed_series_drop') }
+      ];
+    case 'fry_gas_off':
+      return [
+        { label: 'Shut off manual gas supply or set knob OFF', done: Boolean(snap.fryer && (!snap.fryer.gasSupplyOpen || snap.fryer.gasKnob === 'OFF')) }
+      ];
+    case 'fry_fault_repaired': {
+      const f = snap.fryer;
+      return [
+        { label: `Clear active fryer faults (${snap.activeFaultIds.length} remaining)`, done: snap.activeFaultIds.length === 0 },
+        ...(f?.hiLimitTripped
+          ? [{ label: 'Reset 450°F Hi-Limit (once cooled < 405°F)', done: !f.hiLimitTripped }]
+          : [])
+      ];
+    }
+    case 'fry_returned_to_service': {
+      const f = snap.fryer;
+      return [
+        { label: 'Gas supply ON & pilot lit', done: Boolean(f?.gasSupplyOpen && f?.pilotLit) },
+        { label: 'Gas knob switched to ON', done: f?.gasKnob === 'ON' },
+        { label: 'Drain valve closed & front door shut', done: Boolean(f?.drainValveClosed && !f?.doorOpen) },
+        { label: 'Stow all tools — click "Stow All [X]"', done: !hasAnyToolDeployed(snap) },
+        { label: 'Zip up Tool Bag — press [B] or click flap', done: !ws.bagOpen }
+      ];
+    }
+    default:
+      return [];
+  }
+}
+
+export function getGeneralWrongRangeWarning(snap: SimSnapshot): string | null {
+  const m = snap.electrical.meterReading;
+  if (m.mode !== 'VAC_200') return null;
+  const r = m.redNode ?? '';
+  const b = m.blackNode ?? '';
+  const touchingLine =
+    (r === 'DISC_LINE_L1' || r === 'DISC_LINE_L2' || b === 'DISC_LINE_L1' || b === 'DISC_LINE_L2') ||
+    (snap.electrical.disconnectClosed &&
+      ((r === 'L1' && b === 'L2') || (r === 'L2' && b === 'L1') || (r === 'T1' && b === 'T2') || (r === 'T2' && b === 'T1')));
+  if (touchingLine || m.isOverLimit) {
+    return 'Switch meter to 600V~ first — currently VAC_200 (240V exceeds 200V range)';
+  }
+  return null;
+}
+
+function getLotoSubstep(snap: SimSnapshot, includePadlock: boolean): {
+  beaconKey: string;
+  beaconStyle: BeaconStyle;
+  callout: string;
+} {
+  const ws = snap.workspace;
+  const e = snap.electrical;
+  if (!ws.disconnectDoorOpen && e.disconnectClosed) {
+    return {
+      beaconKey: 'disc_door',
+      beaconStyle: 'default',
+      callout: 'Click the 60A disconnect door to swing it open'
+    };
+  }
+  if (e.disconnectClosed) {
+    return {
+      beaconKey: 'disc_handle',
+      beaconStyle: 'default',
+      callout: 'Click the black ON/OFF pull-out T-handle to pull it OUT'
+    };
+  }
+  if (includePadlock && !e.lotoInstalled) {
+    return {
+      beaconKey: 'disc_hasp',
+      beaconStyle: 'hasp',
+      callout: 'Click the bottom steel padlock hasp to snap your red LOTO padlock'
+    };
+  }
+  return {
+    beaconKey: 'disc_hasp',
+    beaconStyle: 'default',
+    callout: '60A disconnect is safely pulled OUT'
+  };
+}
+
+function resolveProbeTarget(
+  pair: [string, string],
+  snap: SimSnapshot,
+  tapProbeTarget: 'red' | 'black'
+): { nextNodeId: string; nextNodeLead: 'red' | 'black'; beaconKey: string; beaconStyle: BeaconStyle; callout: string } {
+  const [nodeA, nodeB] = pair;
+  const m = snap.electrical.meterReading;
+  const redOnPair = m.redNode === nodeA || m.redNode === nodeB;
+  const blkOnPair = m.blackNode === nodeA || m.blackNode === nodeB;
+
+  if (!redOnPair) {
+    const pick = blkOnPair && m.blackNode === nodeA ? nodeB : nodeA;
+    return {
+      nextNodeId: pick,
+      nextNodeLead: 'red',
+      beaconKey: pick,
+      beaconStyle: 'red',
+      callout: `NEXT: Touch ${shortNodeLabel(pick)} with RED probe`
+    };
+  }
+
+  const other = m.redNode === nodeA ? nodeB : nodeA;
+  const lead: 'red' | 'black' = blkOnPair ? tapProbeTarget : 'black';
+  const nextNode = blkOnPair && lead === 'red' ? m.redNode! : other;
+  return {
+    nextNodeId: nextNode,
+    nextNodeLead: lead,
+    beaconKey: nextNode,
+    beaconStyle: lead === 'red' ? 'red' : 'black',
+    callout: `NEXT: Touch ${shortNodeLabel(nextNode)} with ${lead === 'red' ? 'RED' : 'BLK'} probe`
+  };
+}
+
+export function getActiveObjective(
+  snap: SimSnapshot,
+  tapProbeTarget: 'red' | 'black'
+): ActiveObjectiveInfo | null {
+  const steps = snap.ticket.onboardingSteps;
+  if (!snap.ticket.isOnboarding || !steps || steps.length === 0) return null;
+
+  const doneSet = new Set(snap.completedOnboardingSteps);
+  const stepIndex = steps.findIndex((s) => !doneSet.has(s.checkKey));
+  if (stepIndex === -1) return null;
+
+  const current = steps[stepIndex];
+  const checkKey = current.checkKey;
+  const ws = snap.workspace;
+  const e = snap.electrical;
+  const currentMode = e.meterReading.mode;
+
+  let beaconKey: string | null = null;
+  let batchTargetIds: string[] = [];
+  let batchMicroLabel: string | null = null;
+  let beaconStyle: BeaconStyle = 'default';
+  let substepCallout: string | null = null;
+  let requiredMeterModes: MeterMode[] | null = null;
+  let recommendedMeterMode: MeterMode | null = null;
+  let requiredDockTool: 'driver' | 'meter' | 'manifold' | 'soap' | 'photo' | 'stow' | null = null;
+  let targetNodes: [string, string] | null = null;
+  let nextNodeId: string | null = null;
+  let nextNodeLead: 'red' | 'black' | null = null;
+
+  switch (checkKey) {
+    case 'bag_placed':
+      beaconKey = 'bag_ring';
+      substepCallout = 'Click the glowing ground ring (or press B) to set down your tool bag';
+      break;
+    case 'driver_equipped':
+      requiredDockTool = 'driver';
+      if (ws.bagOpen) {
+        beaconKey = 'bag_tool_driver';
+        batchMicroLabel = '5/16" Driver — Grab';
+        substepCallout = 'Click the glowing 5/16" Nut Driver inside your open bag (or press 1)';
+      } else {
+        beaconKey = 'bag_body';
+        substepCallout = 'Open your tool bag and grab the 5/16" nut driver (or press 1)';
+      }
+      break;
+    case 'elec_panel_removed':
+      if (ws.elecScrewsRemoved.length < 4) {
+        if (!ws.activeToolId?.startsWith('driver_')) {
+          requiredDockTool = 'driver';
+        }
+        if (ws.bagOpen && !ws.activeToolId?.startsWith('driver_')) {
+          beaconKey = 'bag_tool_driver';
+          batchMicroLabel = '5/16" Driver — Grab';
+          substepCallout = 'Click the glowing 5/16" Nut Driver inside your open bag (or press 1)';
+        } else {
+          const remaining = ELEC_SCREW_IDS.filter((id) => !ws.elecScrewsRemoved.includes(id));
+          beaconKey = remaining[0] ?? 'SCREW_ELEC_1';
+          batchTargetIds = [...remaining];
+          batchMicroLabel =
+            remaining.length === 1
+              ? '1× 5/16" Screw — Remove'
+              : `${remaining.length}× 5/16" Screws — Remove`;
+          substepCallout = `Remove remaining ${remaining.length} × 5/16" hex screws`;
+        }
+      } else {
+        beaconKey = 'elec_cover';
+        batchMicroLabel = 'Electrical Cover — Lift Off';
+        substepCallout = 'Click the electrical access cover to lift it off';
+      }
+      break;
+    case 'disc_off_loto': {
+      const sub = getLotoSubstep(snap, true);
+      beaconKey = sub.beaconKey;
+      beaconStyle = sub.beaconStyle;
+      substepCallout = sub.callout;
+      break;
+    }
+    case 'lab_disc_off': {
+      const sub = getLotoSubstep(snap, false);
+      beaconKey = sub.beaconKey;
+      beaconStyle = sub.beaconStyle;
+      substepCallout = sub.callout;
+      break;
+    }
+    case 'live_dead_live': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VAC_600', 'VAC_LOZ'];
+      recommendedMeterMode = 'VAC_600';
+      if (!e.liveDeadLive.testedKnownLiveBefore || e.liveDeadLive.testedTargetDead) {
+        targetNodes = ['DISC_LINE_L1', 'DISC_LINE_L2'];
+      } else {
+        targetNodes = ['L1', 'L2'];
+      }
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'schematic_opened':
+      if (getApplianceKind(snap.applianceId) === 'pitco_sg14') {
+        beaconKey = snap.fryer?.doorOpen ? 'gas_valve' : 'fryer_door';
+        substepCallout = snap.fryer?.doorOpen
+          ? 'Press [L] (or click "L: Schematic" on the bottom bar) to open the 2D Millivolt Ladder'
+          : 'Open the Pitco SG14 front door first to inspect the control bay';
+      } else {
+        beaconKey = ws.elecPanelRemoved ? 'cover_schematic' : 'elec_cover';
+        substepCallout = ws.elecPanelRemoved
+          ? 'Click the wiring diagram sticker on the removed cover (or press L)'
+          : 'Remove the electrical cover first to see its wiring diagram';
+      }
+      break;
+    case 'probed_coil': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VAC_600', 'VAC_200', 'VAC_LOZ'];
+      recommendedMeterMode = 'VAC_600';
+      targetNodes = ['COIL_A', 'SEC_C'];
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'probed_l1_t1': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VAC_600', 'VAC_200', 'VAC_LOZ'];
+      recommendedMeterMode = 'VAC_600';
+      targetNodes = ['L1', 'T1'];
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'wiring_photo_snapped':
+      beaconKey = null;
+      requiredDockTool = 'photo';
+      substepCallout = 'Click "Photo [P]" on the bottom bar (or press [P]) to capture your Before Wiring Photo';
+      break;
+    case 'cap_discharged': {
+      if (e.disconnectClosed || !e.lotoInstalled) {
+        const sub = getLotoSubstep(snap, true);
+        beaconKey = sub.beaconKey;
+        beaconStyle = sub.beaconStyle;
+        substepCallout = sub.callout;
+      } else {
+        if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+        beaconKey = 'CAP_HERM';
+        substepCallout = 'Press [BLD] on the 3D Meter or Mini-Meter to bleed the capacitor safely';
+      }
+      break;
+    }
+    case 'tested_cap':
+    case 'lab_cap_skewed':
+    case 'lab_cap_isolated': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['CAP_UF'];
+      recommendedMeterMode = 'CAP_UF';
+      targetNodes = ['CAP_C', 'CAP_HERM'];
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else if (e.wires.W_HERM_COMPS?.status !== 'detached') {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = 'CAP_HERM';
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = 'Click [BLD] to bleed safely, then [ISO] to detach HERM before measuring µF';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'lab_ghost_10m': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VAC_600', 'VAC_200'];
+      recommendedMeterMode = 'VAC_600';
+      targetNodes = ['GHOST_FLOAT', 'GND'];
+      const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+      beaconKey = p.beaconKey;
+      beaconStyle = p.beaconStyle;
+      nextNodeId = p.nextNodeId;
+      nextNodeLead = p.nextNodeLead;
+      const onGhost =
+        (e.meterReading.redNode === 'GHOST_FLOAT' || e.meterReading.blackNode === 'GHOST_FLOAT') &&
+        (e.meterReading.redNode === 'GND' || e.meterReading.blackNode === 'GND');
+      substepCallout = onGhost
+        ? p.callout
+        : 'Press [L] to open 2D Ladder → click "Probe Ghost Trap" in VAC mode';
+      break;
+    }
+    case 'lab_ghost_loz': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VAC_LOZ'];
+      recommendedMeterMode = 'VAC_LOZ';
+      targetNodes = ['GHOST_FLOAT', 'GND'];
+      const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+      beaconKey = p.beaconKey;
+      beaconStyle = p.beaconStyle;
+      nextNodeId = p.nextNodeId;
+      nextNodeLead = p.nextNodeLead;
+      substepCallout = p.callout;
+      break;
+    }
+    case 'lab_fuse_popped': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['OHMS_200', 'OHMS_20K', 'CONT'];
+      recommendedMeterMode = 'OHMS_200';
+      targetNodes = ['DISC_LINE_L1', 'DISC_LINE_L2'];
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'lab_fuse_replaced':
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      beaconKey = 'meter_dial';
+      batchMicroLabel = 'Meter [CLM/FUSE] — Replace Fuse';
+      substepCallout = 'Click [CLM/FUSE] on the 3D Meter (or Replace Fuse in the Mini-Meter)';
+      break;
+    case 'lab_clamp_bundle':
+    case 'lab_clamp_single':
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['AMPS_CLAMP'];
+      recommendedMeterMode = 'AMPS_CLAMP';
+      beaconKey = 'meter_dial';
+      substepCallout =
+        checkKey === 'lab_clamp_bundle'
+          ? 'Switch meter to A~ and clamp BUNDLE_L1_L2'
+          : 'Cycle clamp to single conductor W_T1_COMPC';
+      break;
+    case 'fuse_replaced': {
+      const fp = snap.workspace.physicalParts?.fuse_3a;
+      if (!ws.bagPlaced) {
+        beaconKey = 'bag_ring';
+        substepCallout = 'Set down your tool bag first, then fetch a 3A fuse from Van Parts';
+      } else if (fp && fp.mountedState === 'removed' && fp.stagedNew) {
+        beaconKey = 'staged_part';
+        substepCallout = 'Click the staged fresh 3A fuse beside the bay to snap it into the holder!';
+      } else if (fp && fp.stagedNew && fp.mountedState === 'original') {
+        beaconKey = 'fuse_3a_atc';
+        substepCallout = 'Click the blown purple 3A fuse inside the bay to pull it straight out!';
+      } else {
+        beaconKey = 'tablet';
+        substepCallout = 'Open Service Tablet [T] → Van Parts → Fetch 3A ATC Fuse (Stage)';
+      }
+      break;
+    }
+    case 'manifold_connected':
+      if (!ws.activeToolId?.startsWith('manifold_')) requiredDockTool = 'manifold';
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('manifold_')) {
+        beaconKey = 'bag_tool_manifold';
+        batchMicroLabel = '3D Manifold — Grab';
+        substepCallout = 'Click the glowing 3D Manifold inside your open bag (or press 3)';
+      } else if (!snap.thermo.manifoldConnected.suction) {
+        beaconKey = 'valve_suction';
+        substepCallout = 'Connect Blue Suction hose to the 7/8" suction service valve';
+      } else if (!snap.thermo.manifoldConnected.liquid) {
+        beaconKey = 'valve_liquid';
+        substepCallout = 'Connect Red Liquid hose to the 3/8" liquid service valve';
+      } else {
+        beaconKey = 'manifold_wheel_low';
+        substepCallout = 'Click the Blue handwheel to purge the manifold hoses';
+      }
+      break;
+    case 'soap_applied':
+      if (!ws.activeToolId?.startsWith('leak_')) requiredDockTool = 'soap';
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('leak_')) {
+        beaconKey = 'bag_tool_soap';
+        batchMicroLabel = 'Big Blu Soap — Grab';
+        substepCallout = 'Click the glowing Big Blu Soap bottle inside your open bag (or press 4)';
+      } else {
+        beaconKey = 'valve_suction';
+      }
+      break;
+    case 'recovered_zero':
+      beaconKey = 'pad_rig';
+      substepCallout = 'Pull 60A disconnect OFF and click REC on the pad rig to recover to 0 psig';
+      break;
+    case 'core_replaced':
+      if (!ws.coreReplaced) {
+        beaconKey = 'tablet';
+        substepCallout = 'Open Service Tablet [T] → Van Parts → Replace Schrader Core';
+      } else {
+        beaconKey = 'pad_rig';
+        substepCallout =
+          snap.thermo.manifoldConnected.vacuumMicrons > 500
+            ? `Click VAC on the pad rig to pull vacuum ≤ 500 µm (now ${Math.round(snap.thermo.manifoldConnected.vacuumMicrons)} µm)`
+            : 'Click DKY on the pad rig to run vacuum decay hold test';
+      }
+      break;
+    case 'panel_reinstalled':
+      if (ws.elecPanelRemoved) {
+        beaconKey = 'elec_cover';
+        batchMicroLabel = 'Electrical Cover — Reinstall';
+        substepCallout = 'Click the removed access cover beside the unit to seat it back on';
+      } else if (ws.elecScrewsRemoved.length > 0) {
+        if (!ws.activeToolId?.startsWith('driver_')) {
+          requiredDockTool = 'driver';
+        }
+        if (ws.bagOpen && !ws.activeToolId?.startsWith('driver_')) {
+          beaconKey = 'bag_tool_driver';
+          batchMicroLabel = '5/16" Driver — Grab';
+          substepCallout = 'Click the glowing 5/16" Nut Driver inside your open bag (or press 1)';
+        } else {
+          const remaining = ELEC_SCREW_IDS.filter((id) => ws.elecScrewsRemoved.includes(id));
+          beaconKey = remaining[0] ?? 'SCREW_ELEC_1';
+          batchTargetIds = [...remaining];
+          batchMicroLabel =
+            remaining.length === 1
+              ? '1× 5/16" Screw — Reinstall'
+              : `${remaining.length}× 5/16" Screws — Reinstall`;
+          substepCallout = ws.activeToolId?.startsWith('driver_')
+            ? 'Click all glowing empty screw holes (or loose screws in magnetic tray) to fasten'
+            : 'Equip 5/16" Nut Driver [1], then click the glowing screw holes (or tray screws) to fasten';
+        }
+      } else {
+        beaconKey = null;
+      }
+      break;
+    case 'returned_to_service':
+      if (e.lotoInstalled) {
+        beaconKey = 'disc_hasp';
+        beaconStyle = 'hasp';
+        batchMicroLabel = 'Red LOTO Padlock — Remove';
+        substepCallout = 'Click the red LOTO padlock to remove it before restoring power';
+      } else if (!e.disconnectClosed) {
+        beaconKey = 'disc_handle';
+        batchMicroLabel = 'Pull-Out Block — Push IN (ON)';
+        substepCallout = 'Click the black ON/OFF pull-out block to push it back IN';
+      } else if (ws.disconnectDoorOpen) {
+        beaconKey = 'disc_door';
+        batchMicroLabel = 'Disconnect Door — Close';
+        substepCallout = 'Click the 60A disconnect box door to close and latch it';
+      } else if (hasAnyToolDeployed(snap)) {
+        beaconKey = null;
+        requiredDockTool = 'stow';
+        substepCallout = 'Stow all tools back into your bag — click "Stow All [X]" on the bottom bar (or click each tool back into the bag)';
+      } else if (ws.bagOpen) {
+        beaconKey = 'bag_body';
+        substepCallout = 'Zip up and lift your Tool Bag — click the open bag flap (or press [B]) to pack up';
+      } else {
+        beaconKey = null;
+        substepCallout = 'All set! Open Tablet [T] → Sign Off Work Order';
+      }
+      break;
+    case 'faults_cleared': {
+      const pp = snap.workspace.physicalParts;
+      const anyStagedReady = Boolean(
+        (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'removed') ||
+        (pp?.cap_dual?.stagedNew && pp.cap_dual.mountedState === 'removed') ||
+        (pp?.contactor?.stagedNew && pp.contactor.mountedState === 'removed')
+      );
+      if (snap.activeFaultIds.length > 0) {
+        if (anyStagedReady) {
+          beaconKey = 'staged_part';
+          substepCallout = 'Click the staged replacement part beside the bay to install it!';
+        } else if (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'original') {
+          beaconKey = 'fuse_3a_atc';
+          batchMicroLabel = '3A ATC Fuse — Pull Out';
+          substepCallout = 'Pull the old 3A ATC fuse straight out to install the staged replacement';
+        } else if (pp?.contactor?.stagedNew && pp.contactor.mountedState === 'original') {
+          beaconKey = 'contactor_c25';
+          batchMicroLabel = 'CC1 Contactor — Swap';
+          substepCallout = 'Detach leads & mounting screws, remove old CC1 contactor, then click staged part';
+        } else if (pp?.cap_dual?.stagedNew && pp.cap_dual.mountedState === 'original') {
+          beaconKey = 'cap_dual_45_5';
+          batchMicroLabel = '45/5 µF Cap — Swap';
+          substepCallout = 'Detach leads & strap screw, remove old dual cap, then click staged part';
+        } else if (snap.activeFaultIds.length === 1 && snap.activeFaultIds[0] === 'ac_leaking_schrader') {
+          beaconKey = 'pad_rig';
+          substepCallout = 'Weigh in R-454B as LIQUID ONLY (~104 oz) using CHG on the pad rig';
+        } else {
+          beaconKey = 'tablet';
+          substepCallout = 'Open Tablet [T] → Van Parts to stage replacement part(s), then swap physically';
+        }
+      } else if (ws.elecPanelRemoved) {
+        beaconKey = 'elec_cover';
+        batchMicroLabel = 'Electrical Cover — Reinstall';
+        substepCallout = 'Click the removed access cover beside the unit to seat it back on';
+      } else if (ws.elecScrewsRemoved.length > 0) {
+        if (!ws.activeToolId?.startsWith('driver_')) {
+          requiredDockTool = 'driver';
+        }
+        if (ws.bagOpen && !ws.activeToolId?.startsWith('driver_')) {
+          beaconKey = 'bag_tool_driver';
+          batchMicroLabel = '5/16" Driver — Grab';
+          substepCallout = 'Click the glowing 5/16" Nut Driver inside your open bag (or press 1)';
+        } else {
+          const remaining = ELEC_SCREW_IDS.filter((id) => ws.elecScrewsRemoved.includes(id));
+          beaconKey = remaining[0] ?? 'SCREW_ELEC_1';
+          batchTargetIds = [...remaining];
+          batchMicroLabel =
+            remaining.length === 1
+              ? '1× 5/16" Screw — Reinstall'
+              : `${remaining.length}× 5/16" Screws — Reinstall`;
+          substepCallout = 'Reinstall the remaining electrical cover screws (click empty holes or tray screws)';
+        }
+      } else if (hasAnyToolDeployed(snap)) {
+        beaconKey = null;
+        requiredDockTool = 'stow';
+        substepCallout = 'Stow all tools back into your bag — click "Stow All [X]" on the bottom bar';
+      } else if (ws.bagOpen) {
+        beaconKey = 'bag_body';
+        substepCallout = 'Zip up and lift your Tool Bag — click the open bag flap (or press [B]) to pack up';
+      } else {
+        beaconKey = null;
+        substepCallout = 'Open Tablet [T] → Sign Off Work Order';
+      }
+      break;
+    }
+    case 'fry_door_opened':
+      beaconKey = 'fryer_door';
+      batchMicroLabel = 'Front Control Door — Open';
+      substepCallout = 'Click the stainless lower front door (or Control Bay button) to swing it open';
+      break;
+    case 'fry_probed_oc_mv': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VDC_2000MV'];
+      recommendedMeterMode = 'VDC_2000MV';
+      targetNodes = ['TP', 'TH_TP'];
+      if (snap.fryer && snap.fryer.gasKnob !== 'PILOT') {
+        beaconKey = 'gas_knob';
+        batchMicroLabel = 'Gas Knob — Set to PILOT';
+        substepCallout = 'Click the Robertshaw gas knob until it rests at PILOT (or use Tablet → Work Order)';
+      } else if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'fry_probed_loaded_mv': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VDC_2000MV'];
+      recommendedMeterMode = 'VDC_2000MV';
+      targetNodes = ['TP', 'TH_TP'];
+      if (snap.fryer && snap.fryer.gasKnob !== 'ON') {
+        beaconKey = 'gas_knob';
+        batchMicroLabel = 'Gas Knob — Turn to ON';
+        substepCallout = 'Turn the gas knob to ON to load the 2.0 Ω main gas valve coil, then read mV DC';
+      } else if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'fry_probed_series_drop': {
+      if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+      requiredMeterModes = ['VDC_2000MV'];
+      recommendedMeterMode = 'VDC_2000MV';
+      targetNodes = ['HL_1', 'HL_2'];
+      if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+        beaconKey = 'bag_tool_meter';
+        batchMicroLabel = '3D Multimeter — Grab';
+        substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+      } else {
+        const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+        beaconKey = p.beaconKey;
+        beaconStyle = p.beaconStyle;
+        nextNodeId = p.nextNodeId;
+        nextNodeLead = p.nextNodeLead;
+        substepCallout = p.callout;
+      }
+      break;
+    }
+    case 'fry_gas_off':
+      beaconKey = 'gas_supply_valve';
+      batchMicroLabel = 'Manual Gas Shutoff — OFF';
+      substepCallout = 'Shut off manual gas supply (or set Gas Knob to OFF) before servicing combustion parts';
+      break;
+    case 'fry_fault_repaired':
+      if (snap.activeFaultIds.length > 0) {
+        beaconKey = 'tablet';
+        substepCallout = 'Open Tablet [T] → Van Parts to repair/replace the faulty fryer component(s)';
+      } else if (snap.fryer?.hiLimitTripped) {
+        beaconKey = 'hi_limit_reset';
+        batchMicroLabel = '450°F Hi-Limit — Reset';
+        substepCallout = 'Once oil cools below 405°F, click the red Hi-Limit reset button (or Tablet → Van Parts)';
+      } else {
+        beaconKey = null;
+      }
+      break;
+    case 'fry_returned_to_service': {
+      const f = snap.fryer;
+      if (f && !f.gasSupplyOpen) {
+        beaconKey = 'gas_supply_valve';
+        batchMicroLabel = 'Manual Gas Supply — ON';
+        substepCallout = 'Reopen the manual gas supply valve';
+      } else if (f && !f.pilotLit) {
+        beaconKey = 'gas_knob';
+        batchMicroLabel = 'Pilot — Hold to Ignite';
+        substepCallout = 'Use Tablet → Work Order → Ignite / Hold Pilot (or Shift+Click Gas Knob)';
+      } else if (f && f.gasKnob !== 'ON') {
+        beaconKey = 'gas_knob';
+        batchMicroLabel = 'Gas Knob — Turn ON';
+        substepCallout = 'Turn the gas knob to ON to confirm burner ignition';
+      } else if (f && !f.drainValveClosed) {
+        beaconKey = 'drain_handle';
+        batchMicroLabel = 'Drain Valve — Close';
+        substepCallout = 'Close the oil drain valve handle completely';
+      } else if (f?.doorOpen) {
+        beaconKey = 'fryer_door';
+        batchMicroLabel = 'Front Control Door — Close';
+        substepCallout = 'Swing the stainless front access door shut';
+      } else if (hasAnyToolDeployed(snap)) {
+        beaconKey = null;
+        requiredDockTool = 'stow';
+        substepCallout = 'Stow all tools back into your bag — click "Stow All [X]" on the bottom bar';
+      } else if (ws.bagOpen) {
+        beaconKey = 'bag_body';
+        substepCallout = 'Zip up your Tool Bag — click the open bag flap (or press [B])';
+      } else {
+        beaconKey = null;
+        substepCallout = 'All set! Open Tablet [T] → Sign Off Work Order';
+      }
+      break;
+    }
+    default:
+      beaconKey = null;
+  }
+
+  let wrongModeWarning: string | null = null;
+  if (requiredMeterModes && recommendedMeterMode && !requiredMeterModes.includes(currentMode)) {
+    const recLabel = METER_MODE_LABELS[recommendedMeterMode];
+    wrongModeWarning = `Switch meter to ${recLabel} first — currently ${currentMode}`;
+  } else {
+    wrongModeWarning = getGeneralWrongRangeWarning(snap);
+  }
+
+  const highlightTargetId = beaconKey;
+  const highlightTargetIds =
+    batchTargetIds.length > 0 ? batchTargetIds : highlightTargetId ? [highlightTargetId] : [];
+  const highlightKind = classifyHighlightKind(highlightTargetId);
+  const microLabel = batchMicroLabel ?? getMicroTargetLabel(highlightTargetId, nextNodeLead);
+  const targetCamPreset = resolveTargetCamPreset(highlightTargetId);
+
+  return {
+    stepIndex,
+    totalSteps: steps.length,
+    checkKey,
+    instruction: current.instruction,
+    substepCallout,
+    microSteps: getMicroStepsForKey(checkKey, snap),
+    beaconKey,
+    beaconStyle,
+    highlightKind,
+    highlightTargetId,
+    highlightTargetIds,
+    microLabel,
+    targetCamPreset,
+    requiredMeterModes,
+    recommendedMeterMode,
+    wrongModeWarning,
+    requiredDockTool,
+    targetNodes,
+    nextNodeId,
+    nextNodeLead
+  };
+}
+
+export function translateLiveReading(snap: SimSnapshot): string | null {
+  const m = snap.electrical.meterReading;
+  const e = snap.electrical;
+  const t = snap.thermo;
+  const f = snap.fryer;
+
+  if (f && m.redNode && m.blackNode) {
+    const pair = [m.redNode, m.blackNode].sort().join('|');
+    const mv = m.value ?? 0;
+    if (m.mode === 'VDC_2000MV') {
+      if (pair === 'TH_TP|TP') {
+        if (mv < 50) return `${mv.toFixed(0)} mV — Pilot is OUT or thermopile is open/cold.`;
+        if (mv < 200) return `${mv.toFixed(0)} mV — COLLAPSED under load! Weak thermopile or clogged pilot.`;
+        if (mv >= 325 && !f.mainBurnersFiring) return `${mv.toFixed(0)} mV healthy source — check series safety loop & main coil.`;
+        return `${mv.toFixed(0)} mV DC across thermopile (${f.mainBurnersFiring ? 'under main valve load' : 'open-circuit / pilot hold'}).`;
+      }
+      if (pair === 'TH|TH_TP') {
+        if (mv >= 200 && !f.mainBurnersFiring && f.gasKnob === 'ON') {
+          return `${mv.toFixed(0)} mV reaching main coil (2.0 Ω) but burners are dark — likely FAILED GAS VALVE coil!`;
+        }
+        if (mv < 50 && f.tstatClosed) {
+          return `${mv.toFixed(0)} mV at main valve TH — loop is open upstream (check Hi-Limit, Drain Sw, Tstat).`;
+        }
+        return `${mv.toFixed(0)} mV DC feeding main gas valve operator coil.`;
+      }
+      if (pair === 'HL_1|HL_2' || pair === 'TSTAT_1|TSTAT_2' || pair === 'DRAIN_1|DRAIN_2') {
+        if (mv > 250) return `${mv.toFixed(0)} mV across switch = OPEN switch! (Hi-Limit tripped, drain open, or Tstat open.)`;
+        if (mv > 50) return `${mv.toFixed(0)} mV drop across CLOSED switch! High resistance (>50–100 mV) = corroded spade terminals!`;
+        return `${mv.toFixed(0)} mV drop across closed switch — clean, low-resistance contact.`;
+      }
+    }
+  }
+
+  if (m.mode === 'AMPS_CLAMP') {
+    if (m.clampedWireId === 'BUNDLE_L1_L2') {
+      return `Clamped paired L1+L2 cable → ${(m.value ?? 0).toFixed(2)} A! Opposite currents cancel magnetically — always clamp ONE wire.`;
+    }
+    if (m.clampedWireId === 'W_T1_COMPC') {
+      return `Single conductor W_T1_COMPC reads ${(m.value ?? 0).toFixed(1)} A — true compressor draw (RLA rated 14.6 A).`;
+    }
+  }
+
+  if (m.redNode && m.blackNode) {
+    const pair = [m.redNode, m.blackNode].sort().join('|');
+    const v = m.value ?? 0;
+
+    if (m.mode === 'VAC_LOZ' && pair === 'GHOST_FLOAT|GND') {
+      return `LoZ (3 kΩ load) collapsed the phantom voltage down to ${v.toFixed(2)} VAC — proving it was a ghost reading!`;
+    }
+    if (m.isGhostVoltageWarning) {
+      return `Reading ${v.toFixed(1)}V on a floating wire? That's capacitive "ghost voltage" — switch to LoZ to bleed it away!`;
+    }
+    if (pair === 'DISC_LINE_L1|DISC_LINE_L2' && m.mode.startsWith('VAC')) {
+      return v > 180
+        ? `LINE reads ${v.toFixed(0)} VAC — healthy live 240V utility supply confirmed.`
+        : `LINE reads ${v.toFixed(1)} VAC — main breaker may be off.`;
+    }
+    if ((pair === 'L1|L2' || pair === 'T1|T2') && m.mode.startsWith('VAC')) {
+      return v < 2
+        ? `LOAD reads ${v.toFixed(1)} VAC — circuit is safely dead (zero energy).`
+        : `LOAD reads ${v.toFixed(0)} VAC — CAREFUL! 240V is still live here!`;
+    }
+    if (pair === 'L1|T1' && m.mode.startsWith('VAC')) {
+      if (!e.contactorClosed) return `Contactor is OPEN, so ${v.toFixed(0)} VAC across L1–T1 is normal.`;
+      return v > 3
+        ? `Drop is ${v.toFixed(1)} VAC across CLOSED contacts! Healthy is < 0.5V — contactor is badly pitted!`
+        : `Drop is ${v.toFixed(2)} VAC across closed contacts — nice clean connection (< 0.5V).`;
+    }
+    if (pair === 'COIL_A|SEC_C' && m.mode.startsWith('VAC')) {
+      return v < 5
+        ? `Coil reads ${v.toFixed(1)} VAC — 24V power isn't reaching CC1 (check 3A fuse, Y, HPS & LPS!).`
+        : `Coil reads ${v.toFixed(1)} VAC — healthy 24V control signal energizing contactor.`;
+    }
+    if (m.mode === 'CAP_UF' && (pair === 'CAP_C|CAP_HERM' || pair === 'CAP_C|CAP_FAN')) {
+      if (pair === 'CAP_C|CAP_HERM' && e.wires.W_HERM_COMPS?.status === 'seated') {
+        return `HERM wire is still connected! Reading ${v.toFixed(1)} µF may be skewed by motor windings — click [ISO] to isolate.`;
+      }
+      const target = pair === 'CAP_C|CAP_HERM' ? 45 : 5;
+      const pct = ((v - target) / target) * 100;
+      return Math.abs(pct) > 6
+        ? `Measured ${v.toFixed(1)} µF (rated ${target} µF, ${pct.toFixed(0)}% drift) — outside ±6% tolerance, replace cap!`
+        : `Measured ${v.toFixed(1)} µF (rated ${target} µF) — healthy and inside tolerance.`;
+    }
+  }
+
+  if (t.manifoldConnected.suction && t.manifoldConnected.liquid && t.manifoldConnected.purged) {
+    if (t.superheatF > 20) {
+      return `Superheat is ${t.superheatF.toFixed(1)}°F (high > 14°F) — coil is starved of refrigerant (likely low charge/leak)!`;
+    }
+    if (t.superheatF < 6 && e.compRunning) {
+      return `Superheat is ${t.superheatF.toFixed(1)}°F (low < 8°F) — risk of liquid refrigerant flooding compressor.`;
+    }
+    if (t.drierDeltaTF > 3) {
+      return `Filter drier ΔT is ${t.drierDeltaTF.toFixed(1)}°F — a restricted drier acts like a mini metering device!`;
+    }
+  }
+
+  return null;
+}
+
+export type TabletTargetTab = 'workorder' | 'parts' | 'photos' | 'ptchart' | 'pocket' | 'dispatch' | 'shop';
+
+export type TabletTargetAction =
+  | 'swap_fuse_3a'
+  | 'replace_schrader_core'
+  | 'swap_contactor'
+  | 'swap_cap_dual'
+  | 'replace_filter_drier'
+  | 'clean_condenser'
+  | 'reset_hps'
+  | 'tighten_spades'
+  | 'cool_comp_ol'
+  | 'toggle_disc'
+  | 'toggle_loto'
+  | 'clean_spades'
+  | 'replace_thermopile'
+  | 'replace_operating_tstat'
+  | 'reset_hi_limit'
+  | 'toggle_gas_supply'
+  | 'toggle_fryer_door'
+  | 'sign_off';
+
+export interface TabletTutorialTarget {
+  tab: TabletTargetTab;
+  action: TabletTargetAction;
+  label: string;
+}
+
+const FAULT_TO_TABLET_ACTION: Record<string, { action: TabletTargetAction; label: string }> = {
+  ac_blown_3a_fuse: { action: 'swap_fuse_3a', label: 'Swap 3A Fuse' },
+  ac_leaking_schrader: { action: 'replace_schrader_core', label: 'Replace Core' },
+  ac_pitted_contactor: { action: 'swap_contactor', label: 'Swap Contactor' },
+  ac_open_contactor_coil: { action: 'swap_contactor', label: 'Swap Contactor' },
+  ac_weak_cap_18: { action: 'swap_cap_dual', label: 'Swap 45/5 µF Cap' },
+  ac_open_cap_bulged: { action: 'swap_cap_dual', label: 'Swap 45/5 µF Cap' },
+  ac_open_fan_cap: { action: 'swap_cap_dual', label: 'Swap 45/5 µF Cap' },
+  ac_restricted_drier: { action: 'replace_filter_drier', label: 'Replace Drier' },
+  ac_dirty_condenser: { action: 'clean_condenser', label: 'Wash Coil' },
+  ac_hps_open_ghost: { action: 'reset_hps', label: 'Reset HPS' },
+  ac_loose_spade: { action: 'tighten_spades', label: 'Reseat Spades' },
+  ac_comp_hot_overload: { action: 'cool_comp_ol', label: 'Cool Comp OL' },
+  pitco_corroded_spades: { action: 'clean_spades', label: 'Clean Spades' },
+  pitco_weak_thermopile: { action: 'replace_thermopile', label: 'Replace Thermopile' },
+  pitco_welded_tstat: { action: 'replace_operating_tstat', label: 'Replace Tstat' },
+  pitco_tripped_hi_limit: { action: 'reset_hi_limit', label: 'Reset Hi-Limit' }
+};
+
+export function getTabletTutorialTarget(snap: SimSnapshot): TabletTutorialTarget | null {
+  const steps = snap.ticket.onboardingSteps;
+  if (!snap.ticket.isOnboarding || !steps || steps.length === 0) return null;
+
+  const doneSet = new Set(snap.completedOnboardingSteps);
+  const current = steps.find((s) => !doneSet.has(s.checkKey));
+  if (!current) {
+    return { tab: 'workorder', action: 'sign_off', label: 'Sign Off Work Order' };
+  }
+
+  switch (current.checkKey) {
+    case 'fuse_replaced': {
+      const fp = snap.workspace.physicalParts?.fuse_3a;
+      if (fp && (fp.stagedNew || fp.mountedState === 'new_installed')) return null;
+      return { tab: 'parts', action: 'swap_fuse_3a', label: 'Fetch 3A ATC Fuse (Stage)' };
+    }
+    case 'core_replaced':
+      if (!snap.workspace.coreReplaced) {
+        return { tab: 'parts', action: 'replace_schrader_core', label: 'Replace Schrader Core' };
+      }
+      return null;
+    case 'disc_off_loto':
+      if (snap.electrical.disconnectClosed) {
+        return { tab: 'workorder', action: 'toggle_disc', label: 'Turn Disconnect OFF' };
+      }
+      if (!snap.electrical.lotoInstalled) {
+        return { tab: 'workorder', action: 'toggle_loto', label: 'Apply LOTO' };
+      }
+      return null;
+    case 'lab_disc_off':
+      return snap.electrical.disconnectClosed
+        ? { tab: 'workorder', action: 'toggle_disc', label: 'Turn Disconnect OFF' }
+        : null;
+    case 'returned_to_service':
+      if (snap.electrical.lotoInstalled) {
+        return { tab: 'workorder', action: 'toggle_loto', label: 'Remove LOTO' };
+      }
+      if (!snap.electrical.disconnectClosed) {
+        return { tab: 'workorder', action: 'toggle_disc', label: 'Turn Disconnect ON' };
+      }
+      if (!snap.workspace.disconnectDoorOpen && !hasAnyToolDeployed(snap) && !snap.workspace.bagOpen) {
+        return { tab: 'workorder', action: 'sign_off', label: 'Sign Off Work Order' };
+      }
+      return null;
+    case 'fry_door_opened':
+      return snap.fryer?.doorOpen
+        ? null
+        : { tab: 'workorder', action: 'toggle_fryer_door', label: 'Open Front Door' };
+    case 'fry_gas_off':
+      return snap.fryer && snap.fryer.gasSupplyOpen && snap.fryer.gasKnob !== 'OFF'
+        ? { tab: 'workorder', action: 'toggle_gas_supply', label: 'Gas Supply OFF' }
+        : null;
+    case 'fry_fault_repaired': {
+      for (const fid of snap.activeFaultIds) {
+        const mapped = FAULT_TO_TABLET_ACTION[fid];
+        if (mapped) return { tab: 'parts', action: mapped.action, label: mapped.label };
+      }
+      if (snap.fryer?.hiLimitTripped) {
+        return { tab: 'parts', action: 'reset_hi_limit', label: 'Reset Hi-Limit' };
+      }
+      return null;
+    }
+    case 'fry_returned_to_service': {
+      const f = snap.fryer;
+      if (f && !f.gasSupplyOpen) {
+        return { tab: 'workorder', action: 'toggle_gas_supply', label: 'Gas Supply ON' };
+      }
+      if (f?.doorOpen) {
+        return { tab: 'workorder', action: 'toggle_fryer_door', label: 'Close Front Door' };
+      }
+      if (!hasAnyToolDeployed(snap) && !snap.workspace.bagOpen) {
+        return { tab: 'workorder', action: 'sign_off', label: 'Sign Off Work Order' };
+      }
+      return null;
+    }
+    case 'faults_cleared': {
+      for (const fid of snap.activeFaultIds) {
+        const mapped = FAULT_TO_TABLET_ACTION[fid];
+        if (mapped) {
+          const pp = snap.workspace.physicalParts;
+          if (mapped.action === 'swap_fuse_3a' && pp?.fuse_3a && (pp.fuse_3a.stagedNew || pp.fuse_3a.mountedState === 'new_installed')) continue;
+          if (mapped.action === 'swap_cap_dual' && pp?.cap_dual && (pp.cap_dual.stagedNew || pp.cap_dual.mountedState === 'new_installed')) continue;
+          if (mapped.action === 'swap_contactor' && pp?.contactor && (pp.contactor.stagedNew || pp.contactor.mountedState === 'new_installed')) continue;
+          return { tab: 'parts', action: mapped.action, label: mapped.label };
+        }
+      }
+      if (
+        snap.activeFaultIds.length === 0 &&
+        !snap.workspace.elecPanelRemoved &&
+        snap.workspace.elecScrewsRemoved.length === 0 &&
+        !hasAnyToolDeployed(snap) &&
+        !snap.workspace.bagOpen
+      ) {
+        return { tab: 'workorder', action: 'sign_off', label: 'Sign Off Work Order' };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}

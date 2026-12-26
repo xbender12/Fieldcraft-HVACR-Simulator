@@ -1,0 +1,1508 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import {
+  CareerProfile,
+  EnvironmentLayoutPreset,
+  getApplianceKind,
+  JobTicket,
+  KitchenLayoutPreset,
+  PitcoGasKnobState,
+  RefrigerantId,
+  ScenarioEnvironmentConfig,
+  Season,
+  SimCommand,
+  SimSnapshot,
+  SwappablePartKey,
+  TimeOfDay,
+  YardLayoutPreset
+} from '@hvac/schema';
+import {
+  FRYER_ONBOARDING_TICKETS,
+  MISTAKE_LAB_TICKETS,
+  ONBOARDING_TICKETS,
+  PITCO_DISPATCH_TICKETS,
+  PITCO_SANDBOX_TICKET,
+  PITCO_SG14_FAULTS,
+  QUIZ_BANK,
+  SPLIT_AC_FAULTS,
+  TOOL_CATALOG
+} from '@hvac/catalog';
+import { generateDailyChallengeTicket, generateSeededPitcoTicket, generateSeededTicket } from '@hvac/sim-career';
+import {
+  atmosphericPsia,
+  REFRIGERANT_PT_SPECS,
+  satPsigFromTempF
+} from '@hvac/sim-thermo';
+import {
+  getTabletTutorialTarget,
+  TabletTargetAction,
+  TabletTargetTab
+} from './tutorialGuidance.js';
+
+export type TabletTab = 'workorder' | 'parts' | 'photos' | 'ptchart' | 'pocket' | 'dispatch' | 'shop';
+
+export interface SessionPhoto {
+  id: string;
+  dataUrl: string;
+  timestamp: string;
+  zoneLabel: string;
+}
+
+const PT_TEMPS = [-20, 0, 20, 32, 40, 50, 60, 75, 85, 95, 105, 115, 120];
+const PT_REFS: Array<Exclude<RefrigerantId, 'NONE'>> = ['R-454B', 'R-410A', 'R-32', 'R-404A', 'R-134a', 'R-290'];
+const SEASON_OPTIONS: Array<{ id: Season; label: string }> = [
+  { id: 'spring', label: 'Spring' },
+  { id: 'summer', label: 'Summer' },
+  { id: 'fall', label: 'Fall' },
+  { id: 'winter', label: 'Winter' }
+];
+const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; label: string }> = [
+  { id: 'morning', label: 'Morning' },
+  { id: 'midday', label: 'Midday' },
+  { id: 'golden_hour', label: 'Golden Hour' },
+  { id: 'dusk_night', label: 'Dusk/Night' }
+];
+const YARD_LAYOUT_OPTIONS: Array<{ id: YardLayoutPreset; label: string }> = [
+  { id: 'open_patio', label: 'Open Patio' },
+  { id: 'side_yard_alley', label: 'Side-Yard Alley' },
+  { id: 'left_corner_alcove', label: 'Left Corner Alcove' },
+  { id: 'right_breezeway_shrubs', label: 'Right Breezeway Shrubs' }
+];
+const KITCHEN_LAYOUT_OPTIONS: Array<{ id: KitchenLayoutPreset; label: string }> = [
+  { id: 'wide_chain_cookline', label: 'Wide Chain Cookline' },
+  { id: 'tight_diner_corner', label: 'Tight Diner Corner' },
+  { id: 'cluttered_prep_alcove', label: 'Cluttered Prep Alcove' }
+];
+
+interface Props {
+  snapshot: SimSnapshot;
+  profile: CareerProfile;
+  difficulty: 'apprentice' | 'journeyman' | 'master';
+  initialTab?: TabletTab;
+  hasGuidedCoach?: boolean;
+  guidedHints?: boolean;
+  sessionPhotos: SessionPhoto[];
+  pinnedPhotoId: string | null;
+  onSnapPhoto: () => void;
+  onPinPhoto: (id: string | null) => void;
+  onDeletePhoto: (id: string) => void;
+  onStagePart: (part: SwappablePartKey) => void;
+  onSend: (cmd: SimCommand) => void;
+  onLoadTicket: (ticket: JobTicket, mode: 'career' | 'sandbox', ref?: RefrigerantId) => void;
+  onPurchaseTool: (toolId: string) => void;
+  onAnswerQuiz: (quizId: string, correct: boolean) => void;
+  onQuizAudioCue?: (cue: 'quiz_correct' | 'quiz_wrong') => void;
+  onExportCareer: () => void;
+  onClose: () => void;
+}
+
+/**
+ * Rugged Field Service Tablet (`T`) replacing the docked side/bottom panel:
+ * Houses Work Order, Van Parts/Repairs, Altitude-Aware PT Chart, Dispatch/Sandbox, and Tool Shop/Quiz.
+ */
+export function ServiceTabletModal({
+  snapshot,
+  profile,
+  difficulty,
+  initialTab = 'workorder',
+  hasGuidedCoach = false,
+  guidedHints = true,
+  sessionPhotos,
+  pinnedPhotoId,
+  onSnapPhoto,
+  onPinPhoto,
+  onDeletePhoto,
+  onStagePart,
+  onSend,
+  onLoadTicket,
+  onPurchaseTool,
+  onAnswerQuiz,
+  onQuizAudioCue,
+  onExportCareer,
+  onClose
+}: Props) {
+  const [tab, setTab] = useState<TabletTab>(initialTab);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const [ptRef, setPtRef] = useState<Exclude<RefrigerantId, 'NONE'>>(
+    snapshot.refrigerant === 'NONE' ? 'R-454B' : snapshot.refrigerant
+  );
+  const [ptElev, setPtElev] = useState(snapshot.thermo.elevationFt);
+  const [selectedQuizIdx, setSelectedQuizIdx] = useState(0);
+  const [selectedQuizChoice, setSelectedQuizChoice] = useState<number | null>(null);
+  const [quizFeedback, setQuizFeedback] = useState<string | null>(null);
+  const [zoomPhotoId, setZoomPhotoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [tab]);
+
+  const cheatSheetLocked = !!snapshot.ticket.examConstraints?.disableCheatSheet;
+
+  useEffect(() => {
+    if (cheatSheetLocked && tab === 'pocket') {
+      setTab('workorder');
+    }
+  }, [cheatSheetLocked, tab]);
+
+  const e = snapshot.electrical;
+  const t = snapshot.thermo;
+  const f = snapshot.fryer;
+  const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
+  const [trainingTrack, setTrainingTrack] = useState<'cold' | 'hot'>(isPitco ? 'hot' : 'cold');
+  useEffect(() => {
+    setTrainingTrack(isPitco ? 'hot' : 'cold');
+  }, [isPitco]);
+  const ptSpec = REFRIGERANT_PT_SPECS[ptRef];
+  const q = QUIZ_BANK[selectedQuizIdx];
+  const tutTarget = guidedHints ? getTabletTutorialTarget(snapshot) : null;
+  const isTabTarget = (candidate: TabletTargetTab) => Boolean(tutTarget && tutTarget.tab === candidate && tab !== candidate);
+  const isActionTarget = (candidate: TabletTargetAction) => Boolean(tutTarget && tutTarget.action === candidate);
+  const clickHereBadge = <span class="tut-click-badge">Click Here</span>;
+  const coldDoneCount = ONBOARDING_TICKETS.filter((tk) => profile.completedTicketIds.includes(tk.ticketId)).length;
+  const hotDoneCount = FRYER_ONBOARDING_TICKETS.filter((tk) => profile.completedTicketIds.includes(tk.ticketId)).length;
+  const baseEnv: ScenarioEnvironmentConfig = snapshot.environment ?? {
+    seed: snapshot.ticket.ticketId,
+    seedSource: snapshot.mode === 'sandbox' ? 'sandbox_rng' : 'career_calendar',
+    layoutPreset: isPitco ? 'wide_chain_cookline' : 'open_patio',
+    unitPlacementSlot: isPitco ? 'kitchen_center_bay' : 'yard_center_pad',
+    season: profile.calendar?.season ?? 'summer',
+    timeOfDay: 'midday',
+    weather: 'clear',
+    ambientTempF: t.ambientTempF,
+    calendarDateLabel: profile.calendar?.dateLabel ?? 'Jun 15'
+  };
+  const pendingEnvRef = useRef<{ env: ScenarioEnvironmentConfig; key: string; dirtyUntilMs: number } | null>(null);
+  const envKeyOf = (ev: ScenarioEnvironmentConfig) =>
+    `${ev.seed}|${ev.seedSource}|${ev.layoutPreset}|${ev.season}|${ev.timeOfDay}|${ev.weather}|${Math.round(ev.ambientTempF)}`;
+  const [optimisticEnv, setOptimisticEnv] = useState<ScenarioEnvironmentConfig | null>(null);
+
+  useEffect(() => {
+    pendingEnvRef.current = null;
+    setOptimisticEnv(null);
+  }, [snapshot.ticket.ticketId, snapshot.applianceId]);
+
+  const incomingEnvKey = snapshot.environment ? envKeyOf(snapshot.environment) : '';
+  useEffect(() => {
+    const pend = pendingEnvRef.current;
+    if (pend && incomingEnvKey && pend.key === incomingEnvKey) {
+      pendingEnvRef.current = null;
+      setOptimisticEnv(null);
+    }
+  }, [incomingEnvKey]);
+
+  const currentEnv: ScenarioEnvironmentConfig =
+    pendingEnvRef.current && performance.now() < pendingEnvRef.current.dirtyUntilMs
+      ? pendingEnvRef.current.env
+      : optimisticEnv && pendingEnvRef.current
+        ? optimisticEnv
+        : baseEnv;
+
+  const updateSandboxEnv = (patch: Partial<ScenarioEnvironmentConfig>) => {
+    const prior =
+      pendingEnvRef.current && performance.now() < pendingEnvRef.current.dirtyUntilMs
+        ? pendingEnvRef.current.env
+        : baseEnv;
+    const nextEnv: ScenarioEnvironmentConfig = {
+      ...prior,
+      seedSource: 'sandbox_rng',
+      ...patch
+    };
+    pendingEnvRef.current = {
+      env: nextEnv,
+      key: envKeyOf(nextEnv),
+      dirtyUntilMs: performance.now() + 650
+    };
+    setOptimisticEnv(nextEnv);
+    onSend({ type: 'SET_ENVIRONMENT', environment: nextEnv });
+  };
+
+  return (
+    <div class={`modal-backdrop tablet-backdrop ${hasGuidedCoach ? 'with-coach' : ''}`.trim()} onClick={onClose}>
+      <div class="tablet-shell" onClick={(ev) => ev.stopPropagation()}>
+        {/* Rugged Tablet Top Status Bar */}
+        <div class="tablet-topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span class="tablet-os-pill">FIELDCRAFT OS</span>
+            <span class={`badge ${snapshot.mode === 'sandbox' ? 'sandbox' : 'ok'}`}>
+              {snapshot.mode === 'sandbox' ? 'SANDBOX' : `${profile.rank} Lv${profile.level}`} • ${profile.cashUsd}
+            </span>
+            <span class={`badge ${isPitco ? (f?.pilotLit ? 'ok' : 'warn') : (e.disconnectClosed ? 'danger' : e.lotoInstalled ? 'ok' : 'warn')}`}>
+              {isPitco
+                ? `${f?.gasSupplyOpen ? 'GAS ON' : 'GAS OFF'} • ${f?.pilotLit ? 'PILOT LIT' : 'PILOT OUT'} • ${Math.round(f?.oilTempF ?? 75)}°F`
+                : e.disconnectClosed
+                  ? '240V LIVE'
+                  : e.lotoInstalled
+                    ? '🔒 LOTO SAFE'
+                    : 'DISC OFF'}
+            </span>
+          </div>
+          <button onClick={onClose}>Stow Tablet [T / Esc]</button>
+        </div>
+
+        {/* Tablet App Tabs */}
+        <div class="tabs tablet-tabs">
+          <button
+            class={`${tab === 'workorder' ? 'active' : ''} ${isTabTarget('workorder') ? 'tablet-tut-target' : ''}`.trim()}
+            data-tut-target={isTabTarget('workorder') ? 'true' : undefined}
+            onClick={() => setTab('workorder')}
+          >
+            Work Order{isTabTarget('workorder') && clickHereBadge}
+          </button>
+          <button
+            class={`${tab === 'parts' ? 'active' : ''} ${isTabTarget('parts') ? 'tablet-tut-target' : ''}`.trim()}
+            data-tut-target={isTabTarget('parts') ? 'true' : undefined}
+            onClick={() => setTab('parts')}
+          >
+            Van Parts{isTabTarget('parts') && clickHereBadge}
+          </button>
+          <button
+            class={tab === 'photos' ? 'active' : ''}
+            onClick={() => {
+              setZoomPhotoId(null);
+              setTab('photos');
+            }}
+          >
+            Photos{sessionPhotos.length > 0 ? ` (${sessionPhotos.length})` : ''}
+          </button>
+          <button
+            class={`${tab === 'ptchart' ? 'active' : ''} ${isTabTarget('ptchart') ? 'tablet-tut-target' : ''}`.trim()}
+            data-tut-target={isTabTarget('ptchart') ? 'true' : undefined}
+            onClick={() => setTab('ptchart')}
+          >
+            PT Chart{isTabTarget('ptchart') && clickHereBadge}
+          </button>
+          <button
+            class={`${tab === 'pocket' ? 'active' : ''} ${isTabTarget('pocket') ? 'tablet-tut-target' : ''}`.trim()}
+            data-tut-target={isTabTarget('pocket') ? 'true' : undefined}
+            disabled={cheatSheetLocked}
+            title={cheatSheetLocked ? 'Pocket reference cards are locked during this practical exam.' : 'Quick laminated trade reference cards'}
+            onClick={() => setTab('pocket')}
+          >
+            {cheatSheetLocked ? '🔒 Pocket Cards' : 'Pocket Cards'}
+            {isTabTarget('pocket') && clickHereBadge}
+          </button>
+          <button
+            class={`${tab === 'dispatch' ? 'active' : ''} ${isTabTarget('dispatch') ? 'tablet-tut-target' : ''}`.trim()}
+            data-tut-target={isTabTarget('dispatch') ? 'true' : undefined}
+            onClick={() => setTab('dispatch')}
+          >
+            Dispatch / Sandbox{isTabTarget('dispatch') && clickHereBadge}
+          </button>
+          <button
+            class={`${tab === 'shop' ? 'active' : ''} ${isTabTarget('shop') ? 'tablet-tut-target' : ''}`.trim()}
+            data-tut-target={isTabTarget('shop') ? 'true' : undefined}
+            onClick={() => setTab('shop')}
+          >
+            Shop & Quiz{isTabTarget('shop') && clickHereBadge}
+          </button>
+        </div>
+
+        {/* Scrollable Screen Body */}
+        <div class="modal-body tablet-body" ref={bodyRef}>
+          {tab === 'workorder' && (
+            <>
+              <div class="card">
+                <h4>
+                  <span>{snapshot.ticket.title}</span>
+                  <span class="chip amber">Day {profile.inGameDay}</span>
+                </h4>
+                <p style={{ fontSize: '12px', color: '#cbd5e1', lineHeight: 1.45 }}>
+                  <b>Complaint:</b> {snapshot.ticket.customerComplaint}
+                </p>
+                <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '6px' }}>
+                  Customer: {snapshot.ticket.customerName} • Ambient: {t.ambientTempF}°F • Elevation: {t.elevationFt} ft • Ref: {snapshot.refrigerant}
+                </div>
+              </div>
+
+              <div class="card">
+                <h4>System & Safety Controls</h4>
+                {isPitco && f ? (
+                  <>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      <button
+                        class={`${f.doorOpen ? 'active' : ''} ${isActionTarget('toggle_fryer_door') ? 'tablet-tut-target' : ''}`.trim()}
+                        data-tut-target={isActionTarget('toggle_fryer_door') ? 'true' : undefined}
+                        onClick={() => onSend({ type: 'TOGGLE_FRYER_DOOR', open: !f.doorOpen })}
+                      >
+                        {f.doorOpen ? 'Front Door: OPEN' : 'Front Door: CLOSED'}
+                        {isActionTarget('toggle_fryer_door') && clickHereBadge}
+                      </button>
+                      <button
+                        class={`${f.gasSupplyOpen ? 'success' : 'danger'} ${isActionTarget('toggle_gas_supply') ? 'tablet-tut-target' : ''}`.trim()}
+                        data-tut-target={isActionTarget('toggle_gas_supply') ? 'true' : undefined}
+                        onClick={() => onSend({ type: 'TOGGLE_GAS_SUPPLY', open: !f.gasSupplyOpen })}
+                      >
+                        {f.gasSupplyOpen ? 'Gas Supply: ON' : 'Gas Supply: OFF'}
+                        {isActionTarget('toggle_gas_supply') && clickHereBadge}
+                      </button>
+                      <button
+                        class={f.gasKnob === 'ON' ? 'active' : ''}
+                        onClick={() => {
+                          const order: PitcoGasKnobState[] = ['OFF', 'PILOT', 'ON'];
+                          const next = order[(order.indexOf(f.gasKnob) + 1) % order.length];
+                          onSend({ type: 'SET_GAS_KNOB', position: next });
+                        }}
+                      >
+                        Gas Knob: {f.gasKnob}
+                      </button>
+                      <button
+                        class="primary"
+                        onClick={() => onSend({ type: 'HOLD_PILOT_IGNITE', holdSec: 30 })}
+                      >
+                        Ignite / Hold Pilot
+                      </button>
+                      <button
+                        class={f.hiLimitTripped ? 'danger' : ''}
+                        onClick={() => onSend({ type: 'RESET_HI_LIMIT' })}
+                      >
+                        {f.hiLimitTripped ? 'Reset Hi-Limit (TRIPPED)' : 'Hi-Limit: OK'}
+                      </button>
+                      <button
+                        class={f.drainValveClosed ? '' : 'danger'}
+                        onClick={() => onSend({ type: 'TOGGLE_DRAIN_VALVE', closed: !f.drainValveClosed })}
+                      >
+                        {f.drainValveClosed ? 'Drain Valve: CLOSED' : 'Drain Valve: OPEN'}
+                      </button>
+                      <button onClick={() => onSend({ type: 'SET_FRYER_TSTAT_TEMP', tempF: f.operatingDialTempF >= 400 ? 250 : f.operatingDialTempF + 25 })}>
+                        Tstat Dial: {Math.round(f.operatingDialTempF)}°F (+25)
+                      </button>
+                    </div>
+                    <div style={{ marginTop: '8px', fontSize: '11px', fontFamily: 'monospace', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      <span>Oil: <b>{Math.round(f.oilTempF)}°F</b></span>
+                      <span>Manifold: <b>{f.manifoldPressureInWc.toFixed(1)}" W.C.</b></span>
+                      <span>TP OC: <b>{Math.round(f.thermopileOpenCircuitMv)} mV</b></span>
+                      <span>TP Load: <b>{Math.round(f.thermopileLoadedMv)} mV</b></span>
+                      <span>Main Coil: <b>{Math.round(f.gasValveCoilMv)} mV</b></span>
+                      <span>Drops: HL <b>{Math.round(f.hiLimitDropMv)}</b> / TS <b>{Math.round(f.tstatDropMv)}</b> / DR <b>{Math.round(f.drainSwitchDropMv)} mV</b></span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      <button
+                        class={e.thermostatCallY ? 'active' : ''}
+                        onClick={() => onSend({ type: 'TOGGLE_THERMOSTAT_Y', callY: !e.thermostatCallY })}
+                      >
+                        {e.thermostatCallY ? 'Indoor Tstat Y: CALLING' : 'Indoor Tstat Y: OFF'}
+                      </button>
+                      <button
+                        class={`${e.disconnectClosed ? 'danger' : 'success'} ${isActionTarget('toggle_disc') ? 'tablet-tut-target' : ''}`.trim()}
+                        data-tut-target={isActionTarget('toggle_disc') ? 'true' : undefined}
+                        onClick={() => onSend({ type: 'TOGGLE_DISCONNECT', closed: !e.disconnectClosed })}
+                      >
+                        {e.disconnectClosed ? 'Disconnect: ON (240V)' : 'Disconnect: OFF'}
+                        {isActionTarget('toggle_disc') && clickHereBadge}
+                      </button>
+                      <button
+                        class={`${e.lotoInstalled ? 'active' : ''} ${isActionTarget('toggle_loto') ? 'tablet-tut-target' : ''}`.trim()}
+                        data-tut-target={isActionTarget('toggle_loto') ? 'true' : undefined}
+                        onClick={() => onSend({ type: 'TOGGLE_LOTO', installed: !e.lotoInstalled })}
+                      >
+                        {e.lotoInstalled ? '🔒 LOTO Applied' : 'Apply LOTO'}
+                        {isActionTarget('toggle_loto') && clickHereBadge}
+                      </button>
+                    </div>
+                    <div style={{ marginTop: '6px', fontSize: '11px', color: '#94a3b8' }}>
+                      NFPA 70E Live-Dead-Live:
+                      {' '}<span class={e.liveDeadLive.testedKnownLiveBefore ? 'chip green' : 'chip'}>Live</span>
+                      {' '}<span class={e.liveDeadLive.testedTargetDead ? 'chip green' : 'chip'}>Dead</span>
+                      {' '}<span class={e.liveDeadLive.testedKnownLiveAfter ? 'chip green' : 'chip'}>Verify</span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {snapshot.ticket.onboardingSteps && (
+                <div class="card">
+                  <h4>
+                    Guided Steps (
+                    {snapshot.ticket.onboardingSteps.filter((st) =>
+                      snapshot.completedOnboardingSteps.includes(st.checkKey)
+                    ).length}
+                    /{snapshot.ticket.onboardingSteps.length})
+                  </h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    {snapshot.ticket.onboardingSteps.map((st, idx) => {
+                      const done = snapshot.completedOnboardingSteps.includes(st.checkKey);
+                      const isFirstTodo =
+                        !done &&
+                        snapshot.ticket.onboardingSteps!.slice(0, idx).every((prev) =>
+                          snapshot.completedOnboardingSteps.includes(prev.checkKey)
+                        );
+                      return (
+                        <div key={st.id} class={`step-item ${done ? 'done' : 'todo'}`} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <span>{done ? '✓' : '○'}</span>
+                            <span>{st.instruction}</span>
+                          </div>
+                          {isFirstTodo && st.why && (
+                            <span style={{ fontSize: '10px', color: '#fcd34d', paddingLeft: '16px', lineHeight: 1.35 }}>
+                              Why: {st.why}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div class="card">
+                <button
+                  class={`success ${isActionTarget('sign_off') ? 'tablet-tut-target' : ''}`.trim()}
+                  data-tut-target={isActionTarget('sign_off') ? 'true' : undefined}
+                  style={{ width: '100%', padding: '10px', fontSize: '13px' }}
+                  onClick={() => {
+                    onSend({ type: 'SUBMIT_DIAGNOSIS', difficulty });
+                    onClose();
+                  }}
+                >
+                  Complete & Sign Off Work Order
+                  {isActionTarget('sign_off') && clickHereBadge}
+                </button>
+                <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '6px', textAlign: 'center' }}>
+                  Screws installed: {4 - snapshot.workspace.elecScrewsRemoved.length}/4 • Active faults: {snapshot.activeFaultIds.length}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'parts' && (
+            isPitco ? (
+              <>
+                <div class="card">
+                  <h4>Pitco SG14 Gas Fryer — Quick Control Bay Actions</h4>
+                  <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+                    <button onClick={() => onSend({ type: 'TOGGLE_FRYER_DOOR', open: !(f?.doorOpen ?? false) })}>
+                      {f?.doorOpen ? 'Close Front Door' : 'Open Front Door'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_GAS_SUPPLY', open: !(f?.gasSupplyOpen ?? true) })}>
+                      {f?.gasSupplyOpen ? 'Shut Off Gas Valve' : 'Open Gas Supply'}
+                    </button>
+                    <button
+                      class={isActionTarget('reset_hi_limit') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('reset_hi_limit') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'RESET_HI_LIMIT' })}
+                    >
+                      Reset 450°F Hi-Limit{isActionTarget('reset_hi_limit') && clickHereBadge}
+                    </button>
+                    <button onClick={() => onSend({ type: 'APPLY_SOAP_BUBBLES' })}>
+                      Soap-Check Gas Union
+                    </button>
+                  </div>
+                </div>
+                <div class="card">
+                  <h4>Pitco SG14 Van Stock &amp; Repairs</h4>
+                  <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px' }}>
+                    Always shut off manual gas supply before replacing gas valves, thermopiles, or pilot orifices. Soap-test all disturbed unions (NFPA 54).
+                  </p>
+                  <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))' }}>
+                    <button
+                      class={isActionTarget('replace_thermopile') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('replace_thermopile') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'thermopile' })}
+                    >
+                      Replace Thermopile (60125501){isActionTarget('replace_thermopile') && clickHereBadge}
+                    </button>
+                    <button
+                      class={isActionTarget('reset_hi_limit') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('reset_hi_limit') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'hi_limit' })}
+                    >
+                      Replace 450°F Hi-Limit (PP10084)
+                    </button>
+                    <button
+                      class={isActionTarget('replace_operating_tstat') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('replace_operating_tstat') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'operating_tstat' })}
+                    >
+                      Replace Operating Tstat (P5047588){isActionTarget('replace_operating_tstat') && clickHereBadge}
+                    </button>
+                    <button onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'gas_valve' })}>
+                      Replace Gas Valve (7000MVRLC)
+                    </button>
+                    <button onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'pilot_orifice' })}>
+                      Clean Pilot Orifice / Air Shutter
+                    </button>
+                    <button onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'drain_switch' })}>
+                      Replace Drain Interlock Switch
+                    </button>
+                    <button
+                      class={isActionTarget('clean_spades') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('clean_spades') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'clean_spades' })}
+                    >
+                      Clean Corroded Spade Terminals{isActionTarget('clean_spades') && clickHereBadge}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div class="card">
+                  <h4>Quick Panel & Fastener Actions</h4>
+                <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))' }}>
+                  <button
+                    onClick={() => {
+                      for (const id of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+                        if (!snapshot.workspace.elecScrewsRemoved.includes(id)) onSend({ type: 'REMOVE_SCREW', screwId: id });
+                      }
+                      onSend({ type: 'TOGGLE_PANEL', panel: 'elec', removed: true });
+                    }}
+                  >
+                    Open Elec Bay
+                  </button>
+                  <button
+                    onClick={() => {
+                      onSend({ type: 'TOGGLE_PANEL', panel: 'elec', removed: false });
+                      for (const id of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+                        if (snapshot.workspace.elecScrewsRemoved.includes(id)) onSend({ type: 'INSTALL_SCREW', screwId: id });
+                      }
+                    }}
+                  >
+                    Button Up Bay
+                  </button>
+                  <button onClick={() => onSend({ type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: !snapshot.workspace.disconnectDoorOpen })}>
+                    {snapshot.workspace.disconnectDoorOpen ? 'Close Disconnect' : 'Open Disconnect'}
+                  </button>
+                  <button onClick={() => onSend({ type: 'TOGGLE_PANEL', panel: 'fusite', removed: !snapshot.workspace.fusiteCoverRemoved })}>
+                    {snapshot.workspace.fusiteCoverRemoved ? 'Fit Fusite Cover' : 'Open Fusite Cover'}
+                  </button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h4>Hands-On Electrical &amp; Motor Parts (3D Staging Holder)</h4>
+                <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px', lineHeight: 1.4 }}>
+                  Fetching a part places the fresh replacement in the <b>3D Staging Holder</b> beside the unit. Snap a wiring photo <b>[P]</b> first, pull leads &amp; mounting screws, swap parts physically, and land wires accurately!
+                </p>
+                <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))' }}>
+                  {(
+                    [
+                      { key: 'fuse_3a', action: 'swap_fuse_3a', label: 'Fetch 3A ATC Fuse (Stage)' },
+                      { key: 'cap_dual', action: 'swap_cap_dual', label: 'Fetch 45/5 µF Cap (Stage)' },
+                      { key: 'contactor', action: 'swap_contactor', label: 'Fetch C25 Contactor (Stage)' },
+                      { key: 'fan_motor', action: null, label: 'Fetch PSC Fan Motor (Stage)' }
+                    ] as const
+                  ).map((item) => {
+                    const pp = snapshot.workspace.physicalParts?.[item.key];
+                    const staged = Boolean(pp?.stagedNew);
+                    const installed = pp?.mountedState === 'new_installed';
+                    const isTut = item.action ? isActionTarget(item.action) : false;
+                    return (
+                      <button
+                        key={item.key}
+                        class={`${staged ? 'active' : installed ? 'success' : ''} ${isTut ? 'tablet-tut-target' : ''}`.trim()}
+                        data-tut-target={isTut ? 'true' : undefined}
+                        onClick={() => {
+                          onStagePart(item.key);
+                          onClose();
+                        }}
+                      >
+                        {item.label}
+                        {staged ? ' • Staged ✓' : installed ? ' • Installed ✓' : ''}
+                        {isTut && clickHereBadge}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div class="card">
+                <h4>Sealed Refrigeration &amp; Field Adjustments</h4>
+                <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+                  <button
+                    class={isActionTarget('clean_condenser') ? 'tablet-tut-target' : undefined}
+                    data-tut-target={isActionTarget('clean_condenser') ? 'true' : undefined}
+                    onClick={() => onSend({ type: 'CLEAN_CONDENSER' })}
+                  >
+                    Wash Condenser Coil{isActionTarget('clean_condenser') && clickHereBadge}
+                  </button>
+                  <button
+                    class={isActionTarget('replace_schrader_core') ? 'tablet-tut-target' : undefined}
+                    data-tut-target={isActionTarget('replace_schrader_core') ? 'true' : undefined}
+                    onClick={() => onSend({ type: 'REPLACE_PART', part: 'schrader_core' })}
+                  >
+                    Replace Schrader Core{isActionTarget('replace_schrader_core') && clickHereBadge}
+                  </button>
+                  <button
+                    class={isActionTarget('replace_filter_drier') ? 'tablet-tut-target' : undefined}
+                    data-tut-target={isActionTarget('replace_filter_drier') ? 'true' : undefined}
+                    onClick={() => onSend({ type: 'REPLACE_PART', part: 'filter_drier' })}
+                  >
+                    Replace Filter Drier{isActionTarget('replace_filter_drier') && clickHereBadge}
+                  </button>
+                  <button
+                    class={isActionTarget('reset_hps') ? 'tablet-tut-target' : undefined}
+                    data-tut-target={isActionTarget('reset_hps') ? 'true' : undefined}
+                    onClick={() => onSend({ type: 'REPLACE_PART', part: 'hps_reset' })}
+                  >
+                    Reset HPS Switch{isActionTarget('reset_hps') && clickHereBadge}
+                  </button>
+                  <button
+                    class={isActionTarget('tighten_spades') ? 'tablet-tut-target' : undefined}
+                    data-tut-target={isActionTarget('tighten_spades') ? 'true' : undefined}
+                    onClick={() => onSend({ type: 'REPLACE_PART', part: 'tighten_spades' })}
+                  >
+                    Reseat Loose Spades{isActionTarget('tighten_spades') && clickHereBadge}
+                  </button>
+                  <button
+                    class={isActionTarget('cool_comp_ol') ? 'tablet-tut-target' : undefined}
+                    data-tut-target={isActionTarget('cool_comp_ol') ? 'true' : undefined}
+                    onClick={() => onSend({ type: 'REPLACE_PART', part: 'compressor_reset' })}
+                  >
+                    Cool Compressor OL{isActionTarget('cool_comp_ol') && clickHereBadge}
+                  </button>
+                  <button onClick={() => onSend({ type: 'CLEAR_JUMPERS' })}>Pull Test Jumpers</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h4>EPA / Refrigerant Recovery Notes</h4>
+                <p style={{ fontSize: '11px', color: '#94a3b8', lineHeight: 1.45 }}>
+                  Use the hanging <b>3D Manifold Gauges</b> and pad <b>Recovery / Vacuum / Scale Rig</b> beside the service valves to recover, pull vacuum (µm), run a 60s decay hold, and weigh in refrigerant directly in the 3D world.
+                </p>
+                {t.chargeWarning && (
+                  <div style={{ fontSize: '11px', color: '#fca5a5', marginTop: '6px' }}>⚠ {t.chargeWarning}</div>
+                )}
+              </div>
+              </>
+            )
+          )}
+
+          {tab === 'photos' && (() => {
+            const zoomPhoto = zoomPhotoId ? sessionPhotos.find((p) => p.id === zoomPhotoId) : null;
+            if (zoomPhoto) {
+              const isPinned = pinnedPhotoId === zoomPhoto.id;
+              return (
+                <div class="card photo-lightbox">
+                  <div class="row-between" style={{ marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
+                    <div>
+                      <b style={{ fontSize: '12.5px' }}>{zoomPhoto.zoneLabel}</b>
+                      <span style={{ fontSize: '11px', color: '#94a3b8', marginLeft: '8px' }}>{zoomPhoto.timestamp}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        class={isPinned ? 'active' : 'primary'}
+                        onClick={() => onPinPhoto(isPinned ? null : zoomPhoto.id)}
+                      >
+                        {isPinned ? 'Unpin Reference' : 'Pin Reference'}
+                      </button>
+                      <button onClick={() => setZoomPhotoId(null)}>← Back to Photos</button>
+                    </div>
+                  </div>
+                  <img src={zoomPhoto.dataUrl} alt={`Wiring photo ${zoomPhoto.timestamp}`} class="photo-lightbox-img" />
+                </div>
+              );
+            }
+            return (
+              <>
+                <div class="card">
+                  <div class="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                    <div>
+                      <h4 style={{ margin: 0 }}>Session Wiring Camera</h4>
+                      <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                        Stored in memory for this job only — clears automatically when starting a new ticket.
+                      </div>
+                    </div>
+                    <button class="primary" onClick={onSnapPhoto}>
+                      📷 Snap Photo [P]
+                    </button>
+                  </div>
+                </div>
+
+                {sessionPhotos.length === 0 ? (
+                  <div class="card" style={{ textAlign: 'center', padding: '26px 16px', color: '#94a3b8' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#e2e8f0', marginBottom: '4px' }}>
+                      No wiring photos snapped yet
+                    </div>
+                    <div style={{ fontSize: '11.5px', lineHeight: 1.45 }}>
+                      Aim at the electrical bay before pulling wires and tap <b>Snap Photo [P]</b> — just like taking a phone picture in the field!
+                    </div>
+                  </div>
+                ) : (
+                  <div class="photo-grid">
+                    {sessionPhotos.map((ph) => {
+                      const isPinned = pinnedPhotoId === ph.id;
+                      return (
+                        <div class={`photo-thumb-card ${isPinned ? 'pinned' : ''}`} key={ph.id}>
+                          <img
+                            src={ph.dataUrl}
+                            alt={`Snapshot ${ph.timestamp}`}
+                            class="photo-thumb-img"
+                            onClick={() => setZoomPhotoId(ph.id)}
+                            title="Click to zoom"
+                          />
+                          <div class="photo-thumb-meta">
+                            <div>
+                              <div class="photo-thumb-zone">{ph.zoneLabel}</div>
+                              <div class="photo-thumb-time">{ph.timestamp}</div>
+                            </div>
+                            <button
+                              class="photo-del-btn"
+                              title="Delete photo"
+                              onClick={() => {
+                                if (pinnedPhotoId === ph.id) onPinPhoto(null);
+                                onDeletePhoto(ph.id);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                          <div class="photo-thumb-actions">
+                            <button
+                              class={isPinned ? 'active' : 'primary'}
+                              style={{ flex: 1, fontSize: '10.5px', padding: '4px 6px' }}
+                              onClick={() => onPinPhoto(isPinned ? null : ph.id)}
+                            >
+                              {isPinned ? 'Pinned ✓' : 'Pin Reference'}
+                            </button>
+                            <button
+                              style={{ fontSize: '10.5px', padding: '4px 8px' }}
+                              onClick={() => setZoomPhotoId(ph.id)}
+                            >
+                              Zoom
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {tab === 'ptchart' && (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px' }}>
+                <div class="card">
+                  <h4>Ohm's & Watt's Law</h4>
+                  <p style={{ fontSize: '11px', fontFamily: 'monospace', lineHeight: 1.6 }}>
+                    V = I × R &nbsp;|&nbsp; S = V × I (VA)<br />
+                    P = V · I · cos(φ) (W)<br />
+                    3-Ph: P = √3 · V_L · I_L · cos(φ)<br />
+                    C-S-R: R(S–R) ≈ R(C–S) + R(C–R)
+                  </p>
+                </div>
+                <div class="card">
+                  <h4>SH / SC & Compliance Rules</h4>
+                  <p style={{ fontSize: '11px', lineHeight: 1.5 }}>
+                    <b>Superheat</b> = T_suc − T_sat(<b>DEW</b>)<br />
+                    <b>Subcooling</b> = T_sat(<b>BUBBLE</b>) − T_liq<br />
+                    <b>Clean Closed Switch</b>: ~0 VAC drop<br />
+                    <b>40 CFR 84.106 (2026)</b>: ≥15 lb HFC (10/20/30%)
+                  </p>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="row-between" style={{ marginBottom: '6px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                    {PT_REFS.map((r) => (
+                      <button key={r} class={ptRef === r ? 'active' : ''} onClick={() => setPtRef(r)}>
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                  <label style={{ fontSize: '11px' }}>
+                    Elevation: <b>{ptElev} ft</b> (P_atm = {atmosphericPsia(ptElev).toFixed(2)} psia)
+                    <input
+                      type="range"
+                      min={0}
+                      max={6000}
+                      step={500}
+                      value={ptElev}
+                      onInput={(ev) => setPtElev(Number((ev.target as HTMLInputElement).value))}
+                      style={{ marginLeft: '6px' }}
+                    />
+                  </label>
+                </div>
+                <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '6px' }}>
+                  Class <b>{ptSpec.safetyClass}</b> | GWP: <b>{ptSpec.gwpAr4}</b> | Glide@40°F: <b>{ptSpec.glideAt40F}°F</b> — {ptSpec.notes}
+                </p>
+                <table class="small-table">
+                  <thead>
+                    <tr>
+                      <th>Temp (°F)</th>
+                      <th>Bubble (Liq psig)</th>
+                      <th>Dew (Vap psig)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {PT_TEMPS.map((temp) => (
+                      <tr key={temp}>
+                        <td>{temp}°F</td>
+                        <td style={{ color: '#fca5a5' }}>{satPsigFromTempF(ptRef, temp, 'bubble', ptElev).toFixed(1)}</td>
+                        <td style={{ color: '#7dd3fc' }}>{satPsigFromTempF(ptRef, temp, 'dew', ptElev).toFixed(1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {tab === 'pocket' && (
+            cheatSheetLocked ? (
+              <div class="card">
+                <h4>🔒 Pocket Reference Cards Locked</h4>
+                <p style={{ fontSize: '12px', color: '#94a3b8', lineHeight: 1.45 }}>
+                  This practical exam disables quick-reference cheat sheets (`examConstraints.disableCheatSheet`). Complete your diagnosis using your meter, manifold, and trade fundamentals.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div class="row-between" style={{ marginBottom: '2px' }}>
+                  <span style={{ fontSize: '11.5px', color: '#94a3b8' }}>
+                    Laminated Field Pocket Cards • <b>Carrier 24SCA536 &amp; Core Trade Math</b>
+                  </span>
+                  <span class="chip green">FIELD REF</span>
+                </div>
+
+                <div class="pocket-card-grid">
+                  {/* 1. Ohm's & Watt's Law */}
+                  <div class="pocket-card">
+                    <div class="pocket-card-head">
+                      <span>1. Ohm&apos;s &amp; Watt&apos;s Law</span>
+                      <span class="chip">ELEC</span>
+                    </div>
+                    <div class="pocket-formulas">
+                      <div><b>V = I × R</b> <span>(Voltage = Amps × Ohms)</span></div>
+                      <div><b>I = V / R</b> <span>(Amps = Voltage ÷ Ohms)</span></div>
+                      <div><b>P = V × I</b> <span>(Watts = Voltage × Amps)</span></div>
+                    </div>
+                    <ul class="pocket-notes">
+                      <li><b>Contact Drop (Hopscotch):</b> <code>V_drop = I × R</code> across a closed switch.</li>
+                      <li><b>Healthy Contact:</b> <code>&lt; 0.5 VAC</code> • <b>Pitted:</b> <code>&gt; 1.5 VAC</code></li>
+                      <li><b>24V Control:</b> 40 VA Class 2 xfmr → 3A purple ATC fuse (max ~1.67A continuous).</li>
+                    </ul>
+                  </div>
+
+                  {/* 2. C-S-R Winding Math */}
+                  <div class="pocket-card">
+                    <div class="pocket-card-head">
+                      <span>2. C-S-R Winding Math</span>
+                      <span class="chip amber">COMP</span>
+                    </div>
+                    <div class="pocket-formulas">
+                      <div><b>R(S–R) ≈ R(C–S) + R(C–R)</b></div>
+                    </div>
+                    <ul class="pocket-notes">
+                      <li><b>Lowest Ω:</b> <code>C–R</code> (Run winding — thicker wire)</li>
+                      <li><b>Middle Ω:</b> <code>C–S</code> (Start winding — thinner wire)</li>
+                      <li><b>Highest Ω:</b> <code>S–R</code> (Both windings in series)</li>
+                      <li><b>Hot Overload Trap:</b> <code>C–S</code> &amp; <code>C–R</code> read <code>OL</code> while <code>S–R</code> still reads normal (~3 Ω).</li>
+                      <li><b>Pin → Ground:</b> <code>&lt; 1 MΩ</code> to bare copper = grounded winding.</li>
+                    </ul>
+                  </div>
+
+                  {/* 3. 4-3-2 Dual-Run Cap Guide */}
+                  <div class="pocket-card">
+                    <div class="pocket-card-head">
+                      <span>3. 4-3-2 Dual-Run Cap</span>
+                      <span class="chip">PSC</span>
+                    </div>
+                    <div class="pocket-spades">
+                      <div><b>C</b><br /><span>4 Spades</span></div>
+                      <div><b>HERM</b><br /><span>3 Spades</span></div>
+                      <div><b>FAN</b><br /><span>2 Spades</span></div>
+                    </div>
+                    <ul class="pocket-notes">
+                      <li><b>1. Power OFF</b> (LOTO) &amp; verify <code>0 VAC</code>.</li>
+                      <li><b>2. Bleed</b> terminals with a <b>20 kΩ / 5 W</b> resistor (never screwdrivers).</li>
+                      <li><b>3. Isolate</b> at least 1 lead before measuring <code>µF</code>.</li>
+                      <li><b>Rating ±5% (condemn &gt; ±6%):</b> 45 µF fails <code>&lt; 42.3 µF</code> • 5 µF fails <code>&lt; 4.7 µF</code>.</li>
+                    </ul>
+                  </div>
+
+                  {/* 4. Superheat & Subcooling Matrix (Dew vs. Bubble) */}
+                  <div class="pocket-card pocket-card-wide">
+                    <div class="pocket-card-head">
+                      <span>4. Superheat &amp; Subcooling Matrix</span>
+                      <span class="chip green">DEW vs BUBBLE</span>
+                    </div>
+                    <div class="pocket-formulas" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px' }}>
+                      <div><b>SH = SLT − Evap Sat (Dew)</b> <span>Target: 10–14°F</span></div>
+                      <div><b>SC = Cond Sat (Bubble) − LLT</b> <span>Target: 9–13°F</span></div>
+                    </div>
+                    <table class="pocket-matrix">
+                      <thead>
+                        <tr>
+                          <th>SH (Suction)</th>
+                          <th>SC (Liquid)</th>
+                          <th>Primary Diagnosis</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td class="hi">HIGH</td>
+                          <td class="lo">LOW</td>
+                          <td><b>Undercharged / Leak</b> (starving evap &amp; liquid line)</td>
+                        </tr>
+                        <tr>
+                          <td class="lo">LOW</td>
+                          <td class="hi">HIGH</td>
+                          <td><b>Overcharged</b> (flooding evap &amp; backing up condenser)</td>
+                        </tr>
+                        <tr>
+                          <td class="hi">HIGH</td>
+                          <td class="hi">HIGH</td>
+                          <td><b>Liquid-Line Restriction</b> (check filter drier <code>ΔT &gt; 2°F</code>)</td>
+                        </tr>
+                        <tr>
+                          <td class="lo">LOW</td>
+                          <td class="lo">LOW</td>
+                          <td><b>Low Evap Airflow</b> (dirty filter, iced coil, or blower fault)</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '5px', lineHeight: 1.35 }}>
+                      <b>R-454B A2L:</b> <code>CGA 164/166 LH</code> adapter, <b>liquid only</b>. <b>Drier:</b> cut out w/ tubing cutter (never unsweat).
+                    </div>
+                  </div>
+
+                  {/* 5. NFPA 70E Live-Dead-Live Steps */}
+                  <div class="pocket-card">
+                    <div class="pocket-card-head">
+                      <span>5. NFPA 70E Art. 120.6(7)</span>
+                      <span class="chip red">SAFETY</span>
+                    </div>
+                    <ol class="pocket-step-list">
+                      <li><b>LIVE:</b> Verify DMM on known live <code>240 VAC</code> (<code>DL1 ↔ DL2</code>).</li>
+                      <li><b>ISOLATE:</b> Pull 60A disconnect block &amp; snap personal <b>LOTO padlock</b>.</li>
+                      <li><b>DEAD:</b> Verify <code>0.0 VAC</code> phase-to-phase &amp; phase-to-ground at <b>each work point</b> (<code>≥50 V</code>).</li>
+                      <li><b>LIVE:</b> Re-test meter on <code>DL1 ↔ DL2</code>; on closeout follow <b>OSHA 1910.147(e)</b>.</li>
+                    </ol>
+                  </div>
+
+                  {/* 6. Pitco SG14 Millivolt Gas Fryer Reference */}
+                  <div class="pocket-card pocket-card-wide">
+                    <div class="pocket-card-head">
+                      <span>6. Millivolt Gas Fryer (Pitco SG14)</span>
+                      <span class="chip amber">HOT SIDE</span>
+                    </div>
+                    <div class="pocket-formulas" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px' }}>
+                      <div><b>OC (TP↔TH-TP):</b> <span>550–750 mV DC</span></div>
+                      <div><b>Under Load:</b> <span>≥ 325 mV (Collapse &lt; 200 mV)</span></div>
+                      <div><b>NG / LP:</b> <span>4.0" W.C. NG / 10.0" W.C. LP</span></div>
+                    </div>
+                    <ul class="pocket-notes">
+                      <li><b>Series Drop Check:</b> Across closed Hi-Limit, Drain Sw, or Tstat: <code>&lt; 25 mV</code> clean • <b><code>&gt; 50–100 mV</code> = corroded spades!</b></li>
+                      <li><b>Coils (Isolated, Pilot Off):</b> Pilot Holding Coil <code>10.4 Ω</code> • Main Gas Valve Coil <code>2.0 Ω</code> (<code>TH ↔ TH-TP</code>).</li>
+                      <li><b>PP10084 Hi-Limit:</b> Trips <code>450°F ±15°F</code> — requires <code>~45°F</code> cooldown (<code>&lt; 405°F</code>). <b>Always diagnose root cause</b> (welded tstat / low oil)!</li>
+                      <li><b>NFPA 54 Gas Leak Check:</b> Non-corrosive soap solution (Big Blu) on every disturbed union; crisp blue pilot cone enveloping top 3/8"–1/2" of thermopile.</li>
+                    </ul>
+                  </div>
+                </div>
+              </>
+            )
+          )}
+
+          {tab === 'dispatch' && (
+            <>
+              <div class="card" style={{ borderColor: '#f59e0b' }}>
+                <div class="row-between" style={{ flexWrap: 'wrap' }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>🔥 5-Minute Daily Diagnostic Challenge</h4>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>Seeded worldwide daily ticket with shareable scorecard.</div>
+                  </div>
+                  <button
+                    class="primary"
+                    onClick={() => {
+                      const today = new Date().toISOString().slice(0, 10);
+                      onLoadTicket(generateDailyChallengeTicket(SPLIT_AC_FAULTS, today), 'career');
+                      onClose();
+                    }}
+                  >
+                    Launch Daily
+                  </button>
+                </div>
+              </div>
+
+              <div class="card track-selector-card">
+                <div class="row-between" style={{ flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>Training Track Selector</h4>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>Pick a guided curriculum track — all tutorials use spacious, fixed training environments.</div>
+                  </div>
+                  <div class="track-toggle-row" role="tablist" aria-label="Training Tracks">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={trainingTrack === 'cold'}
+                      class={`track-toggle-btn ${trainingTrack === 'cold' ? 'active' : ''}`}
+                      onClick={() => setTrainingTrack('cold')}
+                    >
+                      ❄ Cold-Side: AC ({coldDoneCount}/{ONBOARDING_TICKETS.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={trainingTrack === 'hot'}
+                      class={`track-toggle-btn hot ${trainingTrack === 'hot' ? 'active' : ''}`}
+                      onClick={() => setTrainingTrack('hot')}
+                    >
+                      🔥 Hot-Side: Fryer ({hotDoneCount}/{FRYER_ONBOARDING_TICKETS.length})
+                    </button>
+                  </div>
+                </div>
+
+                {trainingTrack === 'cold' ? (
+                  <>
+                    <h4 style={{ fontSize: '11.5px', color: '#93c5fd', marginBottom: '6px' }}>
+                      Carrier 24SCA536 Split AC — Guided Onboarding (OB-01–OB-04)
+                    </h4>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {ONBOARDING_TICKETS.map((tk) => {
+                        const done = profile.completedTicketIds.includes(tk.ticketId);
+                        return (
+                          <div class="track-ticket-row" key={tk.ticketId}>
+                            <div style={{ flex: 1, minWidth: '180px' }}>
+                              <div class="track-ticket-title">{done ? '✅ ' : '○ '}{tk.title}</div>
+                              <div class="track-ticket-desc">{tk.customerComplaint}</div>
+                            </div>
+                            <button
+                              class="primary"
+                              onClick={() => {
+                                onLoadTicket(tk, 'career');
+                                onClose();
+                              }}
+                            >
+                              {done ? 'Replay' : 'Start'} (${tk.basePayoutUsd})
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #334155' }}>
+                      <h4 style={{ fontSize: '11.5px', color: '#6ee7b7', marginBottom: '4px' }}>Safe Mistake Labs ($0 Penalty)</h4>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {MISTAKE_LAB_TICKETS.map((lab) => {
+                          const done = profile.completedTicketIds.includes(lab.ticketId);
+                          return (
+                            <div key={lab.ticketId} class="track-ticket-row lab">
+                              <div style={{ flex: 1, minWidth: '180px' }}>
+                                <div class="track-ticket-title">{done ? '✅ ' : '🧪 '}{lab.title}</div>
+                                <div class="track-ticket-desc">{lab.customerComplaint}</div>
+                              </div>
+                              <button
+                                class="success"
+                                style={{ fontSize: '10.5px', padding: '4px 9px' }}
+                                onClick={() => {
+                                  onLoadTicket(lab, 'career');
+                                  onClose();
+                                }}
+                              >
+                                Launch Lab ($0 Risk)
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h4 style={{ fontSize: '11.5px', color: '#fdba74', marginBottom: '6px' }}>
+                      Pitco SG14 Commercial Gas Fryer — Guided Onboarding (FRY-01–FRY-03)
+                    </h4>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {FRYER_ONBOARDING_TICKETS.map((tk) => {
+                        const done = profile.completedTicketIds.includes(tk.ticketId);
+                        return (
+                          <div class="track-ticket-row hot" key={tk.ticketId}>
+                            <div style={{ flex: 1, minWidth: '180px' }}>
+                              <div class="track-ticket-title">{done ? '✅ ' : '🔥 '}{tk.title}</div>
+                              <div class="track-ticket-desc">{tk.customerComplaint}</div>
+                            </div>
+                            <button
+                              class="primary"
+                              onClick={() => {
+                                onLoadTicket(tk, 'career');
+                                onClose();
+                              }}
+                            >
+                              {done ? 'Replay' : 'Start'} (${tk.basePayoutUsd})
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div class="card">
+                <div class="row-between" style={{ flexWrap: 'wrap' }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>Random Career Dispatch Ticket</h4>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>Generates a realistic single- or multi-fault call.</div>
+                  </div>
+                  <button
+                    class="success"
+                    onClick={() => {
+                      onLoadTicket(generateSeededTicket(SPLIT_AC_FAULTS, Date.now() & 0xfffffff, { maxFaults: 2 }), 'career');
+                      onClose();
+                    }}
+                  >
+                    Dispatch Call
+                  </button>
+                </div>
+              </div>
+
+              {profile.pendingCallbacks.length > 0 && (
+                <div class="card" style={{ borderColor: '#ef4444' }}>
+                  <h4>Pending Delayed Callbacks ({profile.pendingCallbacks.length})</h4>
+                  {profile.pendingCallbacks.map((cb) => (
+                    <div key={cb.id} style={{ fontSize: '11px', color: '#fca5a5', marginBottom: '4px' }}>
+                      Day {cb.dueInGameDay}: {cb.reason} (~${cb.penaltyEstimateUsd})
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div class="card" style={{ borderColor: '#f97316' }}>
+                <div class="row-between" style={{ flexWrap: 'wrap', marginBottom: '6px' }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>🔥 Commercial Kitchen — Pitco SG14 Gas Fryer</h4>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>Standing-pilot 750 mV DC gas fryer inside our modular commercial kitchen!</div>
+                  </div>
+                  <button
+                    class="primary"
+                    onClick={() => {
+                      onLoadTicket(generateSeededPitcoTicket(PITCO_SG14_FAULTS, Date.now() & 0xfffffff), 'career');
+                      onClose();
+                    }}
+                  >
+                    Random Pitco Call
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {PITCO_DISPATCH_TICKETS.map((tk) => (
+                    <div key={tk.ticketId} class="row-between" style={{ gap: '8px', flexWrap: 'wrap', padding: '6px 8px', background: 'rgba(15,23,42,0.75)', borderRadius: '6px', border: '1px solid #334155' }}>
+                      <div style={{ flex: 1, minWidth: '180px' }}>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#fed7aa' }}>{tk.title}</div>
+                        <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>{tk.customerComplaint}</div>
+                      </div>
+                      <button
+                        class="success"
+                        style={{ fontSize: '10.5px', padding: '4px 9px' }}
+                        onClick={() => {
+                          onLoadTicket(tk, 'career');
+                          onClose();
+                        }}
+                      >
+                        Start (${tk.basePayoutUsd})
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="row-between" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>Free-Play Sandbox Fault Injector</h4>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>Switch between Carrier 24SCA536 Split AC &amp; Pitco SG14 Gas Fryer anytime.</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button
+                      class={!isPitco && snapshot.mode === 'sandbox' ? 'active' : ''}
+                      onClick={() => {
+                        onLoadTicket(
+                          {
+                            ticketId: 'SANDBOX',
+                            title: 'Free-Play Diagnostic Sandbox',
+                            careerTier: 1,
+                            customerName: 'Training Bench',
+                            siteType: 'residential_pad',
+                            ambientTempF: t.ambientTempF,
+                            elevationFt: t.elevationFt,
+                            applianceId: 'carrier_24sca536_3ton',
+                            activeFaultIds: isPitco ? [] : snapshot.activeFaultIds,
+                            customerComplaint: 'Toggle any realistic electrical or refrigerant fault below and test on the 3D unit.',
+                            basePayoutUsd: 0,
+                            epaLeakLogRequired: false
+                          },
+                          'sandbox',
+                          snapshot.refrigerant === 'NONE' ? 'R-454B' : snapshot.refrigerant
+                        );
+                      }}
+                    >
+                      Carrier Split AC
+                    </button>
+                    <button
+                      class={isPitco && snapshot.mode === 'sandbox' ? 'active' : ''}
+                      onClick={() => {
+                        onLoadTicket(PITCO_SANDBOX_TICKET, 'sandbox');
+                      }}
+                    >
+                      Pitco SG14 Fryer
+                    </button>
+                  </div>
+                </div>
+                {snapshot.mode === 'sandbox' && (
+                  <div class="sandbox-env-controls">
+                    <div class="sandbox-env-head">
+                      <span>Environment &amp; Atmosphere Controls</span>
+                      <span class="chip amber">{isPitco ? 'Commercial Kitchen' : 'Outdoor Residential Yard'}</span>
+                    </div>
+
+                    <div class="sandbox-env-row">
+                      <label class="sandbox-env-label" htmlFor="sandbox-seed-input">Seed</label>
+                      <input
+                        id="sandbox-seed-input"
+                        type="text"
+                        class="sandbox-seed-input"
+                        value={currentEnv.seed}
+                        onInput={(ev) => updateSandboxEnv({ seed: (ev.target as HTMLInputElement).value })}
+                      />
+                      <button
+                        type="button"
+                        class="primary"
+                        style={{ fontSize: '10.5px', padding: '4px 8px' }}
+                        onClick={() => {
+                          const rerolled = `SBX-${Math.floor(Math.random() * 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
+                          updateSandboxEnv({ seed: rerolled });
+                        }}
+                      >
+                        Reroll Seed
+                      </button>
+                    </div>
+
+                    <div class="sandbox-env-row">
+                      <span class="sandbox-env-label">Season</span>
+                      <div class="env-pill-group">
+                        {SEASON_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            class={`env-pill-btn ${currentEnv.season === opt.id ? 'active' : ''}`}
+                            onClick={() => updateSandboxEnv({ season: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div class="sandbox-env-row">
+                      <span class="sandbox-env-label">Time of Day</span>
+                      <div class="env-pill-group">
+                        {TIME_OF_DAY_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            class={`env-pill-btn ${currentEnv.timeOfDay === opt.id ? 'active' : ''}`}
+                            onClick={() => updateSandboxEnv({ timeOfDay: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div class="sandbox-env-row">
+                      <label class="sandbox-env-label" htmlFor="sandbox-layout-select">Layout</label>
+                      <select
+                        id="sandbox-layout-select"
+                        class="sandbox-layout-select"
+                        value={currentEnv.layoutPreset}
+                        onChange={(ev) =>
+                          updateSandboxEnv({
+                            layoutPreset: (ev.target as HTMLSelectElement).value as EnvironmentLayoutPreset
+                          })
+                        }
+                      >
+                        {(isPitco ? KITCHEN_LAYOUT_OPTIONS : YARD_LAYOUT_OPTIONS).map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div class="sandbox-env-row">
+                      <span class="sandbox-env-label">Ambient Temp</span>
+                      <input
+                        type="range"
+                        min={isPitco ? 74 : 50}
+                        max={isPitco ? 104 : 112}
+                        value={Math.round(currentEnv.ambientTempF)}
+                        onInput={(ev) => {
+                          const val = Number((ev.target as HTMLInputElement).value);
+                          updateSandboxEnv({ ambientTempF: val });
+                          if (!isPitco) onSend({ type: 'SET_AMBIENT', ambientTempF: val });
+                        }}
+                        style={{ flex: 1, minWidth: '110px' }}
+                      />
+                      <span class="sandbox-temp-readout">{Math.round(currentEnv.ambientTempF)}°F</span>
+                    </div>
+                  </div>
+                )}
+
+                {!isPitco && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '8px', fontSize: '11px' }}>
+                    <label>
+                      Elevation: <b>{t.elevationFt} ft</b>
+                      <input
+                        type="range"
+                        min={0}
+                        max={6000}
+                        step={500}
+                        value={t.elevationFt}
+                        onInput={(ev) => onSend({ type: 'SET_ELEVATION', elevationFt: Number((ev.target as HTMLInputElement).value) })}
+                        style={{ marginLeft: '6px' }}
+                      />
+                    </label>
+                    <div>
+                      <button class={snapshot.refrigerant === 'R-454B' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-454B' })}>R-454B (A2L)</button>
+                      {' '}
+                      <button class={snapshot.refrigerant === 'R-410A' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-410A' })}>R-410A (A1)</button>
+                    </div>
+                  </div>
+                )}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '8px', marginTop: '10px' }}>
+                  {(isPitco ? PITCO_SG14_FAULTS : SPLIT_AC_FAULTS).map((fItem) => {
+                    const active = snapshot.activeFaultIds.includes(fItem.id);
+                    return (
+                      <div class="card" key={fItem.id} style={{ borderColor: active ? '#ef4444' : '#334155' }}>
+                        <div class="row-between">
+                          <span class={`chip ${fItem.category === 'electrical' || fItem.category === 'combustion' ? 'amber' : 'green'}`}>{fItem.category}</span>
+                          <button
+                            class={active ? 'danger' : 'primary'}
+                            style={{ fontSize: '10px', padding: '3px 7px' }}
+                            onClick={() => onSend({ type: 'TOGGLE_FAULT', faultId: fItem.id, enabled: !active })}
+                          >
+                            {active ? 'ON (Clear)' : 'Inject'}
+                          </button>
+                        </div>
+                        <h4 style={{ marginTop: '5px' }}>{fItem.title}</h4>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>{fItem.symptoms[0]}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'shop' && (
+            <>
+              <div class="row-between">
+                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                  Trust: <b>{profile.trustScore}/100</b> • Zero-Lockout Guarantee Active
+                </span>
+                <button onClick={onExportCareer}>Export Save JSON</button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '8px' }}>
+                {TOOL_CATALOG.map((tool) => {
+                  const owned = profile.ownedToolIds.includes(tool.id);
+                  return (
+                    <div class="card" key={tool.id}>
+                      <div class="row-between">
+                        <span class={`chip ${tool.tier === 'baseline' ? 'green' : tool.tier === 'pro' ? 'amber' : ''}`}>
+                          {tool.tier.toUpperCase()}
+                        </span>
+                        <span style={{ fontWeight: 700, fontSize: '12px' }}>
+                          {tool.priceUsd === 0 ? 'STARTER' : `$${tool.priceUsd}`}
+                        </span>
+                      </div>
+                      <h4 style={{ marginTop: '5px' }}>{tool.name}</h4>
+                      <p style={{ fontSize: '10px', color: '#94a3b8', marginBottom: '6px' }}>{tool.summary}</p>
+                      <button
+                        disabled={owned || profile.cashUsd < tool.priceUsd}
+                        class={owned ? '' : 'success'}
+                        style={{ width: '100%', fontSize: '11px' }}
+                        onClick={() => onPurchaseTool(tool.id)}
+                      >
+                        {owned ? 'Owned ✓' : `Buy ($${tool.priceUsd})`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {q && (
+                <div class="card quiz-hero-card">
+                  <div class="row-between">
+                    <span class="chip amber">{q.track.toUpperCase()}</span>
+                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>EPA 608 / A2L Drill ({selectedQuizIdx + 1}/{QUIZ_BANK.length})</span>
+                  </div>
+                  <p class="quiz-question-text" style={{ margin: '10px 0' }}>{q.question}</p>
+                  <div class="quiz-choices">
+                    {q.choices.map((ch, idx) => {
+                      const answered = selectedQuizChoice !== null;
+                      let cls = 'quiz-choice-btn';
+                      if (answered) {
+                        if (idx === q.correctIndex) cls += ' quiz-choice-correct';
+                        else if (idx === selectedQuizChoice) cls += ' quiz-choice-wrong';
+                        else cls += ' quiz-choice-dim';
+                      }
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={answered}
+                          class={cls}
+                          onClick={() => {
+                            const ok = idx === q.correctIndex;
+                            setSelectedQuizChoice(idx);
+                            onAnswerQuiz(q.id, ok);
+                            onQuizAudioCue?.(ok ? 'quiz_correct' : 'quiz_wrong');
+                            setQuizFeedback(`${ok ? '✓ Correct! ' : '✗ Incorrect. '}${q.explanation}`);
+                          }}
+                        >
+                          <span class="quiz-choice-letter">{String.fromCharCode(65 + idx)}</span>
+                          <span class="quiz-choice-text">{ch}</span>
+                          {answered && idx === q.correctIndex && <span class="quiz-choice-mark">✓</span>}
+                          {answered && idx === selectedQuizChoice && idx !== q.correctIndex && <span class="quiz-choice-mark">✗</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {quizFeedback && (
+                    <div class={`quiz-explain-card ${selectedQuizChoice === q.correctIndex ? 'ok' : 'err'}`}>
+                      <div class="quiz-explain-head">
+                        <b>{selectedQuizChoice === q.correctIndex ? '✓ Verified' : '✗ Review Required'}</b>
+                        <span class="quiz-citation-badge">{q.authoritativeCitation}</span>
+                      </div>
+                      <p>{quizFeedback}</p>
+                    </div>
+                  )}
+                  <div class="row-between" style={{ marginTop: '10px' }}>
+                    <button
+                      onClick={() => {
+                        setSelectedQuizIdx((selectedQuizIdx - 1 + QUIZ_BANK.length) % QUIZ_BANK.length);
+                        setSelectedQuizChoice(null);
+                        setQuizFeedback(null);
+                      }}
+                    >
+                      ← Prev
+                    </button>
+                    <button
+                      class="primary"
+                      onClick={() => {
+                        setSelectedQuizIdx((selectedQuizIdx + 1) % QUIZ_BANK.length);
+                        setSelectedQuizChoice(null);
+                        setQuizFeedback(null);
+                      }}
+                    >
+                      Next →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

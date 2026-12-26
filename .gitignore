@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build outputs & caches
+dist/
+dist-ssr/
+build/
+coverage/
+.vite/
+.cache/
+*.tsbuildinfo
+*.log
+npm-debug.log*
+
+# Playwright test outputs & screenshots
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# OS junk
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Blender auto-save / temp backups (keep *.blend and exported *.glb tracked)
+*.blend1
+*.blend2
+*.blend@

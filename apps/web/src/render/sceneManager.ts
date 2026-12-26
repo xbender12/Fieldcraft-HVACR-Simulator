@@ -1,0 +1,2516 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  ApplianceKind,
+  CameraPresetKey,
+  getApplianceKind,
+  KitchenLayoutPreset,
+  ScenarioEnvironmentConfig,
+  SimSnapshot,
+  YardLayoutPreset
+} from '@hvac/schema';
+import { CARRIER_24SCA536_DEF } from '@hvac/catalog';
+import { CarrierSplitAcRig } from './appliances/carrierSplitAc.js';
+import { PitcoSg14Rig } from './appliances/pitcoSg14.js';
+import {
+  KITCHEN_LAYOUT_SPECS,
+  KitchenLayout,
+  validateKitchenLayoutClearance
+} from './environments/kitchenLayout.js';
+import {
+  stripLegacyCarrierBackdrop,
+  syncServiceVanForPreset,
+  validateLayoutClearance,
+  YARD_LAYOUT_SPECS,
+  YardLayout
+} from './environments/yardLayout.js';
+import { AtmosphereController } from './environments/atmosphereController.js';
+import { ToolBagActor } from './toolBagActor.js';
+import { MenuEnvironment } from './menuEnvironment.js';
+import { MeterActor } from './meterActor.js';
+import { ManifoldActor } from './manifoldActor.js';
+import { TutorialBeacon } from './tutorialBeacon.js';
+import { PartHighlightOverlay } from './partHighlightOverlay.js';
+import { generateJobsiteVariation, type JobsiteVariation } from '@hvac/sim-career';
+import { ModelRegistry } from './modelRegistry.js';
+import { applyVariationToSceneLighting } from './jobsiteVariation.js';
+import { ControlMode, FpsController } from './fpsController.js';
+import { GraphicsQuality, LodMode } from '../storage/careerDb.js';
+import { detectHardwareProfile, HardwareProfile } from './hardwareProfile.js';
+import {
+  LightingAndMaterialRig,
+  ResolvedGraphicsConfig,
+  ResolvedPresetName,
+  resolveGraphicsConfig
+} from './graphicsPresets.js';
+
+const PITCO_CAMERA_PRESETS: Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>> = {
+  exterior: [0.65, 1.38, 1.85, 0.0, 0.62, -0.32],
+  bag: [-0.02, 0.64, 1.66, -0.37, 0.10, 0.76],
+  vat: [0.36, 1.38, 0.34, 0.0, 0.78, -0.36],
+  control_bay: [0.06, 0.56, 0.68, 0.0, 0.46, -0.18],
+  gas_valve: [-0.06, 0.44, 0.24, -0.015, 0.41, -0.18],
+  burners: [0.10, 0.38, 0.34, 0.01, 0.34, -0.28],
+  meter: [0.38, 0.62, 0.56, 0.265, 0.56, 0.04]
+};
+
+export type SceneMode = 'menu' | 'play';
+
+export interface AimTargetInfo {
+  label: string;
+  kind: string;
+  zone: CameraPresetKey | 'service_van' | null;
+}
+
+export interface ControlStateInfo {
+  mode: ControlMode;
+  crouched: boolean;
+  pointerLocked: boolean;
+  aimTarget: AimTargetInfo | null;
+}
+
+export interface LoupeState {
+  active: boolean;
+  x: number;
+  y: number;
+  label: string | null;
+}
+
+export interface HighlightProjectionState {
+  active: boolean;
+  kind: 'none' | 'macro' | 'micro';
+  targetId: string | null;
+  label: string | null;
+  anchorMode?: 'above' | 'beside';
+  onScreen: boolean;
+  screenX: number;
+  screenY: number;
+  offScreenPreset: CameraPresetKey | null;
+}
+
+export interface HighlightTargetSpec {
+  kind: 'none' | 'macro' | 'micro';
+  targetId: string | null;
+  targetIds?: string[];
+  label: string | null;
+  style?: 'default' | 'red' | 'black' | 'hasp';
+  camPreset?: CameraPresetKey | null;
+}
+
+export interface HoverTargetInfo {
+  label: string;
+  kind: string;
+  nodeId?: string;
+  wireId?: string;
+  partId?: string;
+  x: number;
+  y: number;
+}
+
+export interface SceneCallbacks {
+  onHoverObject: (info: HoverTargetInfo | null) => void;
+  onClickObject: (data: Record<string, unknown>, shiftKey: boolean, button: number) => void;
+  onControlModeChange?: (state: ControlStateInfo) => void;
+  onFootstep?: (surface: 'grass' | 'concrete', crouched: boolean) => void;
+  onOpenVanParts?: () => void;
+  onLoupeChange?: (state: LoupeState) => void;
+  onHighlightProjection?: (state: HighlightProjectionState) => void;
+}
+
+export interface DebugStats {
+  sceneMode: SceneMode;
+  controlMode: ControlMode;
+  crouched: boolean;
+  pointerLocked: boolean;
+  playerPos: [number, number, number];
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  fps: number;
+  hardwareTier: string;
+  gpuLabel: string;
+  graphicsQuality: GraphicsQuality;
+  resolvedPreset: ResolvedPresetName;
+  cameraTarget: [number, number, number];
+  lodMode: LodMode;
+  effectiveLodScale: number;
+  contextLost: boolean;
+}
+
+/**
+ * Vanilla Three.js 0.187.0 WebGL 2 Scene Manager:
+ * - Zero deprecated THREE.Clock (uses performance.now() clamped dt <= 0.05)
+ * - Dynamic DPR scaling (1.0-1.5 mobile, <= 2 desktop)
+ * - document.hidden pause + webglcontextlost watchdog auto-rebuild (max 3)
+ * - Explicit recursive GPU disposal
+ * - window.__SIM_DEBUG__ QA harness
+ */
+export class SceneManager {
+  private container: HTMLElement;
+  private renderer!: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private jobsiteGroup = new THREE.Group();
+  private menuEnv: MenuEnvironment;
+  private lightingRig = new LightingAndMaterialRig();
+  private modelRegistry: ModelRegistry | null = null;
+  private currentVariation: JobsiteVariation = generateJobsiteVariation('OB-01', { isOnboarding: true });
+  private resolvedConfig: ResolvedGraphicsConfig | null = null;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
+  private rig: CarrierSplitAcRig | null = null;
+  private pitcoRig: PitcoSg14Rig | null = null;
+  private kitchenLayout: KitchenLayout | null = null;
+  private yardLayout: YardLayout | null = null;
+  private atmosphereCtrl = new AtmosphereController();
+  private hasExplicitEnvironment = false;
+  private lastEnvKey = '';
+  private activeApplianceKind: ApplianceKind = 'carrier_24sca536';
+  private bagActor: ToolBagActor | null = null;
+  private meterActor: MeterActor | null = null;
+  private manifoldActor: ManifoldActor | null = null;
+  private beacon: TutorialBeacon | null = null;
+  private partOverlay: PartHighlightOverlay | null = null;
+  private raycastTargets: THREE.Object3D[] = [];
+  private occluderMeshes: THREE.Object3D[] = [];
+  private raycastPool: THREE.Object3D[] = [];
+  private beaconTargetKey: string | null = null;
+  private highlightSpec: HighlightTargetSpec = { kind: 'none', targetId: null, label: null, style: 'default', camPreset: null };
+  private highlightColorHex = '#00E5FF';
+  private highlightBrightness = 1.0;
+  private readonly beaconVec = new THREE.Vector3();
+  private readonly overlayMat = new THREE.Matrix4();
+  private readonly batchOverlayMats = Array.from({ length: 16 }, () => new THREE.Matrix4());
+  private readonly projVec = new THREE.Vector3();
+  private lastProjEmitKey = '';
+  private lastProjX = -999;
+  private lastProjY = -999;
+  private lastHighlightOnScreen = false;
+  private lastOffScreenPreset: CameraPresetKey | null = null;
+  private graphicsQuality: GraphicsQuality = 'auto';
+  private hardwareProfile!: HardwareProfile;
+  private lodMode: LodMode = 'auto';
+  private lodDistanceScale = 1.0;
+  private mouseSensitivity = 1.0;
+  private adaptiveDprDropped = false;
+  private lowFpsAccumSec = 0;
+  private aimAccumSec = 0;
+  private fpsCtrl = new FpsController();
+  private controlMode: ControlMode = 'work';
+  private activeWorkZone: CameraPresetKey | null = 'exterior';
+  private pointerLocked = false;
+  private movementInputEnabled = true;
+  private isDraggingLook = false;
+  private dragLastPos = { x: 0, y: 0 };
+  private ignoreWorldClickUntil = 0;
+  private walkLockConsumedClick = false;
+  private readonly workPanKeys = { up: false, down: false, left: false, right: false };
+  private readonly preClickCamPos = new THREE.Vector3();
+  private readonly preClickTarget = new THREE.Vector3();
+  private hasPreClickSnapshot = false;
+  private readonly _panRight = new THREE.Vector3();
+  private readonly _panUp = new THREE.Vector3();
+  private readonly _panFwd = new THREE.Vector3();
+  private readonly _panDelta = new THREE.Vector3();
+  private readonly _prevTarget = new THREE.Vector3();
+  private readonly _fwdScratch = new THREE.Vector3();
+  private currentAim: AimTargetInfo | null = null;
+  private lastAimKey = '';
+  private callbacks: SceneCallbacks;
+  private resizeObserver: ResizeObserver | null = null;
+  private toolDeploy = {
+    meter: false,
+    manifold: false,
+    meterId: 'meter_klein_mm325',
+    manifoldId: 'manifold_yj_42004'
+  };
+
+  private lastHoveredWireId: string | null = null;
+  private menuBg = new THREE.Color(0x070b16);
+  private menuFog = new THREE.Fog(0x070b16, 3.0, 9.5);
+  private jobsiteBg = new THREE.Color(0xcde2f3);
+  private jobsiteFog = new THREE.Fog(0xcde2f3, 14, 48);
+
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private rafId: number | null = null;
+  private lastPerfMs = performance.now();
+  private elapsedSec = 0;
+  private isPaused = false;
+  private contextLost = false;
+  private contextLossTimer: number | null = null;
+  private rebuildCount = 0;
+  private fps = 60;
+  private shakeAmp = 0;
+  private shakeTimeLeft = 0;
+
+  private camTargetGoal = new THREE.Vector3(0, 0.36, 0);
+  private camPosGoal = new THREE.Vector3(1.55, 1.12, 2.05);
+  private menuCamPos = new THREE.Vector3();
+  private menuCamTarget = new THREE.Vector3();
+  private transitioningCam = false;
+  private sceneMode: SceneMode = 'menu';
+  private lastShadowKey = '';
+
+  private latestSnapshot: SimSnapshot | null = null;
+  private visualOptions = { xray: false, flir: false, colorblind: false };
+  private stepSimHook?: (dtMs: number) => void;
+
+  // Touch-first 3× Magnifying Loupe (reusable 256×256 WebGLRenderTarget, ZERO GPU cost when idle!)
+  private loupeRT: THREE.WebGLRenderTarget | null = null;
+  private loupeCamera = new THREE.PerspectiveCamera(14.5, 1, 0.015, 90);
+  private loupePixels: Uint8Array | null = null;
+  private loupeCanvas: HTMLCanvasElement | null = null;
+  private loupeCtx: CanvasRenderingContext2D | null = null;
+  private loupeImageData: ImageData | null = null;
+  private readonly loupeRayTarget = new THREE.Vector3();
+  private loupeHoldTimer: number | null = null;
+  private loupeActive = false;
+  private loupeDirty = false;
+  private loupeClientPos = { x: 0, y: 0 };
+  private photoCanvas: HTMLCanvasElement | null = null;
+  private photoCtx: CanvasRenderingContext2D | null = null;
+
+  constructor(container: HTMLElement, callbacks: SceneCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    this.scene.background = this.menuBg;
+    this.scene.fog = this.menuFog;
+
+    const w = container.clientWidth || 800;
+    const h = container.clientHeight || 600;
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.015, 90);
+    this.camera.position.set(1.55, 1.12, 2.05);
+
+    this.initRenderer(w, h);
+    this.hardwareProfile = detectHardwareProfile(this.renderer.getContext());
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 0.05;
+    this.controls.maxDistance = 30.0;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.controls.target.set(0, 0.36, 0);
+    this.applyOrbitMouseConfig(this.controls);
+    this.controls.addEventListener('start', () => {
+      this.transitioningCam = false;
+    });
+
+    // Dedicated nocturnal workshop environment for Main Menu
+    this.menuEnv = new MenuEnvironment();
+    this.scene.add(this.menuEnv.root);
+
+    // Lightweight 2-light industrial studio rig inside isolated jobsite group (mobile-friendly!)
+    this.jobsiteGroup.name = 'JobsiteSceneGroup';
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x475569, 1.15);
+    this.hemiLight = hemi;
+    this.jobsiteGroup.add(hemi);
+    const sun = new THREE.DirectionalLight(0xfffbeb, 1.65);
+    sun.position.set(2.6, 4.2, 2.8);
+    sun.castShadow = true;
+    const isMobile = window.innerWidth < 768;
+    sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 12;
+    const d = 1.8;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    this.sunLight = sun;
+    this.jobsiteGroup.add(sun);
+    // Lazy-loaded on entering Play mode so Main Menu boots cleanly with only 9 DC & minimal VRAM!
+    this.scene.add(this.jobsiteGroup);
+
+    this.setSceneMode('menu');
+    this.setGraphicsQuality(this.graphicsQuality);
+    this.bindEvents();
+    this.exposeDebugHarness();
+    this.startLoop();
+  }
+
+  public ensureJobsiteReady(): void {
+    if (this.rig) return;
+    this.rig = new CarrierSplitAcRig('R-454B');
+    this.yardLayout = new YardLayout();
+    this.yardLayout.root.visible = this.activeApplianceKind === 'carrier_24sca536';
+    this.bagActor = new ToolBagActor();
+    this.meterActor = new MeterActor();
+    this.manifoldActor = new ManifoldActor();
+    this.beacon = new TutorialBeacon();
+    this.beacon.setCustomStyle(this.highlightColorHex, this.highlightBrightness);
+    this.partOverlay = new PartHighlightOverlay();
+    this.partOverlay.setStyle(this.highlightColorHex, this.highlightBrightness);
+    this.rig.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.meterActor.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+
+    this.jobsiteGroup.add(this.yardLayout.root);
+    this.jobsiteGroup.add(this.rig.root);
+    this.jobsiteGroup.add(this.bagActor.root);
+    this.jobsiteGroup.add(this.meterActor.root);
+    this.jobsiteGroup.add(this.manifoldActor.root);
+    this.jobsiteGroup.add(this.beacon.mesh);
+    this.jobsiteGroup.add(this.partOverlay.group);
+
+    this.raycastTargets = [
+      ...this.rig.interactiveMeshes,
+      ...this.meterActor.interactiveMeshes,
+      ...this.manifoldActor.interactiveMeshes,
+      this.bagActor.placementRing,
+      this.bagActor.tabletMesh,
+      this.bagActor.trayScrewInst,
+      ...this.bagActor.bagGroup.children
+    ];
+    this.rebuildRaycastPool();
+
+    // Pre-compile all jobsite shaders once during Loading Screen to eliminate Frame-1 stutter!
+    const prevVis = this.jobsiteGroup.visible;
+    this.jobsiteGroup.visible = true;
+    this.renderer.compile(this.scene, this.camera);
+    this.jobsiteGroup.visible = prevVis;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.setGraphicsQuality(this.graphicsQuality);
+
+    // Swap in verified Blender OEM hero, tools, service van & modular yard kit via cached ModelRegistry
+    if (this.modelRegistry) {
+      const reg = this.modelRegistry;
+      void Promise.all([
+        this.rig.loadHeroGlbAssets(reg, (screwGeo) => {
+          this.bagActor?.setScrewGeometry(screwGeo);
+        }),
+        this.bagActor.loadGlbAssets(reg),
+        this.meterActor.loadGlbAssets(reg),
+        this.manifoldActor.loadGlbAssets(reg),
+        this.yardLayout.loadGlbAssets(reg)
+      ]).then(([rigAdded, bagAdded, meterAdded, manAdded]) => {
+        if (this.rig && this.yardLayout?.hasGlbsLoaded()) {
+          stripLegacyCarrierBackdrop(this.rig.root);
+          syncServiceVanForPreset(this.rig.root, this.yardLayout.getPreset());
+          if (this.hasExplicitEnvironment) {
+            this.reapplyCurrentAtmosphere();
+          }
+        }
+        const allAdded = [...rigAdded, ...bagAdded, ...meterAdded, ...manAdded];
+        if (allAdded.length > 0) {
+          this.raycastTargets.push(...allAdded);
+          this.rig?.applyVariation(this.currentVariation);
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+        this.rebuildRaycastPool();
+      });
+    }
+  }
+
+  private ensureKitchenReady(): void {
+    if (this.pitcoRig && this.kitchenLayout) return;
+    this.kitchenLayout = new KitchenLayout();
+    this.pitcoRig = new PitcoSg14Rig();
+    this.kitchenLayout.root.visible = this.activeApplianceKind === 'pitco_sg14';
+    this.pitcoRig.root.visible = this.activeApplianceKind === 'pitco_sg14';
+    this.jobsiteGroup.add(this.kitchenLayout.root);
+    this.jobsiteGroup.add(this.pitcoRig.root);
+
+    if (this.resolvedConfig) {
+      const mm = this.lightingRig.getMicroMaps();
+      this.kitchenLayout.applyGraphicsTier(this.resolvedConfig, mm);
+      this.pitcoRig.applyGraphicsTier(this.resolvedConfig, mm);
+    }
+
+    if (this.modelRegistry) {
+      const reg = this.modelRegistry;
+      void Promise.all([
+        this.kitchenLayout.loadGlbAssets(reg),
+        this.pitcoRig.loadGlbAssets(reg)
+      ]).then(() => {
+        if (this.hasExplicitEnvironment) {
+          const cur = this.atmosphereCtrl.getEnvironment();
+          if (cur.layoutPreset in KITCHEN_LAYOUT_SPECS) {
+            this.kitchenLayout?.applyLayoutPreset(
+              cur.layoutPreset as KitchenLayoutPreset,
+              cur.season,
+              cur.timeOfDay
+            );
+          }
+          this.reapplyCurrentAtmosphere();
+        }
+        this.rebuildRaycastPool();
+        this.renderer.shadowMap.needsUpdate = true;
+      });
+    }
+    this.rebuildRaycastPool();
+  }
+
+  private getActivePresetTable(): Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>> {
+    return this.activeApplianceKind === 'pitco_sg14'
+      ? PITCO_CAMERA_PRESETS
+      : CARRIER_24SCA536_DEF.cameraPresets;
+  }
+
+  private setActiveApplianceKind(kind: ApplianceKind): void {
+    if (kind === this.activeApplianceKind) return;
+    this.activeApplianceKind = kind;
+    if (kind === 'pitco_sg14') {
+      this.ensureKitchenReady();
+      this.jobsiteBg.setHex(0x28303b);
+      this.jobsiteFog.color.setHex(0x28303b);
+      this.meterActor?.root.position.set(0.265, 0.56, 0.04);
+      this.meterActor && (this.meterActor.root.rotation.y = 0.22);
+      if (this.manifoldActor) this.manifoldActor.root.visible = false;
+    } else {
+      this.jobsiteBg.setHex(0xcde2f3);
+      this.jobsiteFog.color.setHex(0xcde2f3);
+      this.meterActor?.root.position.set(0.016, 0.345, 0.422);
+      this.meterActor && (this.meterActor.root.rotation.y = 0.14);
+    }
+    if (this.rig) this.rig.root.visible = kind === 'carrier_24sca536';
+    if (this.yardLayout) this.yardLayout.root.visible = kind === 'carrier_24sca536';
+    if (this.kitchenLayout) this.kitchenLayout.root.visible = kind === 'pitco_sg14';
+    if (this.pitcoRig) this.pitcoRig.root.visible = kind === 'pitco_sg14';
+    if (this.hasExplicitEnvironment) {
+      this.reapplyCurrentAtmosphere();
+    } else if (this.sceneMode === 'play') {
+      this.scene.background = this.jobsiteBg;
+      this.scene.fog = this.resolvedConfig?.useFog ? this.jobsiteFog : null;
+    }
+    this.rebuildRaycastPool();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private reapplyCurrentAtmosphere(): void {
+    const env = this.atmosphereCtrl.getEnvironment();
+    this.atmosphereCtrl.apply(
+      env,
+      this.activeApplianceKind,
+      this.sceneMode,
+      {
+        scene: this.scene,
+        renderer: this.renderer,
+        sunLight: this.sunLight,
+        hemiLight: this.hemiLight,
+        jobsiteBg: this.jobsiteBg,
+        jobsiteFog: this.jobsiteFog
+      },
+      this.resolvedConfig,
+      this.yardLayout,
+      this.kitchenLayout
+    );
+  }
+
+  public applyScenarioEnvironment(env: ScenarioEnvironmentConfig): void {
+    this.hasExplicitEnvironment = true;
+    const isPitco = this.activeApplianceKind === 'pitco_sg14';
+    let layoutChanged = false;
+    if (isPitco) {
+      const validKitchen: KitchenLayoutPreset =
+        env.layoutPreset in KITCHEN_LAYOUT_SPECS
+          ? (env.layoutPreset as KitchenLayoutPreset)
+          : 'wide_chain_cookline';
+      if (this.kitchenLayout) {
+        layoutChanged = this.kitchenLayout.applyLayoutPreset(validKitchen, env.season, env.timeOfDay);
+      }
+    } else {
+      const validYard: YardLayoutPreset =
+        env.layoutPreset in YARD_LAYOUT_SPECS
+          ? (env.layoutPreset as YardLayoutPreset)
+          : 'open_patio';
+      if (this.yardLayout) {
+        layoutChanged = this.yardLayout.applyLayoutPreset(validYard, env.season, env.timeOfDay);
+        if (this.rig && this.yardLayout.hasGlbsLoaded()) {
+          syncServiceVanForPreset(this.rig.root, validYard);
+        }
+      }
+    }
+
+    this.atmosphereCtrl.apply(
+      env,
+      this.activeApplianceKind,
+      this.sceneMode,
+      {
+        scene: this.scene,
+        renderer: this.renderer,
+        sunLight: this.sunLight,
+        hemiLight: this.hemiLight,
+        jobsiteBg: this.jobsiteBg,
+        jobsiteFog: this.jobsiteFog
+      },
+      this.resolvedConfig,
+      this.yardLayout,
+      this.kitchenLayout
+    );
+
+    if (layoutChanged) {
+      this.rebuildRaycastPool();
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public getEnvironmentState(): Record<string, unknown> {
+    const yardPreset = this.yardLayout?.getPreset() ?? 'open_patio';
+    const kitchenPreset = this.kitchenLayout?.getPreset() ?? 'wide_chain_cookline';
+    return {
+      environment: this.atmosphereCtrl.getEnvironment(),
+      atmosphere: this.atmosphereCtrl.getSummary(),
+      yardPreset,
+      kitchenPreset,
+      yardGlbCount: this.yardLayout?.getGlbLoadedCount() ?? 0,
+      kitchenGlbCount: this.kitchenLayout?.getGlbLoadedCount() ?? 0,
+      carrierClearanceViolations: validateLayoutClearance(YARD_LAYOUT_SPECS[yardPreset].propBoxes),
+      kitchenClearanceViolations: validateKitchenLayoutClearance(
+        KITCHEN_LAYOUT_SPECS[kitchenPreset].propBoxes
+      )
+    };
+  }
+
+  private rebuildRaycastPool(): void {
+    const isPitco = this.activeApplianceKind === 'pitco_sg14';
+    const targets: THREE.Object3D[] = [];
+    if (isPitco) {
+      if (this.pitcoRig) targets.push(...this.pitcoRig.interactiveMeshes);
+      if (this.kitchenLayout) targets.push(...this.kitchenLayout.interactiveMeshes);
+    } else if (this.rig) {
+      targets.push(...this.rig.interactiveMeshes);
+    }
+    if (this.meterActor) targets.push(...this.meterActor.interactiveMeshes);
+    if (!isPitco && this.manifoldActor) targets.push(...this.manifoldActor.interactiveMeshes);
+    if (this.bagActor) {
+      targets.push(
+        this.bagActor.placementRing,
+        this.bagActor.tabletMesh,
+        this.bagActor.trayScrewInst,
+        ...this.bagActor.bagGroup.children
+      );
+    }
+    this.raycastTargets = targets;
+
+    const occluders: THREE.Object3D[] = [];
+    if (isPitco) {
+      if (this.pitcoRig) occluders.push(...this.pitcoRig.occluderMeshes);
+      if (this.kitchenLayout) occluders.push(...this.kitchenLayout.occluderMeshes);
+    } else {
+      if (this.rig) occluders.push(...this.rig.occluderMeshes);
+      if (this.yardLayout) occluders.push(...this.yardLayout.occluderMeshes);
+    }
+    if (this.bagActor) occluders.push(...this.bagActor.occluderMeshes);
+    this.occluderMeshes = occluders;
+
+    const seen = new Set<THREE.Object3D>();
+    const pool: THREE.Object3D[] = [];
+    for (const obj of this.raycastTargets) {
+      if (!seen.has(obj)) {
+        seen.add(obj);
+        pool.push(obj);
+      }
+    }
+    for (const obj of this.occluderMeshes) {
+      if (!seen.has(obj)) {
+        seen.add(obj);
+        pool.push(obj);
+      }
+    }
+    this.raycastPool = pool;
+  }
+
+  private applyOrbitMouseConfig(ctrl: OrbitControls): void {
+    ctrl.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN
+    };
+    ctrl.rotateSpeed = 0.85 * this.mouseSensitivity;
+    ctrl.enableZoom = true;
+  }
+
+  public setMouseSensitivity(s: number): void {
+    const clamped = THREE.MathUtils.clamp(Number.isFinite(s) ? s : 1.0, 0.3, 2.5);
+    this.mouseSensitivity = clamped;
+    this.fpsCtrl.setMouseSensitivity(clamped);
+    this.controls.rotateSpeed = 0.85 * clamped;
+  }
+
+  private clearWorkPanKeys(): void {
+    this.workPanKeys.up = false;
+    this.workPanKeys.down = false;
+    this.workPanKeys.left = false;
+    this.workPanKeys.right = false;
+  }
+
+  private handleWindowBlur = (): void => {
+    this.fpsCtrl.clearKeys();
+    this.clearWorkPanKeys();
+    this.isDraggingLook = false;
+    this.hasPreClickSnapshot = false;
+    this.deactivateLoupe();
+  };
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.adaptiveDprDropped = false;
+    this.lowFpsAccumSec = 0;
+    const isMobile = this.isTouchOrMobile();
+    const nativeDpr = window.devicePixelRatio || 1;
+    const config = resolveGraphicsConfig(quality, this.hardwareProfile, isMobile);
+    this.resolvedConfig = config;
+
+    const dpr = Math.min(nativeDpr, config.dprCap);
+    this.renderer.setPixelRatio(dpr);
+
+    this.lightingRig.applyPreset(
+      this.renderer,
+      this.scene,
+      this.sunLight,
+      this.hemiLight,
+      config,
+      this.sceneMode,
+      this.jobsiteFog,
+      this.menuFog
+    );
+    applyVariationToSceneLighting(
+      this.currentVariation,
+      this.sunLight,
+      this.hemiLight,
+      this.jobsiteBg,
+      this.jobsiteFog,
+      this.scene,
+      this.sceneMode,
+      config.useFog
+    );
+    if (this.activeApplianceKind === 'pitco_sg14') {
+      this.jobsiteBg.setHex(0x28303b);
+      this.jobsiteFog.color.setHex(0x28303b);
+      if (this.sceneMode === 'play') {
+        this.scene.background = this.jobsiteBg;
+        this.scene.fog = config.useFog ? this.jobsiteFog : null;
+      }
+    }
+
+    const microMaps = this.lightingRig.getMicroMaps();
+    this.menuEnv.applyGraphicsTier(config, microMaps);
+    this.rig?.applyGraphicsTier(config, microMaps);
+    this.yardLayout?.applyGraphicsTier(config, microMaps);
+    this.pitcoRig?.applyGraphicsTier(config, microMaps);
+    this.kitchenLayout?.applyGraphicsTier(config, microMaps);
+    if (this.hasExplicitEnvironment) {
+      this.reapplyCurrentAtmosphere();
+    }
+    this.bagActor?.applyGraphicsTier(config, microMaps);
+    this.meterActor?.applyGraphicsTier(config, microMaps);
+    this.manifoldActor?.applyGraphicsTier(config, microMaps);
+    this.menuEnv.setLodScale(this.getEffectiveLodScale());
+  }
+
+  public getHardwareProfile(): HardwareProfile {
+    return this.hardwareProfile;
+  }
+
+  public setLodSettings(mode: LodMode, customScale: number): void {
+    this.lodMode = mode;
+    this.lodDistanceScale = Math.max(0.5, Math.min(2.0, customScale));
+    this.menuEnv.setLodScale(this.getEffectiveLodScale());
+  }
+
+  private getEffectiveLodScale(): number {
+    let base = 1.0;
+    if (this.lodMode === 'low') base = 0.55;
+    else if (this.lodMode === 'medium') base = 1.0;
+    else if (this.lodMode === 'high') base = 1.5;
+    else if (this.lodMode === 'ultra') base = 2.0;
+    else if (this.lodMode === 'custom') base = this.lodDistanceScale;
+    else {
+      base =
+        this.resolvedConfig?.recommendedLodOverride != null
+          ? this.resolvedConfig.recommendedLodOverride
+          : this.hardwareProfile.recommendedLodScale;
+    }
+
+    if (this.lodMode === 'auto' && this.adaptiveDprDropped) {
+      base = Math.max(0.5, base - 0.25);
+    }
+    return base;
+  }
+
+  public armWorldClickGuard(ms = 180): void {
+    this.ignoreWorldClickUntil = Math.max(this.ignoreWorldClickUntil, performance.now() + ms);
+    this.isDraggingLook = false;
+    this.hasPreClickSnapshot = false;
+    this.walkLockConsumedClick = false;
+    this.clearLoupeTimer();
+  }
+
+  public setMeterDialAlert(active: boolean): void {
+    this.meterActor?.setDialAlert(active);
+  }
+
+  public setHighlightAppearance(colorHex: string, brightness: number): void {
+    this.highlightColorHex = colorHex;
+    this.highlightBrightness = THREE.MathUtils.clamp(Number.isFinite(brightness) ? brightness : 1.0, 0.25, 2.0);
+    this.beacon?.setCustomStyle(this.highlightColorHex, this.highlightBrightness);
+    this.partOverlay?.setStyle(this.highlightColorHex, this.highlightBrightness);
+    this.rig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.meterActor?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.bagActor?.setHighlightTarget(
+      this.highlightSpec.targetId,
+      this.highlightColorHex,
+      this.highlightBrightness
+    );
+  }
+
+  public setHighlightTarget(spec: HighlightTargetSpec): void {
+    this.highlightSpec = spec;
+    const targetId = spec.kind === 'none' ? null : spec.targetId;
+    this.beaconTargetKey = spec.kind === 'macro' ? targetId : null;
+
+    this.rig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.rig?.setHighlightTarget(spec.kind === 'micro' ? targetId : null);
+    this.meterActor?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.meterActor?.setDirectHighlight(spec.kind === 'micro' && targetId === 'meter_dial');
+    this.bagActor?.setHighlightTarget(
+      spec.kind === 'macro' || (spec.kind === 'micro' && targetId?.startsWith('bag_tool_'))
+        ? targetId
+        : null,
+      this.highlightColorHex,
+      this.highlightBrightness
+    );
+
+    if (this.beacon) {
+      this.beacon.setStyle(spec.style ?? 'default');
+      this.beacon.setCustomStyle(this.highlightColorHex, this.highlightBrightness);
+      if (spec.kind === 'macro' && targetId && this.rig) {
+        const found = this.rig.getBeaconWorldPos(targetId, this.beaconVec);
+        this.beacon.setTarget(found ? this.beaconVec : null);
+      } else {
+        this.beacon.setTarget(null);
+      }
+    }
+
+    if (spec.kind !== 'micro' || !targetId) {
+      this.partOverlay?.hide();
+    }
+    this.lastProjEmitKey = '';
+  }
+
+  public setTutorialBeacon(
+    targetKey: string | null,
+    style: 'default' | 'red' | 'black' | 'hasp' = 'default'
+  ): void {
+    this.setHighlightTarget({
+      kind: targetKey ? 'macro' : 'none',
+      targetId: targetKey,
+      label: null,
+      style
+    });
+  }
+
+  private initRenderer(w: number, h: number): void {
+    const isMobile = window.innerWidth < 768;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !isMobile,
+      powerPreference: 'high-performance'
+    });
+    const dpr = isMobile ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.container.innerHTML = '';
+    this.container.appendChild(this.renderer.domElement);
+
+    this.modelRegistry?.dispose();
+    this.modelRegistry = new ModelRegistry(this.renderer);
+
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+  }
+
+  public getModelRegistry(): ModelRegistry | null {
+    return this.modelRegistry;
+  }
+
+  public setVisualSeed(
+    seedInput: string | number,
+    options?: { isOnboarding?: boolean; careerTier?: number }
+  ): JobsiteVariation {
+    const variation = generateJobsiteVariation(seedInput, options);
+    this.currentVariation = variation;
+    this.rig?.applyVariation(variation);
+    if (this.resolvedConfig) {
+      this.lightingRig.applyPreset(
+        this.renderer,
+        this.scene,
+        this.sunLight,
+        this.hemiLight,
+        this.resolvedConfig,
+        this.sceneMode,
+        this.jobsiteFog,
+        this.menuFog
+      );
+      applyVariationToSceneLighting(
+        variation,
+        this.sunLight,
+        this.hemiLight,
+        this.jobsiteBg,
+        this.jobsiteFog,
+        this.scene,
+        this.sceneMode,
+        this.resolvedConfig.useFog
+      );
+      if (this.hasExplicitEnvironment) {
+        this.reapplyCurrentAtmosphere();
+      } else if (this.activeApplianceKind === 'pitco_sg14') {
+        this.jobsiteBg.setHex(0x28303b);
+        this.jobsiteFog.color.setHex(0x28303b);
+        if (this.sceneMode === 'play') {
+          this.scene.background = this.jobsiteBg;
+          this.scene.fog = this.resolvedConfig.useFog ? this.jobsiteFog : null;
+        }
+      }
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    return variation;
+  }
+
+  public getJobsiteVariation(): JobsiteVariation {
+    return this.currentVariation;
+  }
+
+  private attachCanvasListeners(dom: HTMLCanvasElement): void {
+    dom.addEventListener('pointermove', this.handlePointerMove);
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointercancel', this.handlePointerCancel);
+    dom.addEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  private detachCanvasListeners(dom: HTMLCanvasElement): void {
+    dom.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
+    dom.removeEventListener('pointermove', this.handlePointerMove);
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointercancel', this.handlePointerCancel);
+    dom.removeEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  private handleContextLost = (ev: Event): void => {
+    if (ev.target && ev.target !== this.renderer.domElement) return;
+    ev.preventDefault();
+    this.deactivateLoupe();
+    this.loupeRT?.dispose();
+    this.loupeRT = null;
+    if (this.contextLost) return;
+    this.contextLost = true;
+    if (this.contextLossTimer !== null) {
+      window.clearTimeout(this.contextLossTimer);
+      this.contextLossTimer = null;
+    }
+    this.contextLossTimer = window.setTimeout(() => {
+      this.contextLossTimer = null;
+      if (this.contextLost && !document.hidden && this.rebuildCount < 3) {
+        this.rebuildCount += 1;
+        const oldCanvas = this.renderer.domElement;
+        this.detachCanvasListeners(oldCanvas);
+
+        const prevTarget = this.controls.target.clone();
+        const prevEnabled = this.controls.enabled;
+        const prevEnableDamping = this.controls.enableDamping;
+        const prevDampingFactor = this.controls.dampingFactor;
+        const prevMinDistance = this.controls.minDistance;
+        const prevMaxDistance = this.controls.maxDistance;
+        const prevMaxPolarAngle = this.controls.maxPolarAngle;
+
+        this.controls.dispose();
+        this.modelRegistry?.dispose();
+        this.modelRegistry = null;
+        if (this.sunLight?.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+        this.renderer.renderLists.dispose();
+        try {
+          this.renderer.forceContextLoss();
+        } catch {
+          // ignore
+        }
+        this.renderer.dispose();
+
+        this.initRenderer(this.container.clientWidth || 800, this.container.clientHeight || 600);
+        this.attachCanvasListeners(this.renderer.domElement);
+
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = prevEnableDamping;
+        this.controls.dampingFactor = prevDampingFactor;
+        this.controls.minDistance = prevMinDistance;
+        this.controls.maxDistance = prevMaxDistance;
+        this.controls.maxPolarAngle = prevMaxPolarAngle;
+        this.applyOrbitMouseConfig(this.controls);
+        this.controls.target.copy(prevTarget);
+        this.controls.enabled = prevEnabled;
+        this.controls.addEventListener('start', () => {
+          this.transitioningCam = false;
+        });
+        this.controls.update();
+
+        this.lightingRig.rebuildAfterContextLoss(
+          this.renderer,
+          this.scene,
+          this.sunLight,
+          this.hemiLight,
+          this.sceneMode,
+          this.jobsiteFog,
+          this.menuFog
+        );
+        this.setGraphicsQuality(this.graphicsQuality);
+
+        this.renderer.shadowMap.needsUpdate = true;
+        this.lastPerfMs = performance.now();
+        this.contextLost = false;
+      }
+    }, 1000);
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+  };
+
+  private handleVisibilityChange = (): void => {
+    this.isPaused = document.hidden;
+    if (!this.isPaused) {
+      this.lastPerfMs = performance.now();
+    }
+  };
+
+  public resize(): void {
+    this.handleResize();
+  }
+
+  private handleResize = (): void => {
+    const w = this.container.clientWidth || 800;
+    const h = this.container.clientHeight || 600;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private updatePointer(ev: PointerEvent | MouseEvent): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private isHitAllowedByEnclosureState(data: Record<string, unknown>): boolean {
+    const snap = this.latestSnapshot;
+    if (!snap) return true;
+    const ws = snap.workspace;
+    const e = snap.electrical;
+    const kind = String(data.kind ?? '');
+
+    if (kind === 'bag_tool') {
+      return ws.bagPlaced && ws.bagOpen;
+    }
+
+    if (this.activeApplianceKind === 'pitco_sg14' && snap.fryer) {
+      if (!snap.fryer.doorOpen) {
+        if (
+          kind === 'gas_knob' ||
+          kind === 'pilot_ignite' ||
+          kind === 'tstat_dial' ||
+          kind === 'hi_limit_reset' ||
+          kind === 'drain_handle' ||
+          kind === 'wire' ||
+          kind === 'terminal' ||
+          (kind === 'part' && String(data.partId ?? '') === 'GAS_VALVE')
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if (kind === 'staged_part') {
+      const part = String(data.part ?? '');
+      if (part === 'fan_motor') return ws.topGrilleRemoved;
+      return ws.elecPanelRemoved;
+    }
+
+    if (kind === 'mount_screw') {
+      const part = String(data.part ?? '');
+      if (part === 'fan_motor') return ws.topGrilleRemoved;
+      return ws.elecPanelRemoved;
+    }
+
+    if (!ws.elecPanelRemoved) {
+      if (kind === 'wiring_schematic' || kind === 'wire' || kind === 'wire_batch') return false;
+      if (kind === 'part') {
+        const pid = String(data.partId ?? '');
+        if (pid === 'contactor_c25' || pid === 'cap_dual_45_5' || pid === 'fuse_3a_atc' || pid === 'tstat_block') {
+          return false;
+        }
+      }
+      if (kind === 'terminal') {
+        const nid = String(data.nodeId ?? '');
+        const sock = String(data.socketName ?? '');
+        const isDisconnectLoadLug = sock === 'SOCK_TERM_DISC_LOAD_L1' || sock === 'SOCK_TERM_DISC_LOAD_L2';
+        if (
+          !isDisconnectLoadLug &&
+          (nid === 'L1' || nid === 'L2' || nid === 'T1' || nid === 'T2' ||
+          nid === 'COIL_A' || nid === 'COIL_B' || nid === 'SEC_C' ||
+          nid === 'CAP_C' || nid === 'CAP_HERM' || nid === 'CAP_FAN' ||
+          nid === 'SEC_R' || nid === 'SEC_FUSE_OUT' || nid === 'TSTAT_Y' ||
+          nid === 'HPS_OUT' || nid === 'LPS_OUT' || nid === 'GHOST_FLOAT' || nid === 'GND' ||
+          nid.startsWith('STAGE_CAP_') || nid.startsWith('STAGE_CON_'))
+        ) {
+          return false;
+        }
+      }
+    }
+
+    if (!ws.topGrilleRemoved) {
+      if (kind === 'terminal' && String(data.nodeId ?? '').startsWith('STAGE_FAN_')) {
+        return false;
+      }
+    }
+
+    if (!ws.disconnectDoorOpen) {
+      if (kind === 'disconnect_block') return false;
+      if (kind === 'loto_hasp' && !e.lotoInstalled) return false;
+      if (kind === 'terminal') {
+        const nid = String(data.nodeId ?? '');
+        const sock = String(data.socketName ?? '');
+        if (
+          nid === 'DISC_LINE_L1' ||
+          nid === 'DISC_LINE_L2' ||
+          sock === 'SOCK_TERM_DISC_LOAD_L1' ||
+          sock === 'SOCK_TERM_DISC_LOAD_L2'
+        ) {
+          return false;
+        }
+      }
+    }
+
+    if (!ws.topGrilleRemoved && !ws.fusiteCoverRemoved) {
+      if (kind === 'part' && String(data.partId ?? '') === 'comp_zp36') return false;
+      if (kind === 'terminal') {
+        const nid = String(data.nodeId ?? '');
+        if (nid === 'COMP_C' || nid === 'COMP_S' || nid === 'COMP_R') return false;
+      }
+    }
+
+    return true;
+  }
+
+  private getHit(): { data: Record<string, unknown> } | null {
+    if (this.sceneMode === 'menu' || this.raycastPool.length === 0) return null;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.raycastPool, true);
+    let firstValid: { data: Record<string, unknown>; dist: number } | null = null;
+    let firstSolidDist: number | null = null;
+    let sawClosedBagTool = false;
+
+    for (const h of hits) {
+      let cur: THREE.Object3D | null = h.object;
+      let visible = true;
+      while (cur) {
+        if (!cur.visible) {
+          visible = false;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (!visible) continue;
+
+      let data: Record<string, unknown> | null = null;
+      const instMeta = h.object.userData?.instanceMeta as Array<Record<string, unknown> | null> | undefined;
+      if (instMeta && typeof h.instanceId === 'number') {
+        const meta = instMeta[h.instanceId];
+        if (meta) data = meta;
+        else continue;
+      } else if (h.object.userData?.kind) {
+        data = h.object.userData;
+      }
+
+      // Skip invisible non-interactive helper meshes
+      if (!data) {
+        const mesh = h.object as THREE.Mesh;
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (mat && 'transparent' in mat && mat.transparent && 'opacity' in mat && Number(mat.opacity) <= 0.05) {
+          continue;
+        }
+        // Solid non-interactive sheet-metal occluder (walls, louvers, corner posts, bulkhead, disc box)!
+        if (firstValid) {
+          if (h.distance > firstValid.dist + 0.045) break;
+          continue;
+        }
+        if (firstSolidDist === null) firstSolidDist = h.distance;
+        // Stop searching past +0.03 m behind the closest solid wall (only allow flush screws/holes slightly inside!)
+        if (h.distance > firstSolidDist + 0.03) break;
+        continue;
+      }
+
+      // Authoritative enclosure state guard (blocks clicking interior parts behind closed panels/doors/bag)
+      if (!this.isHitAllowedByEnclosureState(data)) {
+        if (
+          String(data.kind ?? '') === 'bag_tool' &&
+          this.latestSnapshot?.workspace.bagPlaced &&
+          !this.latestSnapshot.workspace.bagOpen &&
+          firstSolidDist === null
+        ) {
+          sawClosedBagTool = true;
+        }
+        continue;
+      }
+
+      // Resolve batched seated electrical harness wires to exact wireId for hover/jiggle
+      if (data.kind === 'wire_batch' && this.rig) {
+        if (!this.latestSnapshot?.workspace.elecPanelRemoved) continue;
+        const resolved = this.rig.resolveClosestWire(h.point);
+        if (!resolved) continue;
+        data = { kind: 'wire', wireId: resolved.wireId, label: resolved.label };
+      }
+
+      // Resolve merged forged-brass suction/liquid service valve mesh by world Z hit coordinate
+      if (data.kind === 'service_port' && data.side === 'auto_z') {
+        const side = h.point.z > -0.28 ? 'suction' : 'liquid';
+        data = {
+          ...data,
+          side,
+          label:
+            side === 'suction'
+              ? 'Suction Service Valve (7/8" Vapor / 1/4" SAE Port)'
+              : 'Liquid Service Valve (3/8" Liquid / 1/4" SAE Port)'
+        };
+      }
+
+      const kind = String(data.kind ?? '');
+      const isFastenerTarget = kind === 'screw' || kind === 'screw_hole' || kind === 'tray_screw';
+      if (firstSolidDist !== null) {
+        if (isFastenerTarget && h.distance <= firstSolidDist + 0.03) {
+          return { data };
+        }
+        // Solid opaque wall is closer than this interactive hit — block completely!
+        break;
+      }
+
+      if (!firstValid) {
+        firstValid = { data, dist: h.distance };
+        if (isFastenerTarget) return { data };
+      } else if (isFastenerTarget && h.distance <= firstValid.dist + 0.045) {
+        // Never allow the reinstalled panel hitbox to swallow clicks aimed at empty screw holes or seated screws
+        return { data };
+      } else if (h.distance > firstValid.dist + 0.045) {
+        break;
+      }
+    }
+    if (firstValid) return { data: firstValid.data };
+    if (sawClosedBagTool) {
+      return { data: { kind: 'tool_bag', label: 'Tool Bag (Click to open/close)' } };
+    }
+    return null;
+  }
+
+  private hitKindToZone(data: Record<string, unknown>): CameraPresetKey | 'service_van' | null {
+    const kind = String(data.kind ?? '');
+    if (kind === 'service_van') return 'service_van';
+    if (kind === 'meter_body' || kind === 'meter_dial' || kind === 'meter_btn') return 'meter';
+    if (kind === 'manifold_body' || kind === 'manifold_wheel') return 'gauges';
+    if (kind === 'service_port' || kind === 'service_rig_btn') return 'valves';
+    if (kind === 'disconnect_block' || kind === 'loto_hasp') return 'disconnect';
+    if (kind === 'bag_ring' || kind === 'tool_bag' || kind === 'bag_tool' || kind === 'service_tablet') return 'bag';
+    if (kind === 'screw' || kind === 'screw_hole' || kind === 'tray_screw') {
+      return String(data.screwId ?? '').includes('TOP') ? 'top_fan' : 'electrical';
+    }
+    if (kind === 'panel') {
+      const p = String(data.panel ?? '');
+      if (p === 'disconnect_door') return 'disconnect';
+      if (p === 'top') return 'top_fan';
+      if (p === 'fusite') return 'compressor';
+      return 'electrical';
+    }
+    if (kind === 'terminal' || kind === 'wiring_schematic' || kind === 'wire' || kind === 'wire_batch') return 'electrical';
+    if (kind === 'staged_part' || kind === 'mount_screw') {
+      return String(data.part ?? '') === 'fan_motor' ? 'top_fan' : 'electrical';
+    }
+    if (kind === 'part') {
+      const pid = String(data.partId ?? '');
+      if (pid === 'comp_zp36') return 'compressor';
+      if (pid === 'filter_drier') return 'valves';
+      return 'electrical';
+    }
+    if (kind === 'condenser_coil') return 'exterior';
+    return null;
+  }
+
+  private emitControlState(): void {
+    this.callbacks.onControlModeChange?.({
+      mode: this.controlMode,
+      crouched: this.fpsCtrl.crouched,
+      pointerLocked: this.pointerLocked,
+      aimTarget: this.currentAim
+    });
+  }
+
+  private isTouchOrMobile(): boolean {
+    return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+  }
+
+  private updateCenterAim(): void {
+    this.pointer.set(0, 0);
+    const hit = this.getHit();
+    const nextAim: AimTargetInfo | null = hit
+      ? {
+          label: String(hit.data.label || hit.data.kind),
+          kind: String(hit.data.kind),
+          zone: this.hitKindToZone(hit.data)
+        }
+      : null;
+    const key = nextAim ? `${nextAim.kind}|${nextAim.label}` : '';
+    if (key !== this.lastAimKey) {
+      this.lastAimKey = key;
+      this.currentAim = nextAim;
+      this.emitControlState();
+    }
+  }
+
+  public attachLoupeCanvas(canvas: HTMLCanvasElement | null): void {
+    this.loupeCanvas = canvas;
+    if (!canvas) {
+      this.loupeCtx = null;
+      this.loupeImageData = null;
+      return;
+    }
+    const ctx = canvas.getContext('2d');
+    this.loupeCtx = ctx;
+    this.loupeImageData = ctx ? ctx.createImageData(256, 256) : null;
+  }
+
+  private isLoupeEligible(): boolean {
+    if (this.sceneMode !== 'play' || this.controlMode !== 'work' || !this.movementInputEnabled) {
+      return false;
+    }
+    const toolId = this.latestSnapshot?.workspace.activeToolId ?? '';
+    return (
+      this.toolDeploy.meter ||
+      toolId.startsWith('meter_') ||
+      toolId.startsWith('driver_') ||
+      toolId.startsWith('pliers_') ||
+      toolId.startsWith('wrench_')
+    );
+  }
+
+  private clearLoupeTimer(): void {
+    if (this.loupeHoldTimer !== null) {
+      window.clearTimeout(this.loupeHoldTimer);
+      this.loupeHoldTimer = null;
+    }
+  }
+
+  private activateLoupe(clientX?: number, clientY?: number): void {
+    this.clearLoupeTimer();
+    if (typeof clientX === 'number' && typeof clientY === 'number') {
+      this.loupeClientPos = { x: clientX, y: clientY };
+    }
+    this.loupeActive = true;
+    this.loupeDirty = true;
+    this.controls.enabled = false;
+    this.callbacks.onHoverObject(null);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.pointer.x = ((this.loupeClientPos.x - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((this.loupeClientPos.y - rect.top) / rect.height) * 2 + 1;
+    }
+    const hit = this.getHit();
+    this.callbacks.onLoupeChange?.({
+      active: true,
+      x: this.loupeClientPos.x,
+      y: this.loupeClientPos.y,
+      label: hit ? String(hit.data.label || hit.data.kind) : null
+    });
+  }
+
+  private deactivateLoupe(): void {
+    this.clearLoupeTimer();
+    if (!this.loupeActive) return;
+    this.loupeActive = false;
+    this.loupeDirty = false;
+    this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
+    this.callbacks.onLoupeChange?.({ active: false, x: 0, y: 0, label: null });
+  }
+
+  private renderLoupeIfNeeded(): void {
+    if (!this.loupeActive || !this.loupeDirty || !this.loupeCtx || !this.loupeImageData) {
+      return;
+    }
+    if (!this.loupeRT) {
+      this.loupeRT = new THREE.WebGLRenderTarget(256, 256, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true
+      });
+    }
+    if (!this.loupePixels) {
+      this.loupePixels = new Uint8Array(256 * 256 * 4);
+    }
+
+    const fov3x = THREE.MathUtils.radToDeg(
+      2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5) / 3)
+    );
+    this.loupeCamera.fov = fov3x;
+    this.loupeCamera.aspect = 1;
+    this.loupeCamera.updateProjectionMatrix();
+
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    this.loupeCamera.position.copy(this.camera.position);
+    this.loupeRayTarget
+      .copy(this.raycaster.ray.origin)
+      .addScaledVector(this.raycaster.ray.direction, 2.0);
+    this.loupeCamera.lookAt(this.loupeRayTarget);
+
+    this.renderer.setRenderTarget(this.loupeRT);
+    this.renderer.render(this.scene, this.loupeCamera);
+    this.renderer.readRenderTargetPixels(this.loupeRT, 0, 0, 256, 256, this.loupePixels);
+    this.renderer.setRenderTarget(null);
+
+    const src = this.loupePixels;
+    const dst = this.loupeImageData.data;
+    const rowBytes = 256 * 4;
+    for (let y = 0; y < 256; y++) {
+      const srcOff = (255 - y) * rowBytes;
+      dst.set(src.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
+    }
+    this.loupeCtx.putImageData(this.loupeImageData, 0, 0);
+    this.loupeDirty = false;
+  }
+
+  private handlePointerMove = (ev: PointerEvent): void => {
+    if (this.sceneMode !== 'play') return;
+    if (this.controlMode === 'walk') {
+      if (this.pointerLocked) {
+        this.fpsCtrl.applyMouseDelta(ev.movementX || 0, ev.movementY || 0);
+        return;
+      }
+      if (this.isDraggingLook) {
+        const dx = ev.clientX - this.dragLastPos.x;
+        const dy = ev.clientY - this.dragLastPos.y;
+        this.dragLastPos = { x: ev.clientX, y: ev.clientY };
+        this.fpsCtrl.applyMouseDelta(dx, dy);
+      }
+      return;
+    }
+
+    if (this.loupeHoldTimer !== null && !this.loupeActive) {
+      const moveDist = Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y);
+      if (moveDist > 8) {
+        this.clearLoupeTimer();
+      }
+    }
+
+    if (this.loupeActive) {
+      this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
+      this.updatePointer(ev);
+      this.loupeDirty = true;
+      const hit = this.getHit();
+      this.callbacks.onLoupeChange?.({
+        active: true,
+        x: ev.clientX,
+        y: ev.clientY,
+        label: hit ? String(hit.data.label || hit.data.kind) : null
+      });
+      return;
+    }
+
+    this.updatePointer(ev);
+    const hit = this.getHit();
+    this.rig?.setHoveredKind(hit ? String(hit.data.kind) : null);
+    const hoveredWireId = hit?.data.kind === 'wire' && typeof hit.data.wireId === 'string' ? hit.data.wireId : null;
+    if (hoveredWireId && hoveredWireId !== this.lastHoveredWireId) {
+      this.rig?.nudgeWire(hoveredWireId, 0.008);
+    }
+    this.lastHoveredWireId = hoveredWireId;
+    if (hit) {
+      this.renderer.domElement.style.cursor = 'pointer';
+      this.callbacks.onHoverObject({
+        label: String(hit.data.label || hit.data.kind),
+        kind: String(hit.data.kind),
+        nodeId: typeof hit.data.nodeId === 'string' ? hit.data.nodeId : undefined,
+        wireId: typeof hit.data.wireId === 'string' ? hit.data.wireId : undefined,
+        partId: typeof hit.data.partId === 'string' ? hit.data.partId : undefined,
+        x: ev.clientX,
+        y: ev.clientY
+      });
+    } else {
+      this.renderer.domElement.style.cursor = 'grab';
+      this.callbacks.onHoverObject(null);
+    }
+  };
+
+  private pointerDownPos = { x: 0, y: 0 };
+  private handlePointerDown = (ev: PointerEvent): void => {
+    this.pointerDownPos = { x: ev.clientX, y: ev.clientY };
+    if (performance.now() < this.ignoreWorldClickUntil) {
+      this.walkLockConsumedClick = true;
+      this.hasPreClickSnapshot = false;
+      this.isDraggingLook = false;
+      return;
+    }
+    if (this.sceneMode === 'play' && this.controlMode === 'walk') {
+      if (ev.button === 0 && !this.pointerLocked) {
+        // First click when unlocked ONLY acquires camera control — never clicks a 3D object underneath!
+        this.walkLockConsumedClick = true;
+        if (!this.isTouchOrMobile()) {
+          this.requestWalkPointerLock();
+        }
+        // Always enable drag-look fallback immediately in case Pointer Lock is declined/unavailable
+        this.isDraggingLook = true;
+        this.dragLastPos = { x: ev.clientX, y: ev.clientY };
+      } else if (ev.button === 0 && this.pointerLocked) {
+        this.walkLockConsumedClick = false;
+      }
+      return;
+    }
+    if (this.sceneMode === 'play' && this.controlMode === 'work') {
+      if (ev.button === 1) {
+        // Prevent Windows middle-click autoscroll icon while orbiting with MMB
+        ev.preventDefault();
+        return;
+      }
+      if (ev.button === 0) {
+        this.preClickCamPos.copy(this.camera.position);
+        this.preClickTarget.copy(this.controls.target);
+        this.hasPreClickSnapshot = true;
+        if (this.isLoupeEligible()) {
+          this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
+          this.clearLoupeTimer();
+          this.loupeHoldTimer = window.setTimeout(() => this.activateLoupe(), 185);
+        }
+      }
+    }
+  };
+
+  private handlePointerCancel = (): void => {
+    this.isDraggingLook = false;
+    this.hasPreClickSnapshot = false;
+    this.walkLockConsumedClick = false;
+    this.deactivateLoupe();
+  };
+
+  private handlePointerUp = (ev: PointerEvent): void => {
+    this.isDraggingLook = false;
+    this.clearLoupeTimer();
+    if (performance.now() < this.ignoreWorldClickUntil) {
+      this.hasPreClickSnapshot = false;
+      this.walkLockConsumedClick = false;
+      return;
+    }
+    if (this.sceneMode !== 'play') {
+      this.hasPreClickSnapshot = false;
+      return;
+    }
+
+    if (this.loupeActive) {
+      this.hasPreClickSnapshot = false;
+      this.deactivateLoupe();
+      this.updatePointer(ev);
+      const hit = this.getHit();
+      if (hit) {
+        this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
+      }
+      return;
+    }
+
+    if (this.controlMode === 'walk') {
+      this.hasPreClickSnapshot = false;
+      if (this.walkLockConsumedClick || !this.pointerLocked) {
+        this.walkLockConsumedClick = false;
+        return;
+      }
+      this.pointer.set(0, 0);
+      const hit = this.getHit();
+      if (hit) {
+        this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
+      }
+      return;
+    }
+
+    if (ev.button === 1) {
+      this.hasPreClickSnapshot = false;
+      return;
+    }
+
+    const dist = Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y);
+    const shouldRestorePreClick = ev.button === 0 && dist <= 5 && this.hasPreClickSnapshot;
+    const savedValid = this.hasPreClickSnapshot;
+    this.hasPreClickSnapshot = false;
+    if (dist > 5) return; // Dragged to orbit camera
+    this.updatePointer(ev);
+    const hit = this.getHit();
+    if (hit) {
+      if (shouldRestorePreClick && savedValid) {
+        this.camera.position.copy(this.preClickCamPos);
+        this.controls.target.copy(this.preClickTarget);
+        this.controls.update();
+      }
+      if (hit.data.kind === 'wire' && typeof hit.data.wireId === 'string') {
+        this.rig?.nudgeWire(hit.data.wireId, 0.022);
+      }
+      this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
+      const hk = String(hit.data.kind ?? '');
+      if (hk === 'bag_ring' || hk === 'screw' || hk === 'screw_hole' || hk === 'tray_screw' || hk === 'panel' || hk === 'bag_tool' || hk === 'loto_hasp') {
+        this.callbacks.onHoverObject(null);
+      }
+    }
+  };
+
+  private handlePointerLockChange = (): void => {
+    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    if (this.pointerLocked) {
+      this.callbacks.onHoverObject(null);
+      this.renderer.domElement.style.cursor = 'none';
+    } else if (this.controlMode === 'walk') {
+      this.renderer.domElement.style.cursor = 'crosshair';
+    }
+    this.emitControlState();
+  };
+
+  private handleKeyDown = (ev: KeyboardEvent): void => {
+    if (this.sceneMode !== 'play' || !this.movementInputEnabled) return;
+    const t = ev.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+
+    const k = ev.key.toLowerCase();
+    if (this.controlMode === 'walk') {
+      if (k === 'c' && !ev.repeat) {
+        this.toggleCrouch();
+        return;
+      }
+      if (this.fpsCtrl.setKey(ev.key, true) && ev.key.startsWith('Arrow')) {
+        ev.preventDefault();
+      }
+      return;
+    }
+
+    if (this.controlMode === 'work') {
+      if (k === 'w' || k === 'arrowup') {
+        this.workPanKeys.up = true;
+        if (ev.key.startsWith('Arrow')) ev.preventDefault();
+      } else if (k === 's' || k === 'arrowdown') {
+        this.workPanKeys.down = true;
+        if (ev.key.startsWith('Arrow')) ev.preventDefault();
+      } else if (k === 'a' || k === 'arrowleft') {
+        this.workPanKeys.left = true;
+        if (ev.key.startsWith('Arrow')) ev.preventDefault();
+      } else if (k === 'd' || k === 'arrowright') {
+        this.workPanKeys.right = true;
+        if (ev.key.startsWith('Arrow')) ev.preventDefault();
+      }
+    }
+  };
+
+  private handleKeyUp = (ev: KeyboardEvent): void => {
+    this.fpsCtrl.setKey(ev.key, false);
+    const k = ev.key.toLowerCase();
+    if (k === 'w' || k === 'arrowup') this.workPanKeys.up = false;
+    else if (k === 's' || k === 'arrowdown') this.workPanKeys.down = false;
+    else if (k === 'a' || k === 'arrowleft') this.workPanKeys.left = false;
+    else if (k === 'd' || k === 'arrowright') this.workPanKeys.right = false;
+  };
+
+  private handleContextMenu = (ev: MouseEvent): void => {
+    ev.preventDefault();
+  };
+
+  private bindEvents(): void {
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
+    this.attachCanvasListeners(this.renderer.domElement);
+  }
+
+  public setSnapshot(snap: SimSnapshot): void {
+    this.latestSnapshot = snap;
+    const nextKind = getApplianceKind(snap.applianceId);
+    if (this.rig && nextKind !== this.activeApplianceKind) {
+      this.setActiveApplianceKind(nextKind);
+    }
+    if (snap.environment && this.rig) {
+      const env = snap.environment;
+      const key = `${nextKind}|${env.seed}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}`;
+      if (key !== this.lastEnvKey) {
+        this.lastEnvKey = key;
+        this.applyScenarioEnvironment(env);
+      }
+    }
+  }
+
+  public setVisualOptions(opts: { xray: boolean; flir: boolean; colorblind: boolean }): void {
+    this.visualOptions = opts;
+  }
+
+  public setToolDeployment(opts: {
+    meter: boolean;
+    manifold: boolean;
+    meterId: string;
+    manifoldId: string;
+  }): void {
+    this.toolDeploy = opts;
+  }
+
+  public resetWorkspaceForNewTicket(ticket: {
+    ticketId: string;
+    applianceId?: string;
+    isOnboarding?: boolean;
+    careerTier?: number;
+  }): void {
+    if (ticket.applianceId && this.rig) {
+      this.setActiveApplianceKind(getApplianceKind(ticket.applianceId));
+    }
+    this.toolDeploy = {
+      ...this.toolDeploy,
+      meter: false,
+      manifold: false
+    };
+    this.lastHoveredWireId = null;
+    this.callbacks.onHoverObject(null);
+    this.setHighlightTarget({ kind: 'none', targetId: null, label: null });
+    this.meterActor?.reset();
+    this.manifoldActor?.reset();
+    this.bagActor?.reset();
+    this.rig?.resetWorkspaceVisuals();
+    this.setVisualSeed(ticket.ticketId, {
+      isOnboarding: !!ticket.isOnboarding,
+      careerTier: ticket.careerTier ?? 1
+    });
+    this.lastShadowKey = '';
+    this.lastEnvKey = '';
+    this.lastProjEmitKey = '';
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public stowAllTools(): void {
+    this.toolDeploy = {
+      ...this.toolDeploy,
+      meter: false,
+      manifold: false
+    };
+    this.meterActor?.reset();
+    this.manifoldActor?.reset();
+    this.lastShadowKey = '';
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public pulseManifoldWheel(side: 'low' | 'high'): void {
+    this.manifoldActor?.pulseWheel(side);
+  }
+
+  public triggerPanelRattle(panel: 'elec' | 'top' = 'elec'): void {
+    this.rig?.triggerPanelRattle(panel);
+  }
+
+  public captureViewportSnapshot(): string | null {
+    if (this.contextLost || !this.renderer?.domElement) return null;
+    try {
+      // PreserveDrawingBuffer is false for mobile perf -> render synchronously right before copying!
+      this.renderer.render(this.scene, this.camera);
+      const src = this.renderer.domElement;
+      const maxW = 800;
+      const maxH = 500;
+      const aspect = src.width / Math.max(1, src.height);
+      let tw = maxW;
+      let th = Math.round(maxW / aspect);
+      if (th > maxH) {
+        th = maxH;
+        tw = Math.round(maxH * aspect);
+      }
+      if (!this.photoCanvas) {
+        this.photoCanvas = document.createElement('canvas');
+        this.photoCtx = this.photoCanvas.getContext('2d');
+      }
+      if (!this.photoCanvas || !this.photoCtx) return null;
+      this.photoCanvas.width = Math.max(1, tw);
+      this.photoCanvas.height = Math.max(1, th);
+      this.photoCtx.drawImage(src, 0, 0, this.photoCanvas.width, this.photoCanvas.height);
+      return this.photoCanvas.toDataURL('image/jpeg', 0.85);
+    } catch {
+      return null;
+    }
+  }
+
+  public getActiveWorkZone(): CameraPresetKey | null {
+    return this.activeWorkZone;
+  }
+
+  public setStepSimHook(fn: (dtMs: number) => void): void {
+    this.stepSimHook = fn;
+  }
+
+  public triggerMicroImpulse(ampPx = 1.5, durationMs = 40): void {
+    this.shakeAmp = ampPx * 0.002;
+    this.shakeTimeLeft = durationMs / 1000;
+  }
+
+  public setSceneMode(mode: SceneMode): void {
+    if (mode === 'play') this.ensureJobsiteReady();
+    this.sceneMode = mode;
+    const isMenu = mode === 'menu';
+    this.menuEnv.root.visible = isMenu;
+    this.jobsiteGroup.visible = !isMenu;
+    this.scene.background = isMenu ? this.menuBg : this.jobsiteBg;
+    this.transitioningCam = false;
+    this.fpsCtrl.clearKeys();
+    this.clearWorkPanKeys();
+    this.hasPreClickSnapshot = false;
+
+    if (this.resolvedConfig) {
+      this.lightingRig.applyPreset(
+        this.renderer,
+        this.scene,
+        this.sunLight,
+        this.hemiLight,
+        this.resolvedConfig,
+        mode,
+        this.jobsiteFog,
+        this.menuFog
+      );
+      applyVariationToSceneLighting(
+        this.currentVariation,
+        this.sunLight,
+        this.hemiLight,
+        this.jobsiteBg,
+        this.jobsiteFog,
+        this.scene,
+        mode,
+        this.resolvedConfig.useFog
+      );
+      if (this.activeApplianceKind === 'pitco_sg14') {
+        this.jobsiteBg.setHex(0x28303b);
+        this.jobsiteFog.color.setHex(0x28303b);
+        if (mode === 'play') {
+          this.scene.background = this.jobsiteBg;
+          this.scene.fog = this.resolvedConfig.useFog ? this.jobsiteFog : null;
+        }
+      }
+    } else {
+      this.scene.fog = isMenu ? this.menuFog : this.jobsiteFog;
+      this.renderer.toneMappingExposure = isMenu ? 1.12 : 1.05;
+    }
+
+    if (isMenu) {
+      this.deactivateLoupe();
+      this.exitPointerLockSafe();
+      this.controls.enabled = false;
+      this.currentAim = null;
+      this.lastAimKey = '';
+      this.callbacks.onHoverObject(null);
+      this.renderer.domElement.style.cursor = 'default';
+      this.menuEnv.getCameraPose(this.camera.aspect, this.elapsedSec, this.menuCamPos, this.menuCamTarget);
+      this.camera.position.copy(this.menuCamPos);
+      this.camera.lookAt(this.menuCamTarget);
+      this.renderer.shadowMap.needsUpdate = true;
+      this.emitControlState();
+    } else {
+      const presetTable = this.getActivePresetTable();
+      const p = presetTable.exterior;
+      if (!this.isTouchOrMobile()) {
+        // Desktop starts directly in First-Person Walk Mode!
+        this.controlMode = 'walk';
+        this.controls.enabled = false;
+        if (this.activeApplianceKind === 'pitco_sg14') {
+          this.fpsCtrl.position.set(0.65, 1.62, 1.85);
+          this.fpsCtrl.yaw = 0.34;
+          this.fpsCtrl.pitch = -0.32;
+        } else {
+          this.fpsCtrl.resetToDefaultSpawn();
+        }
+        this.fpsCtrl.applyToCamera(this.camera, 0);
+        this.renderer.domElement.style.cursor = 'crosshair';
+      } else {
+        // Mobile / touch falls back cleanly to tap-to-focus OrbitControls
+        this.controlMode = 'work';
+        this.controls.enabled = true;
+        if (p) {
+          this.camera.position.set(p[0], p[1], p[2]);
+          this.controls.target.set(p[3], p[4], p[5]);
+          this.camPosGoal.set(p[0], p[1], p[2]);
+          this.camTargetGoal.set(p[3], p[4], p[5]);
+          this.controls.update();
+        }
+        this.renderer.domElement.style.cursor = 'grab';
+      }
+      this.lastShadowKey = '';
+      this.renderer.shadowMap.needsUpdate = true;
+      this.emitControlState();
+    }
+  }
+
+  public requestWalkPointerLock(): void {
+    try {
+      const el = this.renderer.domElement as HTMLCanvasElement & {
+        requestPointerLock?: () => Promise<void> | void;
+      };
+      const maybePromise = el.requestPointerLock?.();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          // Headless / sandbox browsers may reject pointer lock; drag-look fallback stays active.
+        });
+      }
+    } catch {
+      // Ignore pointer lock rejection cleanly
+    }
+  }
+
+  private exitPointerLockSafe(): void {
+    try {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public setMovementInputEnabled(enabled: boolean): void {
+    this.movementInputEnabled = enabled;
+    if (!enabled) {
+      this.deactivateLoupe();
+      this.fpsCtrl.clearKeys();
+      this.clearWorkPanKeys();
+      this.exitPointerLockSafe();
+    }
+  }
+
+  public enterWorkMode(preset?: CameraPresetKey): void {
+    this.controlMode = 'work';
+    this.fpsCtrl.clearKeys();
+    this.clearWorkPanKeys();
+    this.exitPointerLockSafe();
+    this.controls.enabled = true;
+    this.currentAim = null;
+    this.lastAimKey = '';
+    this.renderer.domElement.style.cursor = 'grab';
+    if (preset) {
+      this.activeWorkZone = preset;
+      const p = this.getActivePresetTable()[preset];
+      if (p) {
+        this.camPosGoal.set(p[0], p[1], p[2]);
+        this.camTargetGoal.set(p[3], p[4], p[5]);
+        this.transitioningCam = true;
+      }
+    } else {
+      this.camera.getWorldDirection(this._fwdScratch);
+      this.controls.target.copy(this.camera.position).addScaledVector(this._fwdScratch, 0.85);
+      this.controls.update();
+    }
+    this.emitControlState();
+  }
+
+  public enterWalkMode(): void {
+    this.deactivateLoupe();
+    this.clearWorkPanKeys();
+    this.hasPreClickSnapshot = false;
+    this.controlMode = 'walk';
+    this.transitioningCam = false;
+    this.controls.enabled = false;
+    this.callbacks.onHoverObject(null);
+    this.fpsCtrl.setPoseFromCamera(this.camera, 0.55);
+    this.renderer.domElement.style.cursor = this.pointerLocked ? 'none' : 'crosshair';
+    this.emitControlState();
+  }
+
+  public toggleCrouch(): void {
+    if (this.controlMode !== 'walk') return;
+    this.fpsCtrl.toggleCrouch();
+    this.emitControlState();
+  }
+
+  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | null {
+    if (this.controlMode !== 'walk') return null;
+    this.updateCenterAim();
+    const zone = this.currentAim?.zone ?? this.fpsCtrl.getNearestWorkZone();
+    if (!zone) return null;
+    if (zone === 'service_van') {
+      this.exitPointerLockSafe();
+      this.callbacks.onOpenVanParts?.();
+      return 'service_van';
+    }
+    this.enterWorkMode(zone);
+    return zone;
+  }
+
+  public setCameraPreset(key: CameraPresetKey): void {
+    const p = this.getActivePresetTable()[key];
+    if (!p) return;
+    this.activeWorkZone = key;
+    if (this.controlMode === 'walk') {
+      this.enterWorkMode(key);
+      return;
+    }
+    this.camPosGoal.set(p[0], p[1], p[2]);
+    this.camTargetGoal.set(p[3], p[4], p[5]);
+    this.transitioningCam = true;
+  }
+
+  public getStats(): DebugStats {
+    return {
+      sceneMode: this.sceneMode,
+      controlMode: this.controlMode,
+      crouched: this.fpsCtrl.crouched,
+      pointerLocked: this.pointerLocked,
+      playerPos: [
+        Number(this.fpsCtrl.position.x.toFixed(2)),
+        Number(this.fpsCtrl.position.y.toFixed(2)),
+        Number(this.fpsCtrl.position.z.toFixed(2))
+      ],
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      fps: Math.round(this.fps),
+      hardwareTier: this.hardwareProfile.tier,
+      gpuLabel: this.hardwareProfile.gpuLabel,
+      graphicsQuality: this.graphicsQuality,
+      resolvedPreset: this.resolvedConfig?.preset ?? 'balanced',
+      cameraTarget: [
+        Number(this.controls.target.x.toFixed(3)),
+        Number(this.controls.target.y.toFixed(3)),
+        Number(this.controls.target.z.toFixed(3))
+      ],
+      lodMode: this.lodMode,
+      effectiveLodScale: Number(this.getEffectiveLodScale().toFixed(2)),
+      contextLost: this.contextLost
+    };
+  }
+
+  private exposeDebugHarness(): void {
+    const dbg: Record<string, unknown> = {
+      getStats: () => this.getStats(),
+      getSceneMode: () => this.sceneMode,
+      getSnapshot: () => this.latestSnapshot,
+      setCameraPreset: (k: CameraPresetKey) => this.setCameraPreset(k),
+      setControlMode: (m: ControlMode) => (m === 'walk' ? this.enterWalkMode() : this.enterWorkMode()),
+      enterWorkMode: (preset?: CameraPresetKey) => this.enterWorkMode(preset),
+      enterWalkMode: () => this.enterWalkMode(),
+      toggleCrouch: () => this.toggleCrouch(),
+      setGraphicsQuality: (q: GraphicsQuality) => this.setGraphicsQuality(q),
+      setMouseSensitivity: (s: number) => this.setMouseSensitivity(s),
+      armWorldClickGuard: (ms = 180) => this.armWorldClickGuard(ms),
+      stepSim: (dtMs: number) => this.stepSimHook?.(dtMs),
+      triggerContextLoss: () => this.handleContextLost(new Event('webglcontextlost')),
+      inspectParts: () =>
+        this.activeApplianceKind === 'pitco_sg14' && this.pitcoRig
+          ? Array.from(this.pitcoRig.terminalAnchors.keys())
+          : this.rig
+            ? Array.from(this.rig.terminalAnchors.keys())
+            : [],
+      getHighlightState: () => {
+        const toolGlow = this.bagActor?.getActiveToolGlowInfo() ?? {
+          toolId: null,
+          meshVisible: false,
+          matCount: 0,
+          emissiveIntensity: 0,
+          colorHex: this.highlightColorHex
+        };
+        const rigGlow = this.rig?.getActiveEmissiveGlowInfo() ?? {
+          targetKey: null,
+          matCount: 0,
+          emissiveIntensity: 0
+        };
+        const toolGlowVisible = toolGlow.meshVisible && toolGlow.emissiveIntensity > 0;
+        const meterDialActive = this.highlightSpec.kind === 'micro' && this.highlightSpec.targetId === 'meter_dial';
+        const directEmissiveActive = toolGlowVisible || rigGlow.emissiveIntensity > 0 || meterDialActive;
+        const directEmissiveIntensity = toolGlowVisible
+          ? toolGlow.emissiveIntensity
+          : rigGlow.emissiveIntensity > 0
+            ? rigGlow.emissiveIntensity
+            : meterDialActive
+              ? 1
+              : 0;
+        return {
+          kind: this.highlightSpec.kind,
+          targetId: this.highlightSpec.targetId,
+          targetIds: this.highlightSpec.targetIds ?? (this.highlightSpec.targetId ? [this.highlightSpec.targetId] : []),
+          batchCount: this.partOverlay?.getActiveCount() ?? 0,
+          label: this.highlightSpec.label,
+          macroBeaconVisible: this.beacon ? this.beacon.isVisible() : false,
+          microOverlayVisible: this.partOverlay ? this.partOverlay.isVisible() : false,
+          microActive: this.highlightSpec.kind === 'micro' && !!this.highlightSpec.targetId,
+          directEmissiveActive,
+          directEmissiveIntensity: Number(directEmissiveIntensity.toFixed(3)),
+          toolGlowVisible,
+          onScreen: this.lastHighlightOnScreen,
+          offScreenPreset: this.lastOffScreenPreset,
+          color: this.highlightColorHex,
+          brightness: this.highlightBrightness
+        };
+      },
+      projectTargetToScreen: (targetId: string) => {
+        let ok = false;
+        if (targetId.startsWith('bag_tool_') && this.bagActor) {
+          ok = this.bagActor.getToolWorldPos(targetId, this.beaconVec);
+        } else if (this.activeApplianceKind === 'pitco_sg14' && this.pitcoRig) {
+          ok = this.pitcoRig.getBeaconWorldPos(targetId, this.beaconVec);
+        } else if (targetId === 'cabinet_right_louver') {
+          this.beaconVec.set(0.395, 0.42, 0.02);
+          ok = true;
+        } else if (this.rig) {
+          ok = this.rig.getBeaconWorldPos(targetId, this.beaconVec);
+        }
+        if (!ok) return null;
+        this.camera.updateMatrixWorld();
+        this.projVec.copy(this.beaconVec).project(this.camera);
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const x = rect.left + (this.projVec.x * 0.5 + 0.5) * rect.width;
+        const y = rect.top + (-this.projVec.y * 0.5 + 0.5) * rect.height;
+        const visible =
+          this.projVec.z >= -1 &&
+          this.projVec.z <= 1 &&
+          x >= rect.left &&
+          x <= rect.right &&
+          y >= rect.top &&
+          y <= rect.bottom;
+        return { x: Math.round(x), y: Math.round(y), visible };
+      },
+      probeRaycastAtScreen: (clientX: number, clientY: number) => {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        return this.getHit()?.data ?? null;
+      },
+      getLoupeState: () => ({ active: this.loupeActive, hasRenderTarget: !!this.loupeRT }),
+      getGlbHeroStatus: () =>
+        this.rig?.getGlbHeroStatus() ?? {
+          loadedCount: 0,
+          totalExpected: 12,
+          contactorLoaded: false,
+          capLoaded: false,
+          disconnectLoaded: false,
+          compLoaded: false,
+          valvesLoaded: false,
+          shellLoaded: false,
+          plungerFound: false,
+          socketCount: 0
+        },
+      setEnvironment: (env: ScenarioEnvironmentConfig) => {
+        this.applyScenarioEnvironment(env);
+        return this.getEnvironmentState();
+      },
+      getEnvironmentState: () => this.getEnvironmentState(),
+      getLoadedGlbSummary: () => {
+        const applianceCount = this.rig?.getGlbHeroStatus().loadedCount ?? 0;
+        const propCount = this.rig?.getGlbPropLoadedCount() ?? 0;
+        const toolCount =
+          (this.bagActor?.getGlbLoadedCount() ?? 0) +
+          (this.meterActor?.getGlbLoadedCount() ?? 0) +
+          (this.manifoldActor?.getGlbLoadedCount() ?? 0);
+        const pitcoCount = this.pitcoRig?.getGlbLoadedCount() ?? 0;
+        const kitchenCount = this.kitchenLayout?.getGlbLoadedCount() ?? 0;
+        const yardCount = this.yardLayout?.getGlbLoadedCount() ?? 0;
+        return {
+          applianceCount,
+          toolCount,
+          propCount,
+          pitcoCount,
+          kitchenCount,
+          yardCount,
+          totalLoaded: applianceCount + toolCount + propCount + pitcoCount + kitchenCount,
+          totalExpected: 28
+        };
+      },
+      setVisualSeed: (seed: string | number, options?: { isOnboarding?: boolean; careerTier?: number }) =>
+        this.setVisualSeed(seed, options),
+      getJobsiteVariation: () => this.getJobsiteVariation(),
+      getManifoldVisualMode: () =>
+        this.manifoldActor?.getManifoldVisualMode() ?? {
+          isProDigital: false,
+          analogBodyVisible: false,
+          digitalBodyVisible: false
+        },
+      getToolDeployState: () => ({
+        meterDeployed: this.toolDeploy.meter,
+        manifoldDeployed: this.toolDeploy.manifold,
+        meterVisible: !!this.meterActor?.root.visible,
+        manifoldVisible: !!this.manifoldActor?.root.visible,
+        bagVisible: !!this.bagActor?.bagGroup.visible,
+        bagRingVisible: !!this.bagActor?.placementRing.visible
+      }),
+      getBagToolsVisibility: () =>
+        this.bagActor?.getBagToolsVisibility() ?? {
+          bagPlaced: false,
+          bagOpen: false,
+          tools: []
+        },
+      probeGlbFallback: async (url: string) => {
+        if (!this.modelRegistry) return null;
+        const asset = await this.modelRegistry.getGlbLoader().loadPartOrApplianceGlb(url);
+        if (!asset) return null;
+        const info = { url: asset.url, socketCount: asset.sockets.size };
+        asset.dispose();
+        return info;
+      },
+      setLoupePreview: (active: boolean, clientX?: number, clientY?: number) => {
+        if (active) {
+          const cx = typeof clientX === 'number' ? clientX : Math.round(window.innerWidth * 0.5);
+          const cy = typeof clientY === 'number' ? clientY : Math.round(window.innerHeight * 0.55);
+          this.activateLoupe(cx, cy);
+        } else {
+          this.deactivateLoupe();
+        }
+      },
+      captureViewportSnapshot: () => this.captureViewportSnapshot()
+    };
+    Object.defineProperties(dbg, {
+      cameraTarget: {
+        enumerable: true,
+        get: () => [
+          Number(this.controls.target.x.toFixed(3)),
+          Number(this.controls.target.y.toFixed(3)),
+          Number(this.controls.target.z.toFixed(3))
+        ]
+      },
+      resolvedPreset: {
+        enumerable: true,
+        get: () => this.resolvedConfig?.preset ?? 'balanced'
+      }
+    });
+    (window as unknown as Record<string, unknown>).__SIM_DEBUG__ = dbg;
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      this.rafId = requestAnimationFrame(tick);
+      if (this.isPaused || this.contextLost) return;
+
+      const now = performance.now();
+      const rawDt = (now - this.lastPerfMs) / 1000;
+      this.lastPerfMs = now;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      this.elapsedSec += dt;
+      this.fps = this.fps * 0.9 + (1 / Math.max(0.001, rawDt)) * 0.1;
+
+      if (this.sceneMode === 'menu') {
+        this.menuEnv.update(dt, this.elapsedSec);
+        this.menuEnv.getCameraPose(this.camera.aspect, this.elapsedSec, this.menuCamPos, this.menuCamTarget);
+        this.camera.position.copy(this.menuCamPos);
+        this.camera.lookAt(this.menuCamTarget);
+        this.renderer.render(this.scene, this.camera);
+        return;
+      }
+
+      if (this.controlMode === 'walk') {
+        this.fpsCtrl.update(
+          dt,
+          this.camera,
+          this.activeApplianceKind === 'carrier_24sca536' && this.toolDeploy.manifold,
+          (surface, crouched) => this.callbacks.onFootstep?.(surface, crouched)
+        );
+        // Room / yard fence walk bounds clamping per active layout preset
+        if (this.activeApplianceKind === 'pitco_sg14') {
+          const kb = this.kitchenLayout?.getWalkBounds() ?? { x: [-1.7, 1.9], z: [0.24, 2.35] };
+          this.fpsCtrl.position.x = THREE.MathUtils.clamp(this.fpsCtrl.position.x, kb.x[0], kb.x[1]);
+          this.fpsCtrl.position.z = THREE.MathUtils.clamp(this.fpsCtrl.position.z, kb.z[0], kb.z[1]);
+          this.fpsCtrl.applyToCamera(this.camera, 0);
+        } else if (this.yardLayout) {
+          const yb = this.yardLayout.getWalkBounds();
+          this.fpsCtrl.position.x = THREE.MathUtils.clamp(this.fpsCtrl.position.x, yb.x[0], yb.x[1]);
+          this.fpsCtrl.position.z = THREE.MathUtils.clamp(this.fpsCtrl.position.z, yb.z[0], yb.z[1]);
+          this.fpsCtrl.applyToCamera(this.camera, 0);
+        }
+        // Throttle passive reticle aim raycasting to 12 Hz (click/E always raycasts immediately)
+        this.aimAccumSec += dt;
+        if (this.aimAccumSec >= 0.083) {
+          this.aimAccumSec = 0;
+          this.updateCenterAim();
+        }
+      } else {
+        if (this.transitioningCam) {
+          const lerpAlpha = 1 - Math.exp(-dt * 9);
+          this.camera.position.lerp(this.camPosGoal, lerpAlpha);
+          this.controls.target.lerp(this.camTargetGoal, lerpAlpha);
+          if (this.camera.position.distanceTo(this.camPosGoal) < 0.01) {
+            this.transitioningCam = false;
+          }
+        }
+        // Smooth camera-relative screen-space WASD pan in Precision Work Mode (zero allocations!)
+        const panX = (this.workPanKeys.right ? 1 : 0) - (this.workPanKeys.left ? 1 : 0);
+        const panY = (this.workPanKeys.up ? 1 : 0) - (this.workPanKeys.down ? 1 : 0);
+        if (panX !== 0 || panY !== 0) {
+          this.transitioningCam = false;
+          const invLen = panX !== 0 && panY !== 0 ? 0.70710678 : 1.0;
+          this.camera.matrixWorld.extractBasis(this._panRight, this._panUp, this._panFwd);
+          const dist = this.camera.position.distanceTo(this.controls.target);
+          const speed = 0.72 * this.mouseSensitivity * Math.max(0.45, dist * 0.65) * dt;
+          this._panDelta
+            .set(0, 0, 0)
+            .addScaledVector(this._panRight, panX * invLen * speed)
+            .addScaledVector(this._panUp, panY * invLen * speed);
+          this._prevTarget.copy(this.controls.target);
+          this.controls.target.add(this._panDelta);
+
+          const zonePreset = this.activeWorkZone
+            ? this.getActivePresetTable()[this.activeWorkZone]
+            : null;
+          const zx = zonePreset ? zonePreset[3] : 0;
+          const zz = zonePreset ? zonePreset[5] : 0;
+          const minX = Math.max(-1.6, zx - 0.95);
+          const maxX = Math.min(1.8, zx + 0.95);
+          const minZ = Math.max(-0.9, zz - 0.95);
+          const maxZ = Math.min(1.6, zz + 0.95);
+          this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, minX, maxX);
+          this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, minZ, maxZ);
+          this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.05, 1.55);
+
+          // Shift camera by exact clamped delta so view never drifts against bounds
+          this._panDelta.subVectors(this.controls.target, this._prevTarget);
+          this.camera.position.add(this._panDelta);
+        }
+        if (this.shakeTimeLeft > 0) {
+          this.shakeTimeLeft -= dt;
+          this.camera.position.x += (Math.random() - 0.5) * this.shakeAmp;
+          this.camera.position.y += (Math.random() - 0.5) * this.shakeAmp;
+        }
+        this.controls.update();
+      }
+
+      // Adaptive DPR safeguard on Auto quality if sustained FPS dips below 28
+      if (this.graphicsQuality === 'auto' && !this.adaptiveDprDropped && this.fps < 28) {
+        this.lowFpsAccumSec += dt;
+        if (this.lowFpsAccumSec > 2.5) {
+          this.adaptiveDprDropped = true;
+          this.renderer.setPixelRatio(1.0);
+        }
+      } else if (this.fps >= 32) {
+        this.lowFpsAccumSec = 0;
+      }
+
+      if (this.latestSnapshot && this.rig && this.bagActor && this.meterActor && this.manifoldActor) {
+        const ws = this.latestSnapshot.workspace;
+        const isPitco = this.activeApplianceKind === 'pitco_sg14';
+        const shadowKey = `${this.activeApplianceKind}|${ws.elecPanelRemoved}|${ws.topGrilleRemoved}|${ws.bagPlaced}|${ws.bagOpen}|${ws.disconnectDoorOpen}|${this.latestSnapshot.fryer?.doorOpen ?? false}|${this.toolDeploy.meter}|${this.toolDeploy.manifold}`;
+        if (shadowKey !== this.lastShadowKey) {
+          this.lastShadowKey = shadowKey;
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+        const effectiveLod = this.getEffectiveLodScale();
+        if (isPitco) {
+          this.kitchenLayout?.updateFromSnapshot(dt, this.elapsedSec, this.latestSnapshot);
+          this.pitcoRig?.updateFromSnapshot(dt, this.elapsedSec, this.latestSnapshot, this.visualOptions);
+        } else {
+          this.rig.updateFromSnapshot(dt, this.elapsedSec, this.latestSnapshot, this.visualOptions, this.camera.position, effectiveLod);
+        }
+        this.bagActor.update(
+          dt,
+          this.elapsedSec,
+          ws,
+          this.camera.position,
+          effectiveLod,
+          isPitco ? 0 : this.rig.getSettledTrayMask(),
+          isPitco ? [] : this.rig.getTraySlotScrewIds(),
+          { meter: this.toolDeploy.meter, manifold: !isPitco && this.toolDeploy.manifold }
+        );
+        this.meterActor.update(
+          dt,
+          this.latestSnapshot,
+          this.toolDeploy.meterId,
+          isPitco && this.pitcoRig ? this.pitcoRig.terminalAnchors : this.rig.terminalAnchors,
+          this.visualOptions.colorblind,
+          this.toolDeploy.meter,
+          this.camera.position
+        );
+        this.manifoldActor.update(
+          dt,
+          this.latestSnapshot,
+          this.toolDeploy.manifoldId,
+          this.visualOptions.colorblind,
+          !isPitco && this.toolDeploy.manifold,
+          this.camera.position
+        );
+        // Update Macro Beacon OR Direct Micro Part Glow (supports simultaneous batch fastener highlights!)
+        let hasProjPos = false;
+        let isBatchFasteners = false;
+        let anchorMode: 'above' | 'beside' = 'beside';
+        if (this.highlightSpec.kind === 'macro' && this.highlightSpec.targetId) {
+          if (this.beacon) {
+            const ok =
+              isPitco && this.pitcoRig
+                ? this.pitcoRig.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec)
+                : this.rig.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec);
+            this.beacon.setTarget(ok ? this.beaconVec : null);
+            hasProjPos = ok;
+          }
+          this.partOverlay?.hide();
+        } else if (this.highlightSpec.kind === 'micro' && this.highlightSpec.targetId) {
+          this.beacon?.setTarget(null);
+          const tid = this.highlightSpec.targetId;
+          const tids =
+            this.highlightSpec.targetIds && this.highlightSpec.targetIds.length > 0
+              ? this.highlightSpec.targetIds
+              : [tid];
+          if (isPitco && this.pitcoRig) {
+            this.partOverlay?.hide();
+            hasProjPos = this.pitcoRig.getBeaconWorldPos(tid, this.beaconVec);
+          } else if (tids.every((id) => id.startsWith('SCREW_') || id.startsWith('SOCK_SCREW_'))) {
+            isBatchFasteners = true;
+            const count = this.rig.resolveBatchOverlayTargets(tids, this.batchOverlayMats, this.beaconVec);
+            if (count > 0) {
+              this.partOverlay?.setBatchTargets('cylinder', this.batchOverlayMats, count, 1.48);
+              this.beaconVec.y += 0.04;
+              hasProjPos = true;
+            } else {
+              this.partOverlay?.hide();
+            }
+          } else if (tid === 'manifold_wheel_low' || tid === 'manifold_wheel_high') {
+            const side = tid === 'manifold_wheel_low' ? 'low' : 'high';
+            if (this.manifoldActor.getHandwheelTarget(side, this.beaconVec, this.overlayMat)) {
+              this.partOverlay?.setTarget('cylinder', this.overlayMat, 1.32);
+              hasProjPos = true;
+            } else {
+              this.partOverlay?.hide();
+              hasProjPos = this.rig.getBeaconWorldPos('gauges', this.beaconVec);
+            }
+          } else if (tid === 'meter_dial') {
+            this.partOverlay?.hide();
+            hasProjPos = this.meterActor.getDialWorldPos(this.beaconVec);
+          } else if (tid.startsWith('bag_tool_')) {
+            this.partOverlay?.hide();
+            anchorMode = 'above';
+            hasProjPos = this.bagActor.getToolLabelAnchorWorldPos(tid, this.beaconVec);
+          } else {
+            const ov = this.rig.resolveOverlayTarget(tid, this.beaconVec, this.overlayMat);
+            if (ov.mode === 'overlay') {
+              this.partOverlay?.setTarget(ov.shape, this.overlayMat, ov.scaleBoost);
+              hasProjPos = true;
+            } else {
+              this.partOverlay?.hide();
+              hasProjPos = this.rig.getBeaconWorldPos(tid, this.beaconVec);
+            }
+          }
+        } else {
+          this.beacon?.setTarget(null);
+          this.partOverlay?.hide();
+        }
+        this.beacon?.update(this.elapsedSec);
+        this.partOverlay?.update(this.elapsedSec);
+
+        // Zero-allocation screen projection for micro-label & off-screen cam-rail pulse
+        if (this.highlightSpec.kind !== 'none' && this.highlightSpec.targetId && hasProjPos) {
+          this.camera.updateMatrixWorld();
+          this.projVec.copy(this.beaconVec).project(this.camera);
+          const inFront = this.projVec.z >= -1 && this.projVec.z <= 1;
+          const cw = this.container.clientWidth || window.innerWidth;
+          const ch = this.container.clientHeight || window.innerHeight;
+          const sx = Math.round((this.projVec.x * 0.5 + 0.5) * cw);
+          const sy = Math.round((-this.projVec.y * 0.5 + 0.5) * ch);
+          const onScreen = inFront && sx >= 24 && sx <= cw - 24 && sy >= 56 && sy <= ch - 76;
+          // Also mark off-screen when user is viewing a different work zone close-up for a specific preset
+          const targetPreset = this.highlightSpec.camPreset ?? null;
+          const offByZone =
+            !onScreen ||
+            (this.controlMode === 'work' &&
+              targetPreset !== null &&
+              this.activeWorkZone !== null &&
+              this.activeWorkZone !== 'exterior' &&
+              targetPreset !== this.activeWorkZone &&
+              (targetPreset === 'disconnect' || this.activeWorkZone === 'disconnect'));
+          const offScreenPreset = offByZone ? targetPreset : null;
+
+          this.lastHighlightOnScreen = onScreen && !offByZone;
+          this.lastOffScreenPreset = offScreenPreset;
+
+          const stateKey = `${this.highlightSpec.kind}|${this.highlightSpec.targetId}|${isBatchFasteners ? this.highlightSpec.targetIds?.length ?? 1 : 1}|${this.lastHighlightOnScreen ? 1 : 0}|${offScreenPreset ?? ''}`;
+          const movedEnough = Math.abs(sx - this.lastProjX) > 2 || Math.abs(sy - this.lastProjY) > 2;
+          if (stateKey !== this.lastProjEmitKey || (this.lastHighlightOnScreen && movedEnough)) {
+            this.lastProjEmitKey = stateKey;
+            this.lastProjX = sx;
+            this.lastProjY = sy;
+            this.callbacks.onHighlightProjection?.({
+              active: true,
+              kind: this.highlightSpec.kind,
+              targetId: this.highlightSpec.targetId,
+              label: this.highlightSpec.label,
+              anchorMode,
+              onScreen: this.lastHighlightOnScreen,
+              screenX: sx,
+              screenY: sy,
+              offScreenPreset
+            });
+          }
+        } else if (this.lastProjEmitKey !== 'idle') {
+          this.lastProjEmitKey = 'idle';
+          this.lastHighlightOnScreen = false;
+          this.lastOffScreenPreset = null;
+          this.callbacks.onHighlightProjection?.({
+            active: false,
+            kind: 'none',
+            targetId: null,
+            label: null,
+            onScreen: false,
+            screenX: 0,
+            screenY: 0,
+            offScreenPreset: null
+          });
+        }
+      }
+
+      this.renderLoupeIfNeeded();
+      this.renderer.render(this.scene, this.camera);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public dispose(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.contextLossTimer !== null) {
+      window.clearTimeout(this.contextLossTimer);
+      this.contextLossTimer = null;
+    }
+    this.clearLoupeTimer();
+    this.loupeRT?.dispose();
+    this.loupeRT = null;
+    this.loupePixels = null;
+    this.loupeImageData = null;
+    this.loupeCanvas = null;
+    this.loupeCtx = null;
+    this.photoCanvas = null;
+    this.photoCtx = null;
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    this.detachCanvasListeners(this.renderer.domElement);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.controls.dispose();
+    this.modelRegistry?.dispose();
+    this.modelRegistry = null;
+    this.lightingRig.dispose();
+    this.menuEnv.dispose();
+    this.rig?.dispose();
+    this.yardLayout?.dispose();
+    this.pitcoRig?.dispose();
+    this.kitchenLayout?.dispose();
+    this.bagActor?.dispose();
+    this.meterActor?.dispose();
+    this.manifoldActor?.dispose();
+    this.beacon?.dispose();
+    this.partOverlay?.dispose();
+    this.raycastTargets = [];
+    this.occluderMeshes = [];
+    this.raycastPool = [];
+    this.renderer.renderLists.dispose();
+    this.renderer.dispose();
+  }
+}
