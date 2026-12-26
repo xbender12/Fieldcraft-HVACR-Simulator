@@ -125,8 +125,8 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
       },
       {
         id: 'replace_fuse',
-        instruction: 'Fetch a fresh 3A ATC fuse to the 3D Staging Holder, pull the blown purple fuse straight out, and push the fresh fuse in.',
-        actionHint: 'Tablet [T] → Van Parts → Fetch 3A Fuse → pull blown → click staged fuse',
+        instruction: 'Swap the blown 3A ATC fuse: pull the blown purple fuse out, grab a new 3A fuse from Van Parts, and snap it into the glowing green socket.',
+        actionHint: '1. Click blown 3A fuse to pull → 2. Tablet [T] → Van Parts → Grab New 3A Fuse → 3. Click glowing socket to snap in',
         why: 'The 3A fuse sacrifices itself to protect the 40VA 240/24V transformer from burning out. Always verify no short persists before leaving.',
         checkKey: 'fuse_replaced'
       },

@@ -1881,13 +1881,22 @@ function createSimEngineImpl(
     case 'STAGE_PART': {
       const pp = state.physicalParts[cmd.part];
       pp.stagedNew = true;
-      const names: Record<SwappablePartKey, string> = {
-        fuse_3a: '3A ATC Control Fuse',
-        cap_dual: '45/5 µF Dual-Run Capacitor',
-        contactor: 'Eaton C25CNB130T Contactor',
-        fan_motor: '1/5 HP PSC Condenser Fan Motor'
-      };
-      pushMsg(state, `Fetched fresh ${names[cmd.part]} into 3D Staging Holder beside unit.`);
+      if (cmd.part === 'fuse_3a') {
+        pushMsg(
+          state,
+          pp.mountedState === 'removed'
+            ? 'Holding: New 3A Fuse — Click the glowing green socket to snap it in.'
+            : 'Holding: New 3A Fuse — Click the blown 3A fuse to pull it out first.'
+        );
+      } else {
+        const names: Record<SwappablePartKey, string> = {
+          fuse_3a: '3A ATC Control Fuse',
+          cap_dual: '45/5 µF Dual-Run Capacitor',
+          contactor: 'Eaton C25CNB130T Contactor',
+          fan_motor: '1/5 HP PSC Condenser Fan Motor'
+        };
+        pushMsg(state, `Fetched fresh ${names[cmd.part]} into 3D Staging Holder beside unit.`);
+      }
       break;
     }
 
@@ -2172,8 +2181,17 @@ function createSimEngineImpl(
         }
       }
       pp.mountedState = 'removed';
-      if (cmd.part === 'fuse_3a') state.elec.fuseIntact = false;
-      pushMsg(state, `Removed old ${cmd.part} — click staged fresh replacement to install!`);
+      if (cmd.part === 'fuse_3a') {
+        state.elec.fuseIntact = false;
+        pushMsg(
+          state,
+          pp.stagedNew
+            ? 'Pulled blown 3A fuse — click the glowing green socket to snap your new 3A fuse in!'
+            : 'Pulled blown 3A fuse — empty socket ready! Grab a new 3A fuse from Tablet [T] → Van Parts.'
+        );
+      } else {
+        pushMsg(state, `Removed old ${cmd.part} — click staged fresh replacement to install!`);
+      }
       break;
     }
 

@@ -268,6 +268,7 @@ export class SceneManager {
   private loupeHoldTimer: number | null = null;
   private loupeActive = false;
   private loupeDirty = false;
+  private loupeTrigger: 'rmb' | 'touch' | 'preview' | null = null;
   private loupeClientPos = { x: 0, y: 0 };
   private photoCanvas: HTMLCanvasElement | null = null;
   private photoCtx: CanvasRenderingContext2D | null = null;
@@ -602,10 +603,13 @@ export class SceneManager {
   }
 
   private applyOrbitMouseConfig(ctrl: OrbitControls): void {
+    ctrl.enablePan = true;
+    // Unbind RMB so holding Right Mouse Button strictly engages the 3× magnifier loupe.
+    // MMB pans directly, and LEFT: ROTATE supports Shift + Left-Drag panning in OrbitControls.
     ctrl.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
-      MIDDLE: THREE.MOUSE.ROTATE,
-      RIGHT: THREE.MOUSE.PAN
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: null as unknown as THREE.MOUSE
     };
     ctrl.rotateSpeed = 0.85 * this.mouseSensitivity;
     ctrl.enableZoom = true;
@@ -1028,6 +1032,10 @@ export class SceneManager {
       return ws.elecPanelRemoved;
     }
 
+    if (kind === 'fuse_ghost_socket') {
+      return ws.elecPanelRemoved;
+    }
+
     if (kind === 'mount_screw') {
       const part = String(data.part ?? '');
       if (part === 'fan_motor') return ws.topGrilleRemoved;
@@ -1225,6 +1233,7 @@ export class SceneManager {
     if (kind === 'staged_part' || kind === 'mount_screw') {
       return String(data.part ?? '') === 'fan_motor' ? 'top_fan' : 'electrical';
     }
+    if (kind === 'fuse_ghost_socket') return 'electrical';
     if (kind === 'part') {
       const pid = String(data.partId ?? '');
       if (pid === 'comp_zp36') return 'compressor';
@@ -1299,13 +1308,19 @@ export class SceneManager {
     }
   }
 
-  private activateLoupe(clientX?: number, clientY?: number): void {
+  private activateLoupe(
+    clientX?: number,
+    clientY?: number,
+    trigger: 'rmb' | 'touch' | 'preview' = 'preview'
+  ): void {
     this.clearLoupeTimer();
     if (typeof clientX === 'number' && typeof clientY === 'number') {
       this.loupeClientPos = { x: clientX, y: clientY };
     }
+    this.loupeTrigger = trigger;
     this.loupeActive = true;
     this.loupeDirty = true;
+    this.transitioningCam = false;
     this.controls.enabled = false;
     this.callbacks.onHoverObject(null);
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1324,6 +1339,7 @@ export class SceneManager {
 
   private deactivateLoupe(): void {
     this.clearLoupeTimer();
+    this.loupeTrigger = null;
     if (!this.loupeActive) return;
     this.loupeActive = false;
     this.loupeDirty = false;
@@ -1400,6 +1416,10 @@ export class SceneManager {
     }
 
     if (this.loupeActive) {
+      if (this.loupeTrigger === 'rmb' && ev.pointerType === 'mouse' && (ev.buttons & 2) === 0) {
+        this.deactivateLoupe();
+        return;
+      }
       this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
       this.updatePointer(ev);
       this.loupeDirty = true;
@@ -1463,8 +1483,16 @@ export class SceneManager {
       return;
     }
     if (this.sceneMode === 'play' && this.controlMode === 'work') {
+      if (ev.button === 2) {
+        ev.preventDefault();
+        if (this.movementInputEnabled) {
+          this.hasPreClickSnapshot = false;
+          this.activateLoupe(ev.clientX, ev.clientY, 'rmb');
+        }
+        return;
+      }
       if (ev.button === 1) {
-        // Prevent Windows middle-click autoscroll icon while orbiting with MMB
+        // Prevent Windows middle-click autoscroll icon while panning with MMB
         ev.preventDefault();
         return;
       }
@@ -1472,10 +1500,11 @@ export class SceneManager {
         this.preClickCamPos.copy(this.camera.position);
         this.preClickTarget.copy(this.controls.target);
         this.hasPreClickSnapshot = true;
-        if (this.isLoupeEligible()) {
+        // Keep touch/pen long-press magnification intact; desktop uses Hold Right-Click
+        if ((ev.pointerType === 'touch' || ev.pointerType === 'pen') && this.isLoupeEligible()) {
           this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
           this.clearLoupeTimer();
-          this.loupeHoldTimer = window.setTimeout(() => this.activateLoupe(), 185);
+          this.loupeHoldTimer = window.setTimeout(() => this.activateLoupe(undefined, undefined, 'touch'), 185);
         }
       }
     }
@@ -1502,8 +1531,12 @@ export class SceneManager {
     }
 
     if (this.loupeActive) {
+      const trigger = this.loupeTrigger;
       this.hasPreClickSnapshot = false;
       this.deactivateLoupe();
+      if (trigger === 'rmb' || ev.button === 2) {
+        return;
+      }
       this.updatePointer(ev);
       const hit = this.getHit();
       if (hit) {
@@ -1526,7 +1559,7 @@ export class SceneManager {
       return;
     }
 
-    if (ev.button === 1) {
+    if (ev.button === 1 || ev.button === 2) {
       this.hasPreClickSnapshot = false;
       return;
     }
@@ -1549,7 +1582,7 @@ export class SceneManager {
       }
       this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
       const hk = String(hit.data.kind ?? '');
-      if (hk === 'bag_ring' || hk === 'screw' || hk === 'screw_hole' || hk === 'tray_screw' || hk === 'panel' || hk === 'bag_tool' || hk === 'loto_hasp') {
+      if (hk === 'bag_ring' || hk === 'screw' || hk === 'screw_hole' || hk === 'tray_screw' || hk === 'panel' || hk === 'bag_tool' || hk === 'loto_hasp' || hk === 'fuse_ghost_socket') {
         this.callbacks.onHoverObject(null);
       }
     }
@@ -1613,10 +1646,20 @@ export class SceneManager {
     ev.preventDefault();
   };
 
+  private handleGlobalPointerRelease = (ev: PointerEvent): void => {
+    if (this.loupeActive && (this.loupeTrigger !== 'rmb' || ev.button === 2 || ev.type === 'pointercancel')) {
+      this.deactivateLoupe();
+    } else if (ev.type === 'pointercancel') {
+      this.clearLoupeTimer();
+    }
+  };
+
   private bindEvents(): void {
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('pointerup', this.handleGlobalPointerRelease);
+    window.addEventListener('pointercancel', this.handleGlobalPointerRelease);
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -2081,7 +2124,11 @@ export class SceneManager {
         this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         return this.getHit()?.data ?? null;
       },
-      getLoupeState: () => ({ active: this.loupeActive, hasRenderTarget: !!this.loupeRT }),
+      getLoupeState: () => ({
+        active: this.loupeActive,
+        hasRenderTarget: !!this.loupeRT,
+        trigger: this.loupeTrigger
+      }),
       getGlbHeroStatus: () =>
         this.rig?.getGlbHeroStatus() ?? {
           loadedCount: 0,
@@ -2490,6 +2537,8 @@ export class SceneManager {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('pointerup', this.handleGlobalPointerRelease);
+    window.removeEventListener('pointercancel', this.handleGlobalPointerRelease);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);

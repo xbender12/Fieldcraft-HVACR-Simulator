@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural Environments, Fryer Academy & Stabilization E2E Suite', () => {
+test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environments, Controls, Fuse Swap & Roadmap E2E Suite', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.1 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.1');
+    // Assert v0.11.2 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.2');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.1');
+    expect(appVersion).toBe('0.11.2');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2017,7 +2017,7 @@ test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural 
     // Switch to Van Parts -> Fetch 3A ATC Fuse (Stage) must carry .tablet-tut-target + Click Here
     await vanPartsTab.click();
     await expect(vanPartsTab).not.toHaveClass(/tablet-tut-target/);
-    const stageFuseBtn = page.locator('.tablet-body button', { hasText: 'Fetch 3A ATC Fuse (Stage)' });
+    const stageFuseBtn = page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' });
     await expect(stageFuseBtn).toHaveClass(/tablet-tut-target/);
     await expect(stageFuseBtn).toHaveAttribute('data-tut-target', 'true');
     await expect(stageFuseBtn).toContainText('Click Here');
@@ -2178,7 +2178,7 @@ test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural 
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.1');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.2');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2563,12 +2563,14 @@ test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural 
     await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'COIL_A', blackNode: 'SEC_C' }, 60);
     await page.keyboard.press('Escape');
 
-    // Fetch 3A ATC Fuse via Tablet -> Van Parts real click -> physically remove blown & install staged!
+    // Pull blown 3A fuse -> Grab New 3A ATC Fuse ("Part in Hand" chip) -> snap into glowing green Ghost Socket!
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'fuse_3a' }, 30);
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
-    await page.locator('.tablet-body button', { hasText: 'Fetch 3A ATC Fuse (Stage)' }).click();
-    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'fuse_3a' }, 30);
+    await page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' }).click();
+    await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A Fuse — Click glowing socket to install');
     await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'fuse_3a' }, 40);
+    await expect(page.getByTestId('part-in-hand-chip')).toBeHidden();
     await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 30);
     for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
       await sendAndStep(page, { type: 'INSTALL_SCREW', screwId: sid }, 20);
@@ -2812,6 +2814,22 @@ test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural 
         failedRequests.push(`${res.status()} ${res.url()}`);
       }
     });
+
+    const waitForFrames = async (count = 4) => {
+      await page.evaluate(
+        (n) =>
+          new Promise<void>((resolve) => {
+            let i = 0;
+            const step = () => {
+              i += 1;
+              if (i >= n) resolve();
+              else requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+        count
+      );
+    };
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/?debug=1');
@@ -3739,6 +3757,206 @@ test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural 
     console.log('\n=== Test 21 Warmup-Plateau GPU, Audio & GLB Leak Table ===');
     console.log(`Post-warmup Baselines: B_geom=${B_geom}, B_tex=${B_tex}`);
     console.table(rows);
+
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 22 — v0.11.2 Hold-RMB Magnify, OB-02 Ghost-Socket Fuse Swap, Flush Yard & Roadmap Tab', async ({ page }) => {
+    test.setTimeout(90_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const failedRequests: string[] = [];
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    const waitForFrames = async (count = 4) => {
+      await page.evaluate(
+        (n) =>
+          new Promise<void>((resolve) => {
+            let i = 0;
+            const step = () => {
+              i += 1;
+              if (i >= n) resolve();
+              else requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+        count
+      );
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // 1. Patch Notes -> Roadmap & Features tab at desktop 1280x800 & mobile 390x844
+    await page.locator('.menu-version-pill').click();
+    await expect(page.locator('.pn-modal')).toBeVisible();
+    await page.getByRole('tab', { name: 'Roadmap & Features' }).click();
+    await expect(page.locator('.rm-root')).toHaveAttribute('data-stage-current', 'production');
+    await expect(page.locator('.rm-stage-step.current .rm-stage-label')).toHaveText('Production');
+    await expect(page.locator('.rm-cat-card')).toHaveCount(5);
+    const deskOverflow = await page.evaluate(() => {
+      const b = document.querySelector('.pn-body') as HTMLElement | null;
+      return {
+        bodyOverflow: b ? b.scrollWidth > b.clientWidth + 1 : false,
+        winOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
+    expect(deskOverflow).toEqual({ bodyOverflow: false, winOverflow: false });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobOverflow = await page.evaluate(() => {
+      const b = document.querySelector('.pn-body') as HTMLElement | null;
+      return {
+        bodyOverflow: b ? b.scrollWidth > b.clientWidth + 1 : false,
+        winOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
+    expect(mobOverflow).toEqual({ bodyOverflow: false, winOverflow: false });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pn-modal')).toBeHidden();
+
+    // 2. Start OB-02 and verify Hold-RMB 3× Magnify engages, blocks contextmenu/pan, and releases cleanly
+    await page.locator('.menu-btn.primary').click();
+    await waitForPlayReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('electrical'));
+    // Wait for real camera preset lerp to settle before sampling cameraTarget
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+          let stable = 0;
+          const step = () => {
+            const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0005) {
+              stable += 1;
+              if (stable >= 4) return resolve();
+            } else {
+              stable = 0;
+            }
+            prev = cur;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })
+    );
+
+    const targetBefore = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
+    const canvas = page.locator('canvas').first();
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    const cx = box!.x + box!.width * 0.55;
+    const cy = box!.y + box!.height * 0.5;
+
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button: 'right' });
+    await waitForFrames(4);
+    const loupeOn = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getLoupeState?: () => { active: boolean; trigger?: string | null } })?.getLoupeState?.());
+    expect(loupeOn?.active).toBe(true);
+    expect(loupeOn?.trigger).toBe('rmb');
+    await expect(page.locator('.loupe-ring.active')).toBeVisible();
+
+    // Moving while holding RMB must magnify without panning cameraTarget
+    await page.mouse.move(cx + 40, cy - 20);
+    await waitForFrames(3);
+    const targetDuring = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
+    expect(Math.hypot(targetDuring[0] - targetBefore[0], targetDuring[1] - targetBefore[1], targetDuring[2] - targetBefore[2])).toBeLessThan(0.01);
+
+    await page.mouse.up({ button: 'right' });
+    await waitForFrames(3);
+    const loupeOff = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getLoupeState?: () => { active: boolean } })?.getLoupeState?.());
+    expect(loupeOff?.active).toBe(false);
+
+    // Window blur safety release while holding RMB
+    await page.mouse.down({ button: 'right' });
+    await waitForFrames(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await waitForFrames(2);
+    const loupeAfterBlur = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getLoupeState?: () => { active: boolean } })?.getLoupeState?.());
+    expect(loupeAfterBlur?.active).toBe(false);
+    await page.mouse.up({ button: 'right' });
+
+    // 3. Verify OB-02 3-step Fuse Swap: Pull Blown -> Ghost Socket -> Grab New Fuse (Part in Hand) -> Click Ghost Socket to Snap In
+    await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await page.locator('.bag-controls').getByRole('button', { name: '1: Driver', exact: true }).click();
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 15);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 20);
+    await sendAndStep(page, { type: 'MARK_SCHEMATIC_OPENED' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'COIL_A', blackNode: 'SEC_C' }, 30);
+    await page.evaluate(() => window.__SIM_DEBUG__?.setCameraPreset?.('electrical'));
+    await waitForFrames(6);
+
+    // Answer OB-02 Diagnostic Hypothesis Check so coach displays Step 1..3 fuse swap instructions
+    const hypOption = page.locator('.tutorial-coach button', { hasText: '24V Class 2 Control Circuit' });
+    if (await hypOption.isVisible().catch(() => false)) {
+      await hypOption.click();
+      await page.locator('.tutorial-coach button', { hasText: 'Got It' }).click();
+    }
+
+    // Step 1: coach prompts pulling blown fuse first
+    await expect(page.locator('.tutorial-coach')).toContainText('Step 1');
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'fuse_3a' }, 15);
+    await expect(page.locator('.tutorial-coach')).toContainText('Step 2');
+
+    // Step 2: grab new 3A fuse from Van Parts -> Part in Hand chip visible, NO loose staging box
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' }).click();
+    await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A Fuse — Click glowing socket to install');
+    await expect(page.locator('.tutorial-coach')).toContainText('Step 3');
+
+    // Step 3: click the glowing green Ghost Socket in 3D via projected coordinates
+    // Wait for Tablet close click-through guard (180 ms) & electrical camera focus to settle
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const started = performance.now();
+          let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+          let stable = 0;
+          const step = () => {
+            const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0005) {
+              stable += 1;
+            } else {
+              stable = 0;
+            }
+            prev = cur;
+            if (stable >= 4 && performance.now() - started > 260) return resolve();
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })
+    );
+    const sockPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('fuse_ghost_socket') ?? null);
+    expect(sockPt?.visible).toBe(true);
+    await page.mouse.click(sockPt!.x, sockPt!.y);
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.fuse_3a?.mountedState === 'new_installed',
+      undefined,
+      { timeout: 10_000 }
+    );
+    await expect(page.getByTestId('part-in-hand-chip')).toBeHidden();
+    const afterSnap = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.activeFaultIds ?? ['ERR']);
+    expect(afterSnap).not.toContain('ac_blown_3a_fuse');
+
+    // 4. Verify yard GLBs & draw calls within budget (<= 45 DC, 0 fallbacks)
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(stats?.glbFallbackCount ?? 99).toBe(0);
 
     expect(failedRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);

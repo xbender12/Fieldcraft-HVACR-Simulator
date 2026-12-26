@@ -23,13 +23,212 @@ export interface YardModulePlacement {
   scale?: [number, number, number];
 }
 
+export interface FenceRunSpec {
+  id: string;
+  start: [number, number];
+  end: [number, number];
+  yOffset?: number;
+}
+
 export interface YardLayoutSpec {
   preset: YardLayoutPreset;
   label: string;
   walkBoundsX: [number, number];
   walkBoundsZ: [number, number];
+  fenceRuns: readonly FenceRunSpec[];
   placements: readonly YardModulePlacement[];
   propBoxes: readonly Aabb3[];
+}
+
+/**
+ * Strictly monotonic ground layer top elevations (world meters, >= 2 mm separation)
+ * and non-overlapping slab footprints preventing pebble clipping and coplanar Z-fighting.
+ */
+export const YARD_GROUND_LAYERS = {
+  lawnTopY: -0.028,
+  gravelBedTopY: -0.018,
+  edgingTopY: -0.012,
+  pebbleTopY: -0.010,
+  padSkirtTopY: -0.006,
+  apronTopY: -0.002,
+  padExclusionBox: { minX: -0.54, maxX: 0.54, minZ: -0.54, maxZ: 0.54 },
+  apronFootprint: { minX: -1.06, maxX: -0.14, minZ: 0.545, maxZ: 1.06 }
+} as const;
+
+/**
+ * Generates flush, gap-free fence panel placements along straight runs using measured
+ * `THREE.Box3` panel dimensions (`width`, `depth`). Extends each run by `panelDepth`
+ * (`+0.5 * depth` on each end) so 90° corner posts interlock seamlessly.
+ */
+export function buildFenceRunPlacements(
+  runs: readonly FenceRunSpec[],
+  panelDims: { width: number; depth: number },
+  baseY = -0.028
+): YardModulePlacement[] {
+  const safeWidth = Math.max(0.25, panelDims.width);
+  const safeDepth = Math.max(0.02, panelDims.depth);
+  const result: YardModulePlacement[] = [];
+
+  for (const run of runs) {
+    const dx = run.end[0] - run.start[0];
+    const dz = run.end[1] - run.start[1];
+    const rawLen = Math.hypot(dx, dz);
+    if (rawLen < 0.05) continue;
+
+    const dirX = dx / rawLen;
+    const dirZ = dz / rawLen;
+    // Half-post extension at both ends ensures 90° corners overlap cleanly without air gaps
+    const totalLen = rawLen + safeDepth;
+    const startX = run.start[0] - dirX * (safeDepth * 0.5);
+    const startZ = run.start[1] - dirZ * (safeDepth * 0.5);
+
+    const count = Math.max(1, Math.ceil(totalLen / safeWidth));
+    const segLen = totalLen / count;
+    const scaleX = segLen / safeWidth;
+    const rotationY = Math.atan2(-dirZ, dirX);
+    const y = baseY + (run.yOffset ?? 0);
+
+    for (let i = 0; i < count; i++) {
+      const dist = (i + 0.5) * segLen;
+      result.push({
+        id: `${run.id}_${i}`,
+        modelKey: 'yard_fence_panel',
+        position: [startX + dirX * dist, y, startZ + dirZ * dist],
+        rotationY,
+        scale: [scaleX, 1, 1]
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * Promotes a potentially quantized/indexed geometry to non-indexed Float32 positions/normals,
+ * transforms into world space, optionally skips triangles overlapping exclusion X/Z rects,
+ * and applies vertical top alignment or slab re-mapping cleanly.
+ */
+function transformAndFilterGroundGeo(
+  rawGeo: THREE.BufferGeometry,
+  worldMat: THREE.Matrix4,
+  opts: {
+    targetTopY?: number;
+    remapXZ?: {
+      srcMinX: number; srcMaxX: number; srcMinZ: number; srcMaxZ: number;
+      dstMinX: number; dstMaxX: number; dstMinZ: number; dstMaxZ: number;
+    };
+    excludeRects?: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+  }
+): THREE.BufferGeometry | null {
+  const geo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+  const srcPos = geo.getAttribute('position') as THREE.BufferAttribute;
+  if (!srcPos || srcPos.count === 0) {
+    geo.dispose();
+    return null;
+  }
+  const srcNorm = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const vCount = srcPos.count;
+
+  const posArr = new Float32Array(vCount * 3);
+  const normArr = srcNorm ? new Float32Array(vCount * 3) : null;
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const normalMat = new THREE.Matrix3().getNormalMatrix(worldMat);
+
+  let maxY = -Infinity;
+  let minY = Infinity;
+  for (let i = 0; i < vCount; i++) {
+    v.fromBufferAttribute(srcPos, i).applyMatrix4(worldMat);
+    posArr[i * 3] = v.x;
+    posArr[i * 3 + 1] = v.y;
+    posArr[i * 3 + 2] = v.z;
+    if (v.y > maxY) maxY = v.y;
+    if (v.y < minY) minY = v.y;
+    if (normArr && srcNorm) {
+      n.fromBufferAttribute(srcNorm, i).applyMatrix3(normalMat).normalize();
+      normArr[i * 3] = n.x;
+      normArr[i * 3 + 1] = n.y;
+      normArr[i * 3 + 2] = n.z;
+    }
+  }
+
+  // Optional X/Z slab footprint remap (e.g. pull Concrete_Apron strictly clear of Concrete_Pad & edging)
+  if (opts.remapXZ) {
+    const r = opts.remapXZ;
+    const sw = Math.max(1e-5, r.srcMaxX - r.srcMinX);
+    const sd = Math.max(1e-5, r.srcMaxZ - r.srcMinZ);
+    const dw = r.dstMaxX - r.dstMinX;
+    const dd = r.dstMaxZ - r.dstMinZ;
+    for (let i = 0; i < vCount; i++) {
+      const tx = THREE.MathUtils.clamp((posArr[i * 3] - r.srcMinX) / sw, 0, 1);
+      const tz = THREE.MathUtils.clamp((posArr[i * 3 + 2] - r.srcMinZ) / sd, 0, 1);
+      posArr[i * 3] = r.dstMinX + tx * dw;
+      posArr[i * 3 + 2] = r.dstMinZ + tz * dd;
+    }
+  }
+
+  // Shift entire primitive vertically so its top sits strictly at targetTopY (zero shared-y z-fighting!)
+  if (typeof opts.targetTopY === 'number' && Number.isFinite(maxY)) {
+    const dy = opts.targetTopY - maxY;
+    for (let i = 0; i < vCount; i++) {
+      posArr[i * 3 + 1] += dy;
+    }
+  }
+
+  geo.dispose();
+
+  // Filter out pebble triangles whose footprint overlaps concrete slabs
+  let finalPos = posArr;
+  let finalNorm = normArr;
+  if (opts.excludeRects && opts.excludeRects.length > 0) {
+    const triCount = Math.floor(vCount / 3);
+    const keep = new Uint8Array(triCount);
+    let kept = 0;
+    for (let t = 0; t < triCount; t++) {
+      const b = t * 9;
+      let tMinX = Infinity, tMaxX = -Infinity, tMinZ = Infinity, tMaxZ = -Infinity;
+      for (let k = 0; k < 3; k++) {
+        const px = posArr[b + k * 3];
+        const pz = posArr[b + k * 3 + 2];
+        if (px < tMinX) tMinX = px;
+        if (px > tMaxX) tMaxX = px;
+        if (pz < tMinZ) tMinZ = pz;
+        if (pz > tMaxZ) tMaxZ = pz;
+      }
+      let hitsExclusion = false;
+      for (const ex of opts.excludeRects) {
+        if (tMaxX >= ex.minX && tMinX <= ex.maxX && tMaxZ >= ex.minZ && tMinZ <= ex.maxZ) {
+          hitsExclusion = true;
+          break;
+        }
+      }
+      if (!hitsExclusion) {
+        keep[t] = 1;
+        kept++;
+      }
+    }
+    if (kept === 0) return null;
+    if (kept < triCount) {
+      finalPos = new Float32Array(kept * 9);
+      finalNorm = normArr ? new Float32Array(kept * 9) : null;
+      let o = 0;
+      for (let t = 0; t < triCount; t++) {
+        if (!keep[t]) continue;
+        finalPos.set(posArr.subarray(t * 9, t * 9 + 9), o * 9);
+        if (finalNorm && normArr) {
+          finalNorm.set(normArr.subarray(t * 9, t * 9 + 9), o * 9);
+        }
+        o++;
+      }
+    }
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(finalPos, 3));
+  if (finalNorm) out.setAttribute('normal', new THREE.BufferAttribute(finalNorm, 3));
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  void minY;
+  return out;
 }
 
 /**
@@ -84,8 +283,8 @@ const BASE_HOUSE_AND_PAD: readonly YardModulePlacement[] = [
   { id: 'ground_pad', modelKey: 'yard_ground_pad', position: [0, -0.004, 0] }
 ];
 
-const LAWN_Y = -0.0265;
-const SHRUB_Y = -0.032;
+const LAWN_Y = YARD_GROUND_LAYERS.lawnTopY;
+const SHRUB_Y = -0.030;
 const FENCE_Y = -0.028;
 
 export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
@@ -94,21 +293,20 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     label: 'Open Backyard Patio',
     walkBoundsX: [-2.1, 3.8],
     walkBoundsZ: [0.25, 4.2],
+    fenceRuns: [
+      { id: 'fence_r', start: [4.25, -0.58], end: [4.25, 4.65] },
+      { id: 'fence_b', start: [-3.40, 4.65], end: [4.25, 4.65], yOffset: 0.0005 }
+    ],
     placements: [
       ...BASE_HOUSE_AND_PAD,
-      { id: 'fence_r0', modelKey: 'yard_fence_panel', position: [4.25, FENCE_Y, 0.62], rotationY: Math.PI / 2 },
-      { id: 'fence_r1', modelKey: 'yard_fence_panel', position: [4.25, FENCE_Y, 3.02], rotationY: Math.PI / 2 },
-      { id: 'fence_b0', modelKey: 'yard_fence_panel', position: [-2.2, FENCE_Y, 4.65] },
-      { id: 'fence_b1', modelKey: 'yard_fence_panel', position: [0.2, FENCE_Y, 4.65] },
-      { id: 'fence_b2', modelKey: 'yard_fence_panel', position: [2.6, FENCE_Y, 4.65] },
       { id: 'shrub_r0', modelKey: 'yard_shrub_cluster', position: [2.25, SHRUB_Y, -0.14], scale: [1.05, 1.05, 1.05] },
       { id: 'shrub_r1', modelKey: 'yard_shrub_cluster', position: [3.22, SHRUB_Y, -0.12], rotationY: 0.45, scale: [0.92, 0.92, 0.92] },
       { id: 'shrub_l0', modelKey: 'yard_shrub_cluster', position: [-2.05, SHRUB_Y, -0.14], rotationY: -0.35, scale: [0.96, 0.96, 0.96] },
       { id: 'shrub_far_r', modelKey: 'yard_shrub_cluster', position: [3.55, SHRUB_Y, 1.65], rotationY: 1.5, scale: [1.08, 1.08, 1.08] }
     ],
     propBoxes: [
-      { id: 'fence_r', min: [4.19, 0, -0.58], max: [4.31, 1.85, 4.22] },
-      { id: 'fence_b', min: [-3.4, 0, 4.59], max: [3.8, 1.85, 4.71] },
+      { id: 'fence_r', min: [4.19, 0, -0.58], max: [4.31, 1.85, 4.65] },
+      { id: 'fence_b', min: [-3.40, 0, 4.59], max: [4.25, 1.85, 4.71] },
       { id: 'shrub_r0', min: [1.65, 0, -0.49], max: [2.85, 0.72, 0.21] },
       { id: 'shrub_l0', min: [-2.60, 0, -0.46], max: [-1.50, 0.70, 0.18] }
     ]
@@ -118,20 +316,18 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     label: 'Narrow Side-Yard Alley',
     walkBoundsX: [-1.95, 3.4],
     walkBoundsZ: [0.25, 2.02],
+    fenceRuns: [
+      { id: 'fence_alley', start: [-3.80, 2.35], end: [5.40, 2.35] }
+    ],
     placements: [
       ...BASE_HOUSE_AND_PAD,
-      // Parallel cedar privacy fence facing the house wall (leaves Walk cam & Tool Bag completely unblocked)
-      { id: 'fence_alley_0', modelKey: 'yard_fence_panel', position: [-2.8, FENCE_Y, 2.35] },
-      { id: 'fence_alley_1', modelKey: 'yard_fence_panel', position: [-0.4, FENCE_Y, 2.35] },
-      { id: 'fence_alley_2', modelKey: 'yard_fence_panel', position: [2.0, FENCE_Y, 2.35] },
-      { id: 'fence_alley_3', modelKey: 'yard_fence_panel', position: [4.4, FENCE_Y, 2.35] },
       { id: 'shrub_l0', modelKey: 'yard_shrub_cluster', position: [-2.05, SHRUB_Y, -0.14], scale: [0.95, 0.95, 0.95] },
       { id: 'shrub_r0', modelKey: 'yard_shrub_cluster', position: [2.15, SHRUB_Y, -0.14], rotationY: 0.2, scale: [0.98, 0.98, 0.98] },
       { id: 'shrub_alley_l', modelKey: 'yard_shrub_cluster', position: [-1.75, SHRUB_Y, 1.92], rotationY: 3.14, scale: [0.88, 0.88, 0.88] },
       { id: 'shrub_alley_r', modelKey: 'yard_shrub_cluster', position: [2.55, SHRUB_Y, 1.92], rotationY: 2.9, scale: [0.92, 0.92, 0.92] }
     ],
     propBoxes: [
-      { id: 'fence_alley', min: [-4.0, 0, 2.29], max: [5.6, 1.85, 2.41] },
+      { id: 'fence_alley', min: [-3.80, 0, 2.29], max: [5.40, 1.85, 2.41] },
       { id: 'shrub_l0', min: [-2.60, 0, -0.45], max: [-1.50, 0.68, 0.17] },
       { id: 'shrub_r0', min: [1.58, 0, -0.46], max: [2.72, 0.70, 0.18] },
       { id: 'shrub_alley_l', min: [-2.26, 0, 1.63], max: [-1.24, 0.63, 2.21] },
@@ -143,20 +339,22 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     label: 'Left Corner Alcove',
     walkBoundsX: [-1.42, 3.8],
     walkBoundsZ: [0.25, 4.0],
+    fenceRuns: [
+      // Return fence wing framing disconnect side at x = -1.75 m (safely clear of disconnect & bag mat!)
+      { id: 'fence_left_wing', start: [-1.75, -0.58], end: [-1.75, 4.45] },
+      { id: 'fence_r', start: [4.25, -0.58], end: [4.25, 4.45] },
+      { id: 'fence_b', start: [-1.75, 4.45], end: [4.25, 4.45], yOffset: 0.0005 }
+    ],
     placements: [
       ...BASE_HOUSE_AND_PAD,
-      // Return fence wing framing disconnect side at x = -1.75 m (safely clear of disconnect & bag mat!)
-      { id: 'fence_left_wing_0', modelKey: 'yard_fence_panel', position: [-1.75, FENCE_Y, 0.62], rotationY: Math.PI / 2 },
-      { id: 'fence_left_wing_1', modelKey: 'yard_fence_panel', position: [-1.75, FENCE_Y, 3.02], rotationY: Math.PI / 2 },
-      { id: 'fence_r0', modelKey: 'yard_fence_panel', position: [4.25, FENCE_Y, 0.62], rotationY: Math.PI / 2 },
-      { id: 'fence_r1', modelKey: 'yard_fence_panel', position: [4.25, FENCE_Y, 3.02], rotationY: Math.PI / 2 },
       { id: 'shrub_l_wing', modelKey: 'yard_shrub_cluster', position: [-1.32, SHRUB_Y, 1.88], rotationY: 1.57, scale: [0.88, 0.88, 0.88] },
       { id: 'shrub_r0', modelKey: 'yard_shrub_cluster', position: [2.25, SHRUB_Y, -0.14], scale: [1.05, 1.05, 1.05] },
       { id: 'shrub_r1', modelKey: 'yard_shrub_cluster', position: [3.22, SHRUB_Y, -0.12], rotationY: 0.4, scale: [0.95, 0.95, 0.95] }
     ],
     propBoxes: [
-      { id: 'fence_left_wing', min: [-1.81, 0, -0.58], max: [-1.69, 1.85, 4.22] },
-      { id: 'fence_r', min: [4.19, 0, -0.58], max: [4.31, 1.85, 4.22] },
+      { id: 'fence_left_wing', min: [-1.81, 0, -0.58], max: [-1.69, 1.85, 4.45] },
+      { id: 'fence_r', min: [4.19, 0, -0.58], max: [4.31, 1.85, 4.45] },
+      { id: 'fence_b', min: [-1.75, 0, 4.39], max: [4.25, 1.85, 4.51] },
       { id: 'shrub_l_wing', min: [-1.61, 0, 1.37], max: [-1.03, 0.64, 2.39] },
       { id: 'shrub_r0', min: [1.65, 0, -0.49], max: [2.85, 0.72, 0.21] }
     ]
@@ -166,13 +364,13 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     label: 'Right Breezeway Garden',
     walkBoundsX: [-2.1, 1.50],
     walkBoundsZ: [0.25, 4.0],
+    fenceRuns: [
+      // Right-side breezeway fence return at x = +1.85 m (clear of gauges camera x=1.28 & valves +0.45!)
+      { id: 'fence_right_wing', start: [1.85, -0.58], end: [1.85, 4.45] },
+      { id: 'fence_b', start: [-3.00, 4.45], end: [1.85, 4.45], yOffset: 0.0005 }
+    ],
     placements: [
       ...BASE_HOUSE_AND_PAD,
-      // Right-side breezeway fence return at x = +1.85 m (clear of gauges camera x=1.28 & valves +0.45!)
-      { id: 'fence_right_wing_0', modelKey: 'yard_fence_panel', position: [1.85, FENCE_Y, 0.62], rotationY: Math.PI / 2 },
-      { id: 'fence_right_wing_1', modelKey: 'yard_fence_panel', position: [1.85, FENCE_Y, 3.02], rotationY: Math.PI / 2 },
-      { id: 'fence_b0', modelKey: 'yard_fence_panel', position: [-1.8, FENCE_Y, 4.45] },
-      { id: 'fence_b1', modelKey: 'yard_fence_panel', position: [0.6, FENCE_Y, 4.45] },
       // Stepped seasonal garden shrubs framing the right breezeway clear of the valves/gauges sightline
       { id: 'shrub_step_0', modelKey: 'yard_shrub_cluster', position: [1.46, SHRUB_Y, 0.96], rotationY: -1.57, scale: [0.85, 0.9, 0.85] },
       { id: 'shrub_step_1', modelKey: 'yard_shrub_cluster', position: [1.46, SHRUB_Y, 1.98], rotationY: -1.45, scale: [0.95, 1.05, 0.95] },
@@ -180,8 +378,8 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
       { id: 'shrub_l0', modelKey: 'yard_shrub_cluster', position: [-2.05, SHRUB_Y, -0.14], rotationY: -0.35, scale: [0.96, 0.96, 0.96] }
     ],
     propBoxes: [
-      { id: 'fence_right_wing', min: [1.79, 0, -0.58], max: [1.91, 1.85, 4.22] },
-      { id: 'fence_b', min: [-3.0, 0, 4.39], max: [1.8, 1.85, 4.51] },
+      { id: 'fence_right_wing', min: [1.79, 0, -0.58], max: [1.91, 1.85, 4.45] },
+      { id: 'fence_b', min: [-3.00, 0, 4.39], max: [1.85, 1.85, 4.51] },
       { id: 'shrub_step_0', min: [1.18, 0, 0.47], max: [1.74, 0.65, 1.45] },
       { id: 'shrub_step_1', min: [1.15, 0, 1.43], max: [1.77, 0.76, 2.53] },
       { id: 'shrub_step_2', min: [1.19, 0, 2.57], max: [1.73, 0.63, 3.51] },
@@ -494,12 +692,31 @@ export class YardLayout {
     });
 
     const tempMatrix = new THREE.Matrix4();
+    const identityMat = new THREE.Matrix4();
     const tmpQuat = new THREE.Quaternion();
     const tmpPos = new THREE.Vector3();
     const tmpScale = new THREE.Vector3(1, 1, 1);
     const yAxis = new THREE.Vector3(0, 1, 0);
+    const tempGeosToDispose: THREE.BufferGeometry[] = [];
 
-    for (const slot of spec.placements) {
+    // Dynamically measure yard_fence_panel.glb via THREE.Box3 so segments & 90° corners sit dead-flush!
+    let fenceDims = { width: 2.408, depth: 0.108 };
+    const fenceAsset = this.glbTemplates.get('yard_fence_panel');
+    if (fenceAsset) {
+      fenceAsset.scene.updateMatrixWorld(true);
+      const fenceBox = new THREE.Box3().setFromObject(fenceAsset.scene);
+      const fenceSize = new THREE.Vector3();
+      fenceBox.getSize(fenceSize);
+      if (fenceSize.x > 0.25 && fenceSize.z > 0.02) {
+        fenceDims = { width: fenceSize.x, depth: fenceSize.z };
+      }
+    }
+    const allSlots: YardModulePlacement[] = [
+      ...spec.placements,
+      ...buildFenceRunPlacements(spec.fenceRuns, fenceDims, FENCE_Y)
+    ];
+
+    for (const slot of allSlots) {
       const asset = this.glbTemplates.get(slot.modelKey);
       if (!asset) continue;
       asset.scene.updateMatrixWorld(true);
@@ -512,6 +729,7 @@ export class YardLayout {
       tempMatrix.compose(tmpPos, tmpQuat, tmpScale);
 
       const isFoliage = slot.modelKey === 'yard_shrub_cluster';
+      const isGroundPad = slot.modelKey === 'yard_ground_pad';
 
       asset.scene.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
@@ -554,6 +772,7 @@ export class YardLayout {
         if (isLamp) return;
 
         const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const matName = mat?.name ?? '';
         const isStd = mat instanceof THREE.MeshStandardMaterial;
         const color =
           isStd || mat instanceof THREE.MeshBasicMaterial
@@ -562,7 +781,66 @@ export class YardLayout {
         const rel = new THREE.Matrix4().multiplyMatrices(invRoot, obj.matrixWorld);
         const combined = new THREE.Matrix4().multiplyMatrices(tempMatrix, rel);
 
+        if (isGroundPad) {
+          // Eliminate redundant grass primitive overlapping YardFoliage_Matte's wide lawn skirt
+          if (matName === 'Yard_Lawn_Grass') return;
+
+          let processed: THREE.BufferGeometry | null = null;
+          if (matName === 'Pea_Gravel_Bed') {
+            processed = transformAndFilterGroundGeo(obj.geometry, combined, {
+              targetTopY: YARD_GROUND_LAYERS.gravelBedTopY
+            });
+          } else if (matName === 'Landscape_Edging') {
+            processed = transformAndFilterGroundGeo(obj.geometry, combined, {
+              targetTopY: YARD_GROUND_LAYERS.edgingTopY
+            });
+          } else if (matName === 'Pea_Pebble_Light' || matName === 'Pea_Pebble_Warm') {
+            processed = transformAndFilterGroundGeo(obj.geometry, combined, {
+              targetTopY: YARD_GROUND_LAYERS.pebbleTopY,
+              excludeRects: [
+                YARD_GROUND_LAYERS.padExclusionBox,
+                {
+                  minX: YARD_GROUND_LAYERS.apronFootprint.minX - 0.01,
+                  maxX: YARD_GROUND_LAYERS.apronFootprint.maxX + 0.01,
+                  minZ: YARD_GROUND_LAYERS.apronFootprint.minZ - 0.01,
+                  maxZ: YARD_GROUND_LAYERS.apronFootprint.maxZ + 0.01
+                }
+              ]
+            });
+          } else if (matName === 'Concrete_Pad' || matName === 'Concrete_Groove') {
+            processed = transformAndFilterGroundGeo(obj.geometry, combined, {
+              targetTopY:
+                matName === 'Concrete_Pad'
+                  ? YARD_GROUND_LAYERS.padSkirtTopY
+                  : YARD_GROUND_LAYERS.padSkirtTopY - 0.004
+            });
+          } else if (matName === 'Concrete_Apron') {
+            processed = transformAndFilterGroundGeo(obj.geometry, combined, {
+              targetTopY: YARD_GROUND_LAYERS.apronTopY,
+              remapXZ: {
+                srcMinX: -1.05, srcMaxX: -0.10, srcMinZ: 0.35, srcMaxZ: 1.05,
+                dstMinX: YARD_GROUND_LAYERS.apronFootprint.minX,
+                dstMaxX: YARD_GROUND_LAYERS.apronFootprint.maxX,
+                dstMinZ: YARD_GROUND_LAYERS.apronFootprint.minZ,
+                dstMaxZ: YARD_GROUND_LAYERS.apronFootprint.maxZ
+              }
+            });
+          }
+
+          if (processed) {
+            tempGeosToDispose.push(processed);
+            staticParts.push({ geo: processed, color, matrix: identityMat });
+            return;
+          }
+          return;
+        }
+
         if (isFoliage) {
+          if (matName === 'River_Stone_B') {
+            const offsetMat = combined.clone().premultiply(new THREE.Matrix4().makeTranslation(0, 0.004, 0.012));
+            foliageParts.push({ geo: obj.geometry, color, matrix: offsetMat });
+            return;
+          }
           foliageParts.push({ geo: obj.geometry, color, matrix: combined });
         } else {
           // Batch house walls, gutters, downspouts, fences & pad into ONE satin-matte draw call (-1 DC!)
@@ -611,6 +889,7 @@ export class YardLayout {
       this.fallbackLawnMesh.visible = false;
     }
 
+    tempGeosToDispose.forEach((g) => g.dispose());
     this.proceduralGroup.visible = false;
     this.applySeasonTint(this.activeSeason);
   }

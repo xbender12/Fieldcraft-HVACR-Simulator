@@ -428,13 +428,13 @@ export function SettingsModal({
                   <h4>Quick Keybind Reference</h4>
                   <div class="keybind-list">
                     <div><kbd>WASD</kbd><span>Walk movement / Work camera pan</span></div>
-                    <div><kbd>Mouse / MMB</kbd><span>Look (Walk) / Orbit (Work)</span></div>
+                    <div><kbd>Left-Drag</kbd><span>Look (Walk) / Orbit (Work)</span></div>
+                    <div><kbd>MMB / Shift+Drag</kbd><span>Pan camera (Work Mode)</span></div>
+                    <div><kbd>Hold Right-Click</kbd><span>3× Magnify loupe (Work Mode)</span></div>
                     <div><kbd>Scroll</kbd><span>Unrestricted zoom (0.05 m – 30 m)</span></div>
                     <div><kbd>C / Shift</kbd><span>Crouch / Sprint in Walk Mode</span></div>
-                    <div><kbd>Q / Tab</kbd><span>Stand up to Walk Mode</span></div>
-                    <div><kbd>E</kbd><span>Enter Work Mode at aimed part</span></div>
-                    <div><kbd>B / 1–4 / X</kbd><span>Bag / Tools / Stow All</span></div>
-                    <div><kbd>T / L</kbd><span>Service Tablet / Live 2D Schematic</span></div>
+                    <div><kbd>Q / Tab / E</kbd><span>Walk Mode / Enter Work Mode</span></div>
+                    <div><kbd>B / 1–4 / X / T / L</kbd><span>Bag / Tools / Stow / Tablet / Ladder</span></div>
                   </div>
                 </div>
               </div>

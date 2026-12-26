@@ -47,6 +47,7 @@ export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey
     targetId === 'contactor_c25' ||
     targetId === 'cap_dual_45_5' ||
     targetId === 'fuse_3a_atc' ||
+    targetId === 'fuse_ghost_socket' ||
     targetId === 'L1' ||
     targetId === 'L2' ||
     targetId === 'T1' ||
@@ -127,7 +128,8 @@ export function getMicroTargetLabel(targetId: string | null, nextNodeLead: 'red'
   if (targetId === 'meter_dial') return 'Meter Dial';
   if (targetId === 'contactor_c25') return 'CC1 Contactor';
   if (targetId === 'cap_dual_45_5') return '45/5 µF Capacitor';
-  if (targetId === 'fuse_3a_atc') return '3A ATC Fuse — Pull Out';
+  if (targetId === 'fuse_3a_atc') return 'Click to pull blown 3A fuse';
+  if (targetId === 'fuse_ghost_socket') return '3A Fuse Socket — Click to Snap In';
   if (targetId === 'staged_part') return 'Staged Replacement — Install';
   if (targetId === 'fryer_door') return 'Front Control Door';
   if (targetId === 'gas_knob') return 'Gas Valve Knob';
@@ -407,9 +409,9 @@ export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroS
     case 'fuse_replaced': {
       const fp = snap.workspace.physicalParts?.fuse_3a;
       return [
-        { label: 'Fetch fresh 3A fuse (Tablet → Van Parts)', done: Boolean(fp?.stagedNew || fp?.mountedState === 'new_installed') },
-        { label: 'Pull blown 3A fuse out of inline holder', done: Boolean(fp && fp.mountedState !== 'original') },
-        { label: 'Click staged fresh 3A fuse to install', done: Boolean(snap.workspace.fuseReplaced || fp?.mountedState === 'new_installed') }
+        { label: 'Pull blown 3A fuse out of holder', done: Boolean(fp && fp.mountedState !== 'original') },
+        { label: 'Grab new 3A fuse (Tablet [T] → Van Parts)', done: Boolean(fp?.stagedNew || fp?.mountedState === 'new_installed') },
+        { label: 'Click glowing green socket to snap new 3A fuse in', done: Boolean(snap.workspace.fuseReplaced || fp?.mountedState === 'new_installed') }
       ];
     }
     case 'core_replaced':
@@ -825,16 +827,18 @@ export function getActiveObjective(
       const fp = snap.workspace.physicalParts?.fuse_3a;
       if (!ws.bagPlaced) {
         beaconKey = 'bag_ring';
-        substepCallout = 'Set down your tool bag first, then fetch a 3A fuse from Van Parts';
+        substepCallout = 'Set down your tool bag first, then pull the blown 3A fuse';
       } else if (fp && fp.mountedState === 'removed' && fp.stagedNew) {
-        beaconKey = 'staged_part';
-        substepCallout = 'Click the staged fresh 3A fuse beside the bay to snap it into the holder!';
-      } else if (fp && fp.stagedNew && fp.mountedState === 'original') {
-        beaconKey = 'fuse_3a_atc';
-        substepCallout = 'Click the blown purple 3A fuse inside the bay to pull it straight out!';
-      } else {
+        beaconKey = 'fuse_ghost_socket';
+        batchMicroLabel = '3A Fuse Socket — Click to Snap In';
+        substepCallout = 'Step 3: Holding: New 3A Fuse — Click the glowing green socket to snap it in!';
+      } else if (fp && fp.mountedState === 'removed' && !fp.stagedNew) {
         beaconKey = 'tablet';
-        substepCallout = 'Open Service Tablet [T] → Van Parts → Fetch 3A ATC Fuse (Stage)';
+        substepCallout = 'Step 2: Open Service Tablet [T] → Van Parts → Grab New 3A ATC Fuse';
+      } else {
+        beaconKey = 'fuse_3a_atc';
+        batchMicroLabel = 'Click to pull blown 3A fuse';
+        substepCallout = 'Step 1: Click the glowing blown 3A fuse to pull it out and reveal the empty socket';
       }
       break;
     }
@@ -940,18 +944,21 @@ export function getActiveObjective(
     case 'faults_cleared': {
       const pp = snap.workspace.physicalParts;
       const anyStagedReady = Boolean(
-        (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'removed') ||
         (pp?.cap_dual?.stagedNew && pp.cap_dual.mountedState === 'removed') ||
         (pp?.contactor?.stagedNew && pp.contactor.mountedState === 'removed')
       );
       if (snap.activeFaultIds.length > 0) {
-        if (anyStagedReady) {
+        if (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'removed') {
+          beaconKey = 'fuse_ghost_socket';
+          batchMicroLabel = '3A Fuse Socket — Click to Snap In';
+          substepCallout = 'Holding: New 3A Fuse — Click the glowing green socket to snap it in!';
+        } else if (anyStagedReady) {
           beaconKey = 'staged_part';
           substepCallout = 'Click the staged replacement part beside the bay to install it!';
         } else if (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'original') {
           beaconKey = 'fuse_3a_atc';
-          batchMicroLabel = '3A ATC Fuse — Pull Out';
-          substepCallout = 'Pull the old 3A ATC fuse straight out to install the staged replacement';
+          batchMicroLabel = 'Click to pull blown 3A fuse';
+          substepCallout = 'Click the blown 3A ATC fuse to pull it out, then click the glowing socket to snap the new fuse in';
         } else if (pp?.contactor?.stagedNew && pp.contactor.mountedState === 'original') {
           beaconKey = 'contactor_c25';
           batchMicroLabel = 'CC1 Contactor — Swap';
@@ -1335,7 +1342,7 @@ export function getTabletTutorialTarget(snap: SimSnapshot): TabletTutorialTarget
     case 'fuse_replaced': {
       const fp = snap.workspace.physicalParts?.fuse_3a;
       if (fp && (fp.stagedNew || fp.mountedState === 'new_installed')) return null;
-      return { tab: 'parts', action: 'swap_fuse_3a', label: 'Fetch 3A ATC Fuse (Stage)' };
+      return { tab: 'parts', action: 'swap_fuse_3a', label: 'Grab New 3A ATC Fuse' };
     }
     case 'core_replaced':
       if (!snap.workspace.coreReplaced) {

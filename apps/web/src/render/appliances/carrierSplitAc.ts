@@ -151,7 +151,10 @@ export class CarrierSplitAcRig {
   private glbDiscHaspMats: THREE.MeshStandardMaterial[] = [];
   private glbPadlockAsset: LoadedGlbAsset | null = null;
   private glbFuseAsset: LoadedGlbAsset | null = null;
+  private glbFuseBladeNode: THREE.Object3D | null = null;
   private glbFuseBladeMat: THREE.MeshStandardMaterial | null = null;
+  private fuseGhostSocketMesh!: THREE.Mesh;
+  private fuseGhostSocketMat!: THREE.MeshStandardMaterial;
   private glbGroundLugAsset: LoadedGlbAsset | null = null;
   private glbCompAsset: LoadedGlbAsset | null = null;
   private glbCompMats: THREE.MeshStandardMaterial[] = [];
@@ -1362,6 +1365,32 @@ export class CarrierSplitAcRig {
       label: '3A Purple ATC Control Fuse (FU1)'
     });
     fuseGroup.add(fuseBody);
+
+    // Pulsing emerald Ghost Socket shown ONLY when the 3A fuse is pulled out (0 DC while fuse is seated!)
+    this.fuseGhostSocketMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x10b981,
+      emissiveIntensity: 0.9,
+      transparent: true,
+      opacity: 0.58,
+      roughness: 0.25,
+      metalness: 0.05,
+      depthWrite: false
+    });
+    this.fuseGhostSocketMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.028, 0.026, 0.014),
+      this.fuseGhostSocketMat
+    );
+    this.fuseGhostSocketMesh.name = 'FUSE_3A_GHOST_SOCKET';
+    this.fuseGhostSocketMesh.position.set(0, 0.002, 0.004);
+    this.fuseGhostSocketMesh.visible = false;
+    this.registerInteractive(this.fuseGhostSocketMesh, {
+      kind: 'fuse_ghost_socket',
+      part: 'fuse_3a',
+      label: 'Empty 3A Fuse Socket — Click to snap in new 3A fuse'
+    });
+    fuseGroup.add(this.fuseGhostSocketMesh);
+
     this.addTerminalPin(fuseGroup, [-0.02, -0.003, 0.005], 'SEC_R', 'SOCK_TERM_FUSE_IN', '24V R (Transformer Hot)', 0xdc2626, [0.007, 0.009, 0.005]);
     this.addTerminalPin(fuseGroup, [0.02, -0.003, 0.005], 'SEC_FUSE_OUT', 'SOCK_TERM_FUSE_OUT', '24V Fuse Out (to Tstat)', 0xdc2626, [0.007, 0.009, 0.005]);
     addSpadeBoot(0.155, 0.280, 0.331, 0xdc2626, 0, 0, Math.PI / 2, -1);
@@ -2179,7 +2208,11 @@ export class CarrierSplitAcRig {
       out.set(0.285, 0.455, 0.34);
       return true;
     }
-    if (key === 'fuse_3a_atc') {
+    if (key === 'fuse_3a_atc' || key === 'fuse_ghost_socket') {
+      if (this.fuseGhostSocketMesh && key === 'fuse_ghost_socket') {
+        this.fuseGhostSocketMesh.getWorldPosition(out);
+        return true;
+      }
       out.set(0.18, 0.283, 0.33);
       return true;
     }
@@ -2279,6 +2312,7 @@ export class CarrierSplitAcRig {
     else if (key === 'contactor_c25') candidates = [this.contactorBodyMat, ...this.glbContactorMats];
     else if (key === 'cap_dual_45_5') candidates = [this.capCanMat, ...this.glbCapMats];
     else if (key === 'fuse_3a_atc') candidates = [this.fuseBodyMat, this.glbFuseBladeMat];
+    else if (key === 'fuse_ghost_socket') candidates = [this.fuseGhostSocketMat];
 
     let maxIntensity = 0;
     let count = 0;
@@ -2481,6 +2515,11 @@ export class CarrierSplitAcRig {
         this.glbFuseBladeMat.emissive.set(this.highlightColorHex);
         this.glbFuseBladeMat.emissiveIntensity = pulseEmissive + 0.15 * this.highlightBrightness;
       }
+    } else if (this.highlightTargetKey === 'fuse_ghost_socket') {
+      if (this.fuseGhostSocketMat) {
+        this.fuseGhostSocketMat.emissive.set(0x22c55e);
+        this.fuseGhostSocketMat.emissiveIntensity = 1.0 + 0.85 * (0.5 + 0.5 * Math.sin(elapsed * 6.5));
+      }
     }
 
     // 3. Contactor armature pull-in & arc flash (drives both procedural & Blender PLUNGER_ARMATURE by 4.5 mm!)
@@ -2585,12 +2624,30 @@ export class CarrierSplitAcRig {
     if (pp) {
       // Mounted parts hide physically when pulled out of the unit
       const fuseRemoved = pp.fuse_3a.mountedState === 'removed';
-      if (this.glbFuseBladeMat && this.glbFuseAsset) {
+      if (this.glbFuseBladeNode) {
         this.proceduralFuseBody.visible = false;
+        this.glbFuseBladeNode.visible = !fuseRemoved;
       } else {
         this.proceduralFuseBody.visible = !fuseRemoved;
       }
-      this.fuseGroup.visible = showBayInterior && !fuseRemoved;
+      // Keep fuseGroup visible while open so the pulsing emerald Ghost Socket & terminal pins remain accessible
+      this.fuseGroup.visible = showBayInterior;
+      if (this.fuseGhostSocketMesh) {
+        const showGhost = showBayInterior && fuseRemoved;
+        this.fuseGhostSocketMesh.visible = showGhost;
+        if (showGhost) {
+          const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6.0);
+          const readyToSnap = pp.fuse_3a.stagedNew;
+          this.fuseGhostSocketMat.opacity = readyToSnap ? 0.54 + pulse * 0.30 : 0.36 + pulse * 0.24;
+          if (this.highlightTargetKey !== 'fuse_ghost_socket') {
+            this.fuseGhostSocketMat.emissive.setHex(0x10b981);
+            this.fuseGhostSocketMat.emissiveIntensity = readyToSnap ? 0.85 + pulse * 0.75 : 0.50 + pulse * 0.45;
+          }
+          this.fuseGhostSocketMesh.userData.label = readyToSnap
+            ? 'Empty 3A Fuse Socket — Click to snap new 3A fuse in'
+            : 'Empty 3A Fuse Socket — Grab new 3A fuse from Tablet [T] → Van Parts';
+        }
+      }
 
       const capRemoved = pp.cap_dual.mountedState === 'removed';
       this.capGroup.visible = showBayInterior && !capRemoved;
@@ -2601,16 +2658,15 @@ export class CarrierSplitAcRig {
       const fanRemoved = pp.fan_motor.mountedState === 'removed';
       this.fanBladePivot.visible = !fanRemoved;
 
-      // Lazy single-mesh 3D Staging Holder (0 DC idle, +1 DC only when a replacement part is staged!)
-      const stagedPart: SwappablePartKey | null = pp.fuse_3a.stagedNew
-        ? 'fuse_3a'
-        : pp.cap_dual.stagedNew
-          ? 'cap_dual'
-          : pp.contactor.stagedNew
-            ? 'contactor'
-            : pp.fan_motor.stagedNew
-              ? 'fan_motor'
-              : null;
+      // Lazy single-mesh 3D Staging Holder (0 DC idle, +1 DC only when cap/contactor/fan is staged!)
+      // NOTE: fuse_3a uses the "Part in Hand" HUD chip + pulsing green Ghost Socket instead of a loose box.
+      const stagedPart: SwappablePartKey | null = pp.cap_dual.stagedNew
+        ? 'cap_dual'
+        : pp.contactor.stagedNew
+          ? 'contactor'
+          : pp.fan_motor.stagedNew
+            ? 'fan_motor'
+            : null;
       this.activeStagedPart = stagedPart;
       const stageKey = stagedPart ?? 'none';
       if (stageKey !== this.lastStagingKey) {
@@ -2641,11 +2697,7 @@ export class CarrierSplitAcRig {
             // Rubber-lined magnetic staging tray perched visibly beside open electrical bay
             addS(new THREE.BoxGeometry(0.095, 0.014, 0.085), 0x1e293b, 0.435, 0.435, 0.44);
             addS(new THREE.BoxGeometry(0.095, 0.006, 0.085), 0x0284c7, 0.435, 0.444, 0.44);
-            if (stagedPart === 'fuse_3a') {
-              addS(new THREE.BoxGeometry(0.022, 0.022, 0.007), 0x9333ea, 0.435, 0.468, 0.447);
-              addS(new THREE.BoxGeometry(0.005, 0.014, 0.004), 0xe2e8f0, 0.428, 0.453, 0.447);
-              addS(new THREE.BoxGeometry(0.005, 0.014, 0.004), 0xe2e8f0, 0.442, 0.453, 0.447);
-            } else if (stagedPart === 'cap_dual') {
+            if (stagedPart === 'cap_dual') {
               addS(new THREE.CylinderGeometry(0.031, 0.031, 0.106, 18), 0xdbe2ea, 0.435, 0.50, 0.44);
               addS(new THREE.CylinderGeometry(0.030, 0.031, 0.006, 18), 0x0284c7, 0.435, 0.554, 0.44);
             } else if (stagedPart === 'contactor') {
@@ -3215,6 +3267,7 @@ export class CarrierSplitAcRig {
           }
         });
         this.fuseGroup.add(bladeNode);
+        this.glbFuseBladeNode = bladeNode;
       }
       if (bodyNode) {
         const w = new THREE.Group();
@@ -3637,6 +3690,8 @@ export class CarrierSplitAcRig {
     this.glbDiscAsset = null;
     this.glbPadlockAsset = null;
     this.glbFuseAsset = null;
+    this.glbFuseBladeNode = null;
+    this.glbFuseBladeMat = null;
     this.glbGroundLugAsset = null;
     this.glbCompAsset = null;
     this.glbValvesAsset = null;

@@ -2,6 +2,32 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.2] - 2026-12-26
+
+### Added
+- **Hold Right-Click 3× Magnify (`sceneManager.ts`, `App.tsx`, `SettingsModal.tsx`, `styles.css`)**:
+  - Desktop Precision Work Mode now smoothly engages the 3× magnifying loupe on **Hold Right Mouse Button (`button === 2`)**, cancels canvas `contextmenu`, stops active camera lerp on engage (`transitioningCam = false`), and cleanly releases on `pointerup`, `pointercancel`, mouse-release outside canvas, or `window.blur`.
+  - Unbound `OrbitControls.mouseButtons.RIGHT` and moved camera panning to **Middle-Click (`MIDDLE: PAN`)** / **`Shift + Left-Drag`**. Preserved mobile/touch long-press magnification (`pointerType === 'touch' | 'pen'`). Updated Work Mode hint pill and `Settings → Controls`.
+- **3-Step OB-02 Fuse Swap UX (`carrierSplitAc.ts`, `sceneManager.ts`, `simEngine.ts`, `App.tsx`, `ServiceTabletModal.tsx`, `onboardingTickets.ts`, `tutorialGuidance.ts`)**:
+  - Removed the loose 3D replacement fuse staging box beside the control panel and replaced it with a **"Part in Hand"** HUD chip (`.part-in-hand-pill`, `Holding: New 3A Fuse — Click glowing socket to install`).
+  - Added an interactive pulsing emerald **Ghost Socket** (`FUSE_3A_GHOST_SOCKET`, `0 DC` while seated / `+1 DC` only while empty) revealed after pulling the blown 3A fuse; clicking the glowing socket snaps the new 3A fuse in with click SFX (`switch_on`) and clears the hover pill immediately.
+  - Updated `OB-02` coach instructions, Van Parts label (`Grab New 3A ATC Fuse`), and `tutorialGuidance.test.ts` (5/5 PASS) to match the exact 1-2-3 flow.
+- **Visual Roadmap & Features Tab (`apps/web/src/data/roadmapData.ts`, `PatchNotesModal.tsx`, `styles.css`)**:
+  - Added a pure React/CSS **`Roadmap & Features`** tab alongside `Patch Notes` displaying a horizontal 5-stage bar (`Prototype` → `Vertical Slice` → `Production` [CURRENT] → `Beta` → `Release`), status counts (`19 Live`, `2 In Progress`, `6 Planned`), and categorized feature cards (`Appliances`, `Physics & Diagnostics`, `Environments & Seasons`, `Career & Progression`, `Polish & Optimization`) with zero horizontal overflow at `1280×800` and `390×844`.
+
+### Fixed
+- **Flush `Box3` Yard Fences & Non-Clipping Ground Layers (`yardLayout.ts`, `layoutAudit.test.ts`)**:
+  - Replaced hardcoded fence segment spacing with dynamic `THREE.Box3` measurement of `yard_fence_panel.glb` (`buildFenceRunPlacements`) extending runs by `panelDepth` so adjacent segments and 90° corners interlock flush with zero air gaps across `OB-01`–`OB-04` and all 4 procedural yard presets (`+0 DC` inside `YardStatic_Matte`).
+  - Eliminated redundant overlapping `Yard_Lawn_Grass`, separated `Pea_Gravel_Bed` (`-0.018`), `Landscape_Edging` (`-0.012`), `Pea_Pebble_*` (`-0.010`), `Concrete_Pad` (`-0.006`), and repositioned `Concrete_Apron` (`-0.002`, footprint `[-1.06..-0.14] × [0.545..1.06]`) onto strictly monotonic elevations (`>= 2 mm` gap), filtered pebble triangles overlapping either slab, and offset shrub `River_Stone_B` slightly (`+4 mm` Y, `+12 mm` Z). Added continuity and ground-layer separation assertions (`layoutAudit.test.ts` 7/7 PASS).
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **9/9** Vitest files, **95/95** tests PASS (`3.05s`).
+- `npm run build`: clean Vite production build (`461.82 kB` gzipped JS, `13.04 kB` gzipped CSS, `242.52 kB` worker).
+- `npm run validate:assets`: **33/33** GLBs PASS (`0` Khronos errors, `0` embedded images).
+- `npm run test:e2e`: **22/22** Playwright E2E tests PASS (Tests 1–21 incl. `Test 21` flat leak plateau `B_geom=75/B_tex=22 → 76/22`, plus new `Test 22` `9.3s` verifying Hold-RMB magnify, OB-02 Ghost Socket swap, `<= 45 DC` / `0` fallbacks, and Roadmap tab overflow check at `1280×800` & `390×844`).
+- Live Chromium `dist/` inspection (`0/0` console/page errors, `24 DC` `open_patio`, `37–38 DC` OB-02 bay, `0` GLB fallbacks): verified `Roadmap & Features` at `1280×800` & `390×844`, ground pad/apron/stone seams, OB-02 Ghost Socket + `Part in Hand` chip, Hold-RMB 3× Magnify, and post-snap `23.9 V` installed 3A fuse.
+
 ## [0.11.1] - 2026-12-26
 
 ### Added

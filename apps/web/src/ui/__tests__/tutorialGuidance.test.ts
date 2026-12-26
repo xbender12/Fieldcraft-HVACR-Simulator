@@ -196,6 +196,69 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
     expect(PITCO_SG14_DEF.cameraPresets.gas_valve).toBeDefined();
   });
 
+  it('guides OB-02 3A fuse swap through Pull -> Grab New Fuse -> Glowing Ghost Socket', () => {
+    expect(resolveTargetCamPreset('fuse_ghost_socket')).toBe('electrical');
+    expect(getMicroTargetLabel('fuse_3a_atc', null)).toBe('Click to pull blown 3A fuse');
+    expect(getMicroTargetLabel('fuse_ghost_socket', null)).toBe('3A Fuse Socket — Click to Snap In');
+
+    const ob2 = makeInitialSnap(ONBOARDING_TICKETS[1]);
+    const baseDone = ['elec_panel_removed', 'schematic_opened', 'probed_coil'];
+
+    // Step 1: pull blown 3A fuse
+    const step1: SimSnapshot = {
+      ...ob2,
+      completedOnboardingSteps: baseDone,
+      workspace: {
+        ...ob2.workspace,
+        bagPlaced: true,
+        elecPanelRemoved: true,
+        physicalParts: {
+          ...ob2.workspace.physicalParts,
+          fuse_3a: { ...ob2.workspace.physicalParts.fuse_3a, mountedState: 'original', stagedNew: false }
+        }
+      }
+    };
+    const obj1 = getActiveObjective(step1, 'red');
+    expect(obj1?.highlightTargetId).toBe('fuse_3a_atc');
+    expect(obj1?.microLabel).toBe('Click to pull blown 3A fuse');
+
+    // Step 2: blown fuse removed -> grab new 3A fuse from Van Parts
+    const step2: SimSnapshot = {
+      ...step1,
+      workspace: {
+        ...step1.workspace,
+        physicalParts: {
+          ...step1.workspace.physicalParts,
+          fuse_3a: { ...step1.workspace.physicalParts.fuse_3a, mountedState: 'removed', stagedNew: false }
+        }
+      }
+    };
+    const obj2 = getActiveObjective(step2, 'red');
+    expect(obj2?.highlightTargetId).toBe('tablet');
+    expect(getTabletTutorialTarget(step2)).toEqual({
+      tab: 'parts',
+      action: 'swap_fuse_3a',
+      label: 'Grab New 3A ATC Fuse'
+    });
+
+    // Step 3: new fuse in hand -> click glowing green ghost socket to snap in
+    const step3: SimSnapshot = {
+      ...step1,
+      workspace: {
+        ...step1.workspace,
+        physicalParts: {
+          ...step1.workspace.physicalParts,
+          fuse_3a: { ...step1.workspace.physicalParts.fuse_3a, mountedState: 'removed', stagedNew: true }
+        }
+      }
+    };
+    const obj3 = getActiveObjective(step3, 'red');
+    expect(obj3?.highlightTargetId).toBe('fuse_ghost_socket');
+    expect(obj3?.microLabel).toBe('3A Fuse Socket — Click to Snap In');
+    expect(obj3?.targetCamPreset).toBe('electrical');
+    expect(obj3?.substepCallout).toContain('Holding: New 3A Fuse');
+  });
+
   it('maps every Carrier AC and Pitco SG14 fault ID to a valid Tablet Parts target', () => {
     const carrierBase = makeInitialSnap(ONBOARDING_TICKETS[1]);
     const cleanParts = Object.fromEntries(

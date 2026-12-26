@@ -590,15 +590,15 @@ export function ServiceTabletModal({
               <div class="card">
                 <h4>Hands-On Electrical &amp; Motor Parts (3D Staging Holder)</h4>
                 <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px', lineHeight: 1.4 }}>
-                  Fetching a part places the fresh replacement in the <b>3D Staging Holder</b> beside the unit. Snap a wiring photo <b>[P]</b> first, pull leads &amp; mounting screws, swap parts physically, and land wires accurately!
+                  Small parts like the <b>3A ATC Fuse</b> go straight into your hand (click the glowing empty socket to snap in). Larger parts (capacitor, contactor, fan motor) stage beside the unit — snap a wiring photo <b>[P]</b> first!
                 </p>
                 <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))' }}>
                   {(
                     [
-                      { key: 'fuse_3a', action: 'swap_fuse_3a', label: 'Fetch 3A ATC Fuse (Stage)' },
-                      { key: 'cap_dual', action: 'swap_cap_dual', label: 'Fetch 45/5 µF Cap (Stage)' },
-                      { key: 'contactor', action: 'swap_contactor', label: 'Fetch C25 Contactor (Stage)' },
-                      { key: 'fan_motor', action: null, label: 'Fetch PSC Fan Motor (Stage)' }
+                      { key: 'fuse_3a', action: 'swap_fuse_3a', label: 'Grab New 3A ATC Fuse', activeSuffix: ' • In Hand ✓' },
+                      { key: 'cap_dual', action: 'swap_cap_dual', label: 'Fetch 45/5 µF Cap (Stage)', activeSuffix: ' • Staged ✓' },
+                      { key: 'contactor', action: 'swap_contactor', label: 'Fetch C25 Contactor (Stage)', activeSuffix: ' • Staged ✓' },
+                      { key: 'fan_motor', action: null, label: 'Fetch PSC Fan Motor (Stage)', activeSuffix: ' • Staged ✓' }
                     ] as const
                   ).map((item) => {
                     const pp = snapshot.workspace.physicalParts?.[item.key];
@@ -616,7 +616,7 @@ export function ServiceTabletModal({
                         }}
                       >
                         {item.label}
-                        {staged ? ' • Staged ✓' : installed ? ' • Installed ✓' : ''}
+                        {staged ? item.activeSuffix : installed ? ' • Installed ✓' : ''}
                         {isTut && clickHereBadge}
                       </button>
                     );

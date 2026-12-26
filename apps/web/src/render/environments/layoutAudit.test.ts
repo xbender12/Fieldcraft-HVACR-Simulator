@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import type { Season, TimeOfDay, WeatherMood } from '@hvac/schema';
 import { CARRIER_24SCA536_DEF, PITCO_SG14_DEF } from '@hvac/catalog';
 import {
+  buildFenceRunPlacements,
   CARRIER_PROTECTED_ZONES,
   validateLayoutClearance,
+  YARD_GROUND_LAYERS,
   YARD_LAYOUT_SPECS
 } from './yardLayout.js';
 import {
@@ -280,5 +282,51 @@ describe('Yard & Kitchen Layout Clearance & Sightline Audit', () => {
     expect(Object.values(PITCO_SOCKETS.parts)).toHaveLength(6);
     expect(Object.values(PITCO_SOCKETS.terminals)).toHaveLength(9);
     expect(Object.values(YARD_ANCHORS)).toHaveLength(4);
+  });
+
+  it('generates zero-gap fence runs and non-overlapping monotonic ground layers across all 4 yard presets', () => {
+    const dims = { width: 2.408, depth: 0.108 };
+
+    for (const spec of Object.values(YARD_LAYOUT_SPECS)) {
+      const placed = buildFenceRunPlacements(spec.fenceRuns, dims, -0.028);
+      expect(placed.length, `${spec.preset} should generate fence panels`).toBeGreaterThan(0);
+
+      for (const run of spec.fenceRuns) {
+        const segs = placed.filter((p) => p.id.startsWith(`${run.id}_`));
+        expect(segs.length).toBeGreaterThan(0);
+
+        const dx = run.end[0] - run.start[0];
+        const dz = run.end[1] - run.start[1];
+        const rawLen = Math.hypot(dx, dz);
+        const dirX = dx / rawLen;
+        const dirZ = dz / rawLen;
+        const expectedTotal = rawLen + dims.depth;
+
+        let prevEndProj = -dims.depth * 0.5;
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          const segWidth = dims.width * (s.scale?.[0] ?? 1);
+          const centerProj = (s.position[0] - run.start[0]) * dirX + (s.position[2] - run.start[1]) * dirZ;
+          const segStart = centerProj - segWidth * 0.5;
+          const segEnd = centerProj + segWidth * 0.5;
+          // Adjacent segments must meet flush (0 air gap)
+          expect(Math.abs(segStart - prevEndProj), `${spec.preset} ${s.id} seam gap`).toBeLessThan(1e-5);
+          prevEndProj = segEnd;
+        }
+        expect(Math.abs(prevEndProj - (expectedTotal - dims.depth * 0.5))).toBeLessThan(1e-5);
+      }
+    }
+
+    // Ground layer elevations must stay strictly monotonic with >= 2 mm separation
+    const y = YARD_GROUND_LAYERS;
+    expect(y.gravelBedTopY - y.lawnTopY).toBeGreaterThanOrEqual(0.002);
+    expect(y.edgingTopY - y.gravelBedTopY).toBeGreaterThanOrEqual(0.002);
+    expect(y.pebbleTopY - y.edgingTopY).toBeGreaterThanOrEqual(0.002);
+    expect(y.padSkirtTopY - y.pebbleTopY).toBeGreaterThanOrEqual(0.002);
+    expect(y.apronTopY - y.padSkirtTopY).toBeGreaterThanOrEqual(0.002);
+    expect(y.apronTopY).toBeLessThan(0);
+
+    // Concrete apron footprint must stay strictly separated from Carrier pad skirt (no overlap/clipping)
+    expect(y.apronFootprint.minZ).toBeGreaterThan(y.padExclusionBox.maxZ);
   });
 });

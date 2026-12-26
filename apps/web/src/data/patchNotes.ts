@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.1';
+export const APP_VERSION = '0.11.2';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.2',
+    date: '2026-12-26',
+    badge: 'CONTROLS, UX & ROADMAP',
+    title: 'Hold-RMB 3× Magnify, Ghost-Socket Fuse Swap, Flush Yard Seams & Roadmap Tab',
+    summary:
+      'Refines desktop precision controls with instant Hold Right-Click 3× magnification, replaces the loose 3D fuse staging box with an intuitive 3-step Click-to-Pull → Part-in-Hand → Click-to-Snap green Ghost Socket flow in OB-02, snaps modular yard fences and ground slabs/pebbles flush with zero gaps or clipping, and adds a visual Roadmap & Features tab inside Patch Notes.',
+    highlights: [
+      { tag: 'NEW', text: 'Hold Right Mouse Button (RMB) in Precision Work Mode to smoothly engage the 3× magnifying loupe (cancels context menu, releases safely on pointerup/pointercancel/window blur). Moved camera pan to Middle-Click / Shift+Left-Drag while keeping mobile touch long-press intact.' },
+      { tag: 'EDU', text: 'Rebuilt OB-02 3A ATC Fuse swap into a crisp 3-step flow: pull blown fuse to reveal a pulsing green Ghost Socket → Grab New 3A Fuse from Van Parts ("Holding: New 3A Fuse — Click glowing socket to install" HUD chip, zero loose staging box) → click glowing socket to snap in with click SFX.' },
+      { tag: '3D', text: 'Dynamically measured yard_fence_panel.glb via THREE.Box3 so adjacent segments and 90° corners interlock flush with zero gaps across OB-01–04 and all 4 procedural yard layouts; separated ground lawn, gravel bed, edging, pebbles, pad skirt, concrete apron, and shrub river stones onto strictly monotonic elevations with pebble overlap culling (zero z-fighting or stone clipping).' },
+      { tag: 'NEW', text: 'Added a visual Roadmap & Features tab inside Patch Notes featuring the 5-stage development bar (highlighting Production) and categorized Live / In Progress / Planned feature list across Appliances, Physics & Diagnostics, Environments & Seasons, Career & Progression, and Polish & Optimization.' }
+    ]
+  },
   {
     version: '0.11.1',
     date: '2026-12-26',

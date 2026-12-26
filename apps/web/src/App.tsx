@@ -833,6 +833,13 @@ export function App() {
             }
           } else if (data.kind === 'staged_part' && typeof data.part === 'string') {
             send({ type: 'INSTALL_STAGED_PART', part: data.part as SwappablePartKey });
+          } else if (data.kind === 'fuse_ghost_socket') {
+            if (cur.workspace.physicalParts?.fuse_3a?.stagedNew) {
+              send({ type: 'INSTALL_STAGED_PART', part: 'fuse_3a' });
+              audioRef.current?.playCue('switch_on');
+            } else {
+              flashToast('Grab a new 3A ATC fuse from Tablet [T] → Van Parts first, then click the glowing socket to snap it in.');
+            }
           } else if (data.kind === 'mount_screw' && typeof data.part === 'string' && typeof data.screwId === 'string') {
             if (!cur.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
             if (cur.workspace.activeToolId && !cur.workspace.activeToolId.startsWith('driver_')) {
@@ -1652,7 +1659,7 @@ export function App() {
 
                 {controlState.mode === 'work' && !showTablet && !showSchematic && !showSettings && !invoice && (
                   <div class="mode-hint-pill work-hint">
-                    PRECISION WORK • WASD Pan • Drag/MMB Rotate • Scroll Zoom • [Q / Tab] Walk
+                    PRECISION WORK • Drag Orbit • MMB / Shift+Drag Pan • Hold Right-Click Magnify • WASD • [Q / Tab] Walk
                   </div>
                 )}
 
@@ -1787,6 +1794,23 @@ export function App() {
         </div>
       )}
 
+      {/* PART IN HAND HUD CHIP (3A ATC Fuse — replaces loose 3D staging box) */}
+      {screen === 'play' &&
+        snapshot?.workspace.physicalParts?.fuse_3a?.stagedNew &&
+        !showTablet &&
+        !showSchematic &&
+        !showSettings &&
+        !invoice && (
+          <div class="part-in-hand-pill" role="status" data-testid="part-in-hand-chip">
+            <span class="part-in-hand-dot" aria-hidden="true" />
+            <span>
+              {snapshot.workspace.physicalParts.fuse_3a.mountedState === 'removed'
+                ? 'Holding: New 3A Fuse — Click glowing socket to install'
+                : 'Holding: New 3A Fuse — Click blown 3A fuse to pull it out first'}
+            </span>
+          </div>
+        )}
+
       {/* HELD WIRE INDICATOR */}
       {screen === 'play' && snapshot?.workspace.heldWireId && !showTablet && !showSchematic && !showSettings && (
         <div class="held-wire-pill" role="status">
@@ -1907,11 +1931,10 @@ export function App() {
         </div>
       )}
 
-      {/* TOUCH-FIRST 3× MAGNIFYING LOUPE (reusable 256×256 WebGLRenderTarget, hidden & zero GPU cost when idle) */}
+      {/* 3× MAGNIFYING LOUPE (Hold Right-Click on desktop, long-press on touch; zero GPU cost when idle) */}
       <div
-        class="loupe-ring"
+        class={`loupe-ring ${screen === 'play' && loupeState.active ? 'active' : ''}`.trim()}
         style={{
-          display: screen === 'play' && loupeState.active ? 'block' : 'none',
           left: `${Math.max(72, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1280) - 72, loupeState.x))}px`,
           top: `${Math.max(72, Math.min((typeof window !== 'undefined' ? window.innerHeight : 800) - 72, loupeState.y - 72))}px`
         }}
