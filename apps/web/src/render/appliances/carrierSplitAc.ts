@@ -18,6 +18,7 @@ import {
   applyVariationToStaticBackdrop,
   type StaticBackdropColorRange
 } from '../jobsiteVariation.js';
+import { disposeObjectSubtree } from '../disposal.js';
 
 /** Maps °F to FLIR Ironbow RGB color for authentic thermal camera vision */
 function tempFToIronbow(tempF: number, minF = 70, maxF = 185): THREE.Color {
@@ -2956,18 +2957,78 @@ export class CarrierSplitAcRig {
       valvesAsset,
       shellAsset
     ] = await Promise.all([
-      registry.getSharedGlb('eaton_c25_contactor', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
-      registry.getSharedGlb('dual_run_cap_45_5', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
-      registry.getSharedGlb('nema3r_disconnect_60a', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
+      registry.getSharedGlb('eaton_c25_contactor', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: [
+          'SOCK_TERM_CON1_L1',
+          'SOCK_TERM_CON1_L2',
+          'SOCK_TERM_CON1_T1',
+          'SOCK_TERM_CON1_T2',
+          'SOCK_TERM_CON1_COIL_A',
+          'SOCK_TERM_CON1_COIL_B'
+        ]
+      }),
+      registry.getSharedGlb('dual_run_cap_45_5', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: ['SOCK_TERM_CAP1_C', 'SOCK_TERM_CAP1_HERM', 'SOCK_TERM_CAP1_FAN']
+      }),
+      registry.getSharedGlb('nema3r_disconnect_60a', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: [
+          'SOCK_PART_LOTO_HASP',
+          'SOCK_TERM_DISC_LINE_L1',
+          'SOCK_TERM_DISC_LINE_L2',
+          'SOCK_TERM_DISC_LOAD_L1',
+          'SOCK_TERM_DISC_LOAD_L2'
+        ]
+      }),
       registry.getSharedGlb('loto_padlock'),
-      registry.getSharedGlb('atc_fuse_holder', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
+      registry.getSharedGlb('atc_fuse_holder', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: ['SOCK_TERM_FUSE_IN', 'SOCK_TERM_FUSE_OUT']
+      }),
       registry.getInstancedGeometry('hex_screw_5_16', false),
       registry.getInstancedGeometry('spade_boot_250', true),
       registry.getInstancedGeometry('wing_wire_nut', true),
-      registry.getSharedGlb('ground_lug', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
-      registry.getSharedGlb('copeland_scroll_comp', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
-      registry.getSharedGlb('service_valves_drier', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors }),
-      registry.getSharedGlb('carrier_24sca536_shell', { applianceDef: CARRIER_24SCA536_DEF, socketAnchors: this.socketAnchors })
+      registry.getSharedGlb('ground_lug', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: ['SOCK_TERM_GND']
+      }),
+      registry.getSharedGlb('copeland_scroll_comp', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: ['SOCK_TERM_COMP1_C', 'SOCK_TERM_COMP1_S', 'SOCK_TERM_COMP1_R']
+      }),
+      registry.getSharedGlb('service_valves_drier', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: ['SOCK_PORT_SUC_SAE14', 'SOCK_PORT_LIQ_SAE14']
+      }),
+      registry.getSharedGlb('carrier_24sca536_shell', {
+        applianceDef: CARRIER_24SCA536_DEF,
+        socketAnchors: this.socketAnchors,
+        requiredSockets: [
+          'SOCK_PART_PANEL_ELEC',
+          'SOCK_PART_PANEL_TOP',
+          'SOCK_PART_CON1',
+          'SOCK_PART_CAP1',
+          'SOCK_PART_COMP1',
+          'SOCK_PART_FUSE1',
+          'SOCK_SCREW_PANEL_ELEC_1',
+          'SOCK_SCREW_PANEL_ELEC_2',
+          'SOCK_SCREW_PANEL_ELEC_3',
+          'SOCK_SCREW_PANEL_ELEC_4',
+          'SOCK_SCREW_TOP_1',
+          'SOCK_SCREW_TOP_2',
+          'SOCK_SCREW_TOP_3',
+          'SOCK_SCREW_TOP_4'
+        ]
+      })
     ]);
 
     // 1. Eaton C25CNB130T Contactor (2-bucket Metal copper/brass/DIN vs Matte phenolic + PLUNGER_ARMATURE)
@@ -3547,7 +3608,26 @@ export class CarrierSplitAcRig {
     }
   }
 
-  public dispose(): void {
+  public dispose(protectedTextures?: Set<THREE.Texture>): void {
+    // Collect any shared micro-maps before freeing actor materials so shared resources stay intact
+    const protectedTex = new Set<THREE.Texture>(protectedTextures ?? []);
+    for (const m of this.brushedMetalMats) {
+      if (m.roughnessMap) protectedTex.add(m.roughnessMap);
+      m.roughnessMap = null;
+    }
+    for (const m of this.paintedSteelMats) {
+      if (m.roughnessMap) protectedTex.add(m.roughnessMap);
+      m.roughnessMap = null;
+    }
+    if (this.concretePadMat) {
+      if (this.concretePadMat.roughnessMap) protectedTex.add(this.concretePadMat.roughnessMap);
+      this.concretePadMat.roughnessMap = null;
+    }
+    if (this.contactShadowMat) {
+      if (this.contactShadowMat.map) protectedTex.add(this.contactShadowMat.map);
+      this.contactShadowMat.map = null;
+    }
+
     this.textures.dispose();
     this.vanDoorTex?.dispose();
     for (const a of this.glbAssets) a.dispose();
@@ -3585,27 +3665,6 @@ export class CarrierSplitAcRig {
     if (this.seatedWiresMesh) this.seatedWiresMesh.geometry.dispose();
     this.stagingMat.dispose();
     if (this.stagingMesh) this.stagingMesh.geometry.dispose();
-    // Detach shared micro-maps before disposing actor materials
-    for (const m of this.brushedMetalMats) m.roughnessMap = null;
-    for (const m of this.paintedSteelMats) m.roughnessMap = null;
-    if (this.concretePadMat) this.concretePadMat.roughnessMap = null;
-    if (this.contactShadowMat) this.contactShadowMat.map = null;
-    const seenGeo = new Set<THREE.BufferGeometry>();
-    const seenMat = new Set<THREE.Material>();
-    this.root.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-        if (!seenGeo.has(obj.geometry)) {
-          seenGeo.add(obj.geometry);
-          obj.geometry.dispose();
-        }
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) {
-          if (!seenMat.has(m)) {
-            seenMat.add(m);
-            m.dispose();
-          }
-        }
-      }
-    });
+    disposeObjectSubtree(this.root, { textures: protectedTex });
   }
 }

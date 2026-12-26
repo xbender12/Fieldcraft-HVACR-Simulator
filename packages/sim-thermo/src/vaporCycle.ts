@@ -120,7 +120,7 @@ function approach(current: number, target: number, dtSec: number, tauSec: number
 }
 
 export function stepVaporCycle(state: VaporCycleState, input: VaporCycleStepInput): ThermoSnapshot {
-  const dt = Math.max(0, Math.min(20, input.dtSec));
+  const dt = Number.isFinite(input.dtSec) ? Math.max(0, Math.min(20, input.dtSec)) : 0;
   const { refrigerant, ambientTempF, elevationFt, factoryChargeOz } = state;
 
   // Recovery / Vacuum simulation when compressor is OFF

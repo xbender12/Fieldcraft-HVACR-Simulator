@@ -301,6 +301,21 @@ export class LightingAndMaterialRig {
     return this.activeConfig;
   }
 
+  /** Returns shared micro-map & PMREM textures owned by this rig so subtree disposers never free them early. */
+  public getProtectedTextures(): Set<THREE.Texture> {
+    const out = new Set<THREE.Texture>();
+    if (this.microMaps) {
+      out.add(this.microMaps.brushedMetalRoughness);
+      out.add(this.microMaps.paintedSteelRoughness);
+      out.add(this.microMaps.concreteRoughness);
+      out.add(this.microMaps.contactShadowTex);
+    }
+    if (this.pmremRT?.texture) {
+      out.add(this.pmremRT.texture);
+    }
+    return out;
+  }
+
   private ensurePmremTarget(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
     if (this.pmremRT) return this.pmremRT;
     this.pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -350,12 +365,13 @@ export class LightingAndMaterialRig {
       renderer.toneMappingExposure = sceneMode === 'menu' ? 0.98 : 0.86;
     }
 
-    // 2. Lazy-cached RoomEnvironment PMREM IBL
+    // 2. Lazy-cached RoomEnvironment PMREM IBL (dispose target when switching to IBL-off preset to keep VRAM tight)
     if (config.useIbl) {
       const rt = this.ensurePmremTarget(renderer);
       scene.environment = rt.texture;
     } else {
       scene.environment = null;
+      this.disposeIbl();
     }
 
     // 3. Key/fill light contrast tuned so aluminum/copper/brass pop against dark matte plastics & grounded siding
@@ -397,7 +413,10 @@ export class LightingAndMaterialRig {
     const sizeChanged =
       sunLight.shadow.mapSize.x !== config.shadowMapSize ||
       sunLight.shadow.mapSize.y !== config.shadowMapSize;
-    if (sizeChanged) {
+    if (!config.shadowsEnabled && sunLight.shadow.map) {
+      sunLight.shadow.map.dispose();
+      sunLight.shadow.map = null;
+    } else if (sizeChanged) {
       if (sunLight.shadow.map) {
         sunLight.shadow.map.dispose();
         sunLight.shadow.map = null;
@@ -423,10 +442,13 @@ export class LightingAndMaterialRig {
   ): void {
     if (this.disposed) return;
 
-    // Tear down stale PMREM target references before rebuilding on the new GL context
+    // Tear down stale PMREM & shadow target references before rebuilding on the new GL context
     this.disposeIbl();
     scene.environment = null;
-    sunLight.shadow.map = null;
+    if (sunLight.shadow.map) {
+      sunLight.shadow.map.dispose();
+      sunLight.shadow.map = null;
+    }
 
     if (this.microMaps) {
       this.microMaps.brushedMetalRoughness.needsUpdate = true;

@@ -10,6 +10,21 @@ export type TradeCategory =
 
 export type ApplianceKind = 'carrier_24sca536' | 'pitco_sg14';
 
+export type ApplianceSchematicType = 'ac_240v_24v' | 'dc_millivolt';
+
+export interface AppliancePluginMeta {
+  kind: ApplianceKind;
+  applianceIds: readonly string[];
+  displayName: string;
+  schematicType: ApplianceSchematicType;
+  allowedToolCategories: readonly ToolCategory[];
+  supportsManifold: boolean;
+  supportsRefrigerant: boolean;
+  supportsOutdoorEnvironment: boolean;
+  defaultWorkPreset: CameraPresetKey;
+  cameraPresets: Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>>;
+}
+
 export const PITCO_SG14_APPLIANCE_ID = 'pitco_sg14_gas_fryer';
 
 export function getApplianceKind(applianceId: string): ApplianceKind {

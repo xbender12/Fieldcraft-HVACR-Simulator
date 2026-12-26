@@ -163,6 +163,11 @@ export function SchematicModal({
                 <PitcoLadderSchematic
                   snapshot={snapshot}
                   colorblind={colorblind}
+                  guidedHints={guidedHints}
+                  highlightColor={highlightColor}
+                  nextNodeId={obj?.nextNodeId ?? null}
+                  nextNodeLead={obj?.nextNodeLead ?? null}
+                  targetNodes={obj?.targetNodes ?? null}
                   onFocusComponent={(preset) => {
                     onFocusComponent(preset);
                     onClose();
@@ -230,7 +235,9 @@ export function SchematicModal({
                         ? 'GHOST'
                         : m.mode === 'VAC_LOZ'
                           ? 'LoZ 3kΩ'
-                          : `${Math.round(e.capStoredVolts)}V CAP`}
+                          : isPitco
+                            ? `${Math.round(f?.oilTempF ?? 75)}°F OIL`
+                            : `${Math.round(e.capStoredVolts)}V CAP`}
                   </span>
                 </div>
                 <div class="mini-lcd-value">{m.displayText}</div>

@@ -50,6 +50,11 @@ function overlapsAabb(x: number, z: number, box: Aabb): boolean {
  * Drives desktop Walk Mode (`WASD` / Arrows + mouse look + `C` crouch + `Shift` brisk walk)
  * while staying cleanly decoupled from Three.js OrbitControls used in Precision Work Mode.
  */
+export interface WalkBounds {
+  x: [number, number];
+  z: [number, number];
+}
+
 export class FpsController {
   public readonly position = SPAWN_POS.clone();
   public yaw = SPAWN_YAW;
@@ -75,7 +80,17 @@ export class FpsController {
 
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-  public resetToDefaultSpawn(): void {
+  public clampToBounds(bounds?: WalkBounds | null): void {
+    const minX = bounds ? bounds.x[0] : YARD_BOUNDS.minX;
+    const maxX = bounds ? bounds.x[1] : YARD_BOUNDS.maxX;
+    const minZ = bounds ? bounds.z[0] : YARD_BOUNDS.minZ;
+    const maxZ = bounds ? bounds.z[1] : YARD_BOUNDS.maxZ;
+    this.position.x = THREE.MathUtils.clamp(this.position.x, minX, maxX);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, minZ, maxZ);
+    this.position.y = this.eyeHeight;
+  }
+
+  public resetToDefaultSpawn(bounds?: WalkBounds | null): void {
     this.position.copy(SPAWN_POS);
     this.yaw = SPAWN_YAW;
     this.pitch = SPAWN_PITCH;
@@ -83,6 +98,7 @@ export class FpsController {
     this.eyeHeight = STAND_EYE_HEIGHT;
     this.bobPhase = 0;
     this.strideAccum = 0;
+    this.clampToBounds(bounds);
     this.clearKeys();
   }
 
@@ -134,7 +150,12 @@ export class FpsController {
    * Aligns FPS pose cleanly when standing up from Precision Work Mode, optionally stepping
    * back along the horizontal camera forward axis and pushing cleanly outside all colliders.
    */
-  public setPoseFromCamera(camera: THREE.PerspectiveCamera, stepBackMeters = 0.55): void {
+  public setPoseFromCamera(
+    camera: THREE.PerspectiveCamera,
+    stepBackMeters = 0.55,
+    bounds?: WalkBounds | null,
+    isOutdoor = true
+  ): void {
     const fwd = new THREE.Vector3();
     camera.getWorldDirection(fwd);
     const flatLen = Math.hypot(fwd.x, fwd.z);
@@ -145,11 +166,12 @@ export class FpsController {
 
     const bx = flatLen > 0.001 ? (-fwd.x / flatLen) * stepBackMeters : 0;
     const bz = flatLen > 0.001 ? (-fwd.z / flatLen) * stepBackMeters : stepBackMeters;
-    this.position.x = THREE.MathUtils.clamp(camera.position.x + bx, YARD_BOUNDS.minX, YARD_BOUNDS.maxX);
-    this.position.z = THREE.MathUtils.clamp(camera.position.z + bz, YARD_BOUNDS.minZ, YARD_BOUNDS.maxZ);
+    this.position.x = camera.position.x + bx;
+    this.position.z = camera.position.z + bz;
+    this.clampToBounds(bounds);
 
-    // Push outside Carrier condenser + pad AABB cleanly
-    if (overlapsAabb(this.position.x, this.position.z, CONDENSER_AABB)) {
+    // Push outside Carrier condenser + pad AABB cleanly (outdoor only)
+    if (isOutdoor && overlapsAabb(this.position.x, this.position.z, CONDENSER_AABB)) {
       const dxLeft = Math.abs(this.position.x - CONDENSER_AABB.minX);
       const dxRight = Math.abs(CONDENSER_AABB.maxX - this.position.x);
       const dzFront = Math.abs(CONDENSER_AABB.maxZ - this.position.z);
@@ -159,24 +181,34 @@ export class FpsController {
       else this.position.x = CONDENSER_AABB.minX - 0.06;
     }
 
-    // Push outside parked Service Van side if needed
-    if (this.position.z >= 0.72 && this.position.x < -1.78) {
+    // Push outside parked Service Van side if needed (outdoor only)
+    if (isOutdoor && this.position.z >= 0.72 && this.position.x < -1.78) {
       this.position.x = -1.76;
     }
 
     this.crouched = false;
     this.eyeHeight = STAND_EYE_HEIGHT;
-    this.position.y = this.eyeHeight;
+    this.clampToBounds(bounds);
     this.applyToCamera(camera, 0);
   }
 
-  private resolveAxis(x: number, z: number, manifoldDeployed: boolean): boolean {
-    if (x < YARD_BOUNDS.minX || x > YARD_BOUNDS.maxX) return false;
-    if (z < YARD_BOUNDS.minZ || z > YARD_BOUNDS.maxZ) return false;
-    if (overlapsAabb(x, z, CONDENSER_AABB)) return false;
-    if (manifoldDeployed && overlapsAabb(x, z, SERVICE_RIG_AABB)) return false;
-    // Parked white HVAC service van along left driveway
-    if (z >= 0.72 && x < -1.78) return false;
+  private resolveAxis(
+    x: number,
+    z: number,
+    manifoldDeployed: boolean,
+    bounds?: WalkBounds | null,
+    isOutdoor = true
+  ): boolean {
+    const minX = bounds ? bounds.x[0] : YARD_BOUNDS.minX;
+    const maxX = bounds ? bounds.x[1] : YARD_BOUNDS.maxX;
+    const minZ = bounds ? bounds.z[0] : YARD_BOUNDS.minZ;
+    const maxZ = bounds ? bounds.z[1] : YARD_BOUNDS.maxZ;
+    if (x < minX || x > maxX) return false;
+    if (z < minZ || z > maxZ) return false;
+    if (isOutdoor && overlapsAabb(x, z, CONDENSER_AABB)) return false;
+    if (isOutdoor && manifoldDeployed && overlapsAabb(x, z, SERVICE_RIG_AABB)) return false;
+    // Parked white HVAC service van along left driveway (outdoor only)
+    if (isOutdoor && z >= 0.72 && x < -1.78) return false;
     return true;
   }
 
@@ -190,7 +222,9 @@ export class FpsController {
     dt: number,
     camera: THREE.PerspectiveCamera,
     manifoldDeployed: boolean,
-    onFootstep?: (surface: 'grass' | 'concrete', crouched: boolean) => void
+    onFootstep?: (surface: 'grass' | 'concrete', crouched: boolean) => void,
+    bounds?: WalkBounds | null,
+    isOutdoor = true
   ): void {
     const moveFwd = (this.keys.forward ? 1 : 0) - (this.keys.backward ? 1 : 0);
     const moveRight = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
@@ -215,11 +249,11 @@ export class FpsController {
 
       // Smooth sliding collision independently on X then Z
       const nextX = startX + dx;
-      if (this.resolveAxis(nextX, startZ, manifoldDeployed)) {
+      if (this.resolveAxis(nextX, startZ, manifoldDeployed, bounds, isOutdoor)) {
         this.position.x = nextX;
       }
       const nextZ = startZ + dz;
-      if (this.resolveAxis(this.position.x, nextZ, manifoldDeployed)) {
+      if (this.resolveAxis(this.position.x, nextZ, manifoldDeployed, bounds, isOutdoor)) {
         this.position.z = nextZ;
       }
 

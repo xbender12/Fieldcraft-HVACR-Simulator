@@ -92,6 +92,7 @@ export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey
   if (
     targetId === 'gas_knob' ||
     targetId === 'gas_supply_valve' ||
+    targetId === 'gas_valve' ||
     targetId === 'TP' ||
     targetId === 'TH_TP' ||
     targetId === 'TH'
@@ -131,6 +132,7 @@ export function getMicroTargetLabel(targetId: string | null, nextNodeLead: 'red'
   if (targetId === 'fryer_door') return 'Front Control Door';
   if (targetId === 'gas_knob') return 'Gas Valve Knob';
   if (targetId === 'gas_supply_valve') return 'Manual Gas Shutoff';
+  if (targetId === 'gas_valve') return 'Gas Valve — Press [L]';
   if (targetId === 'hi_limit_reset') return '450°F Hi-Limit Reset';
   if (targetId === 'tstat_dial') return 'Operating Tstat Dial';
   if (targetId === 'drain_handle') return 'Drain Valve Handle';
@@ -861,6 +863,7 @@ export function getActiveObjective(
         substepCallout = 'Click the glowing Big Blu Soap bottle inside your open bag (or press 4)';
       } else {
         beaconKey = 'valve_suction';
+        substepCallout = 'Click the 7/8" suction service valve to spray Big Blu soap bubbles';
       }
       break;
     case 'recovered_zero':
@@ -1281,6 +1284,9 @@ export type TabletTargetAction =
   | 'clean_spades'
   | 'replace_thermopile'
   | 'replace_operating_tstat'
+  | 'replace_pilot_orifice'
+  | 'replace_drain_switch'
+  | 'replace_gas_valve'
   | 'reset_hi_limit'
   | 'toggle_gas_supply'
   | 'toggle_fryer_door'
@@ -1308,6 +1314,10 @@ const FAULT_TO_TABLET_ACTION: Record<string, { action: TabletTargetAction; label
   pitco_corroded_spades: { action: 'clean_spades', label: 'Clean Spades' },
   pitco_weak_thermopile: { action: 'replace_thermopile', label: 'Replace Thermopile' },
   pitco_welded_tstat: { action: 'replace_operating_tstat', label: 'Replace Tstat' },
+  pitco_open_tstat: { action: 'replace_operating_tstat', label: 'Replace Tstat' },
+  pitco_clogged_pilot: { action: 'replace_pilot_orifice', label: 'Clean Pilot Orifice' },
+  pitco_open_drain_switch: { action: 'replace_drain_switch', label: 'Replace Drain Switch' },
+  pitco_failed_gas_valve: { action: 'replace_gas_valve', label: 'Replace Gas Valve' },
   pitco_tripped_hi_limit: { action: 'reset_hi_limit', label: 'Reset Hi-Limit' }
 };
 

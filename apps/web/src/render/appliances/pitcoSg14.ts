@@ -5,6 +5,7 @@ import { VerletCable } from '../verletCable.js';
 import { MicroMapSet, ResolvedGraphicsConfig } from '../graphicsPresets.js';
 import { collapseGlbNodeToTwoBucketMeshes, type LoadedGlbAsset } from '../gltfLoader.js';
 import { PITCO_ANIMATED_NODES, PITCO_SOCKETS, type ModelRegistry } from '../modelRegistry.js';
+import { disposeObjectSubtree } from '../disposal.js';
 
 /** Maps °F to FLIR Ironbow RGB color for authentic thermal camera vision */
 function tempFToIronbow(tempF: number, minF = 70, maxF = 460): THREE.Color {
@@ -691,11 +692,13 @@ export class PitcoSg14Rig {
     const [shellAsset, partsAsset] = await Promise.all([
       registry.getSharedGlb('pitco_sg14_shell', {
         socketAnchors: this.socketAnchors,
-        terminalAnchors: this.terminalAnchors
+        terminalAnchors: this.terminalAnchors,
+        requiredSockets: Object.values(PITCO_SOCKETS.parts)
       }),
       registry.getSharedGlb('pitco_sg14_parts', {
         socketAnchors: this.socketAnchors,
-        terminalAnchors: this.terminalAnchors
+        terminalAnchors: this.terminalAnchors,
+        requiredSockets: Object.values(PITCO_SOCKETS.terminals)
       })
     ]);
 
@@ -992,16 +995,41 @@ export class PitcoSg14Rig {
   }
 
   public getBeaconWorldPos(key: string, out: THREE.Vector3): boolean {
+    if (key === 'bag_ring' || key === 'bag') {
+      out.set(-0.58, 0.08, 0.72);
+      return true;
+    }
+    if (key === 'bag_body') {
+      out.set(-0.58, 0.22, 0.72);
+      return true;
+    }
+    if (key === 'tablet') {
+      out.set(-0.20, 0.09, 0.875);
+      return true;
+    }
+    if (key === 'gas_supply_valve') {
+      out.set(0.0, 0.56, -1.01);
+      return true;
+    }
+    if (key === 'drain_handle') {
+      this.drainHandlePivot.getWorldPosition(out);
+      return true;
+    }
     if (key === 'fryer_door') {
       out.set(0.0, 0.48, 0.08);
       return true;
     }
-    if (key === 'gas_knob') {
-      out.set(-0.015, 0.398, -0.14);
+    if (key === 'gas_knob' || key === 'gas_valve') {
+      this.gasKnobPivot.getWorldPosition(out);
+      out.z += 0.03;
       return true;
     }
     if (key === 'hi_limit_reset') {
-      out.set(0.070, 0.565, -0.13);
+      if (this.hiLimitBtnMesh) {
+        this.hiLimitBtnMesh.getWorldPosition(out);
+      } else {
+        out.set(0.070, 0.565, -0.13);
+      }
       return true;
     }
     if (this.terminalAnchors.has(key)) {
@@ -1020,13 +1048,37 @@ export class PitcoSg14Rig {
     }
   }
 
-  public dispose(): void {
+  public resetWorkspaceVisuals(): void {
+    this.doorAngle = 0;
+    this.knobAngle = 0;
+    this.tstatAngle = 0;
+    this.drainAngle = 0;
+    this.hiLimitPop = 0;
+    this.doorPivot.rotation.y = 0;
+    this.gasKnobPivot.rotation.z = 0;
+    this.tstatDialPivot.rotation.z = 0;
+    this.drainHandlePivot.rotation.z = 0;
+    if (this.hiLimitBtnMesh) {
+      this.hiLimitBtnMesh.position.z = this.hiLimitBaseZ;
+    }
+    this.pilotFlameMesh.visible = false;
+    this.mainBurnerFlameMesh.visible = false;
+    this.smokeInst.visible = false;
+    this.wires.forEach((c) => c.resetSpring());
+    this.lastFlir = false;
+    this.lastXray = false;
+    this.lastColorblind = false;
+  }
+
+  public dispose(protectedTextures?: Set<THREE.Texture>): void {
     this.wires.forEach((c) => c.dispose());
     this.wires.clear();
     this.glbAssets.forEach((a) => a.dispose());
     this.glbAssets = [];
-    this.geometries.forEach((g) => g.dispose());
-    this.materials.forEach((m) => m.dispose());
     this.textures.forEach((t) => t.dispose());
+    this.textures = [];
+    disposeObjectSubtree(this.root, { textures: protectedTextures });
+    this.geometries = [];
+    this.materials = [];
   }
 }

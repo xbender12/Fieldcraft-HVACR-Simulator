@@ -4,6 +4,7 @@ import { mergeVertexColoredParts, type VertexColoredPart } from '../meshBatcher.
 import { MicroMapSet, ResolvedGraphicsConfig } from '../graphicsPresets.js';
 import type { LoadedGlbAsset } from '../gltfLoader.js';
 import type { ModelRegistry } from '../modelRegistry.js';
+import { disposeObjectSubtree } from '../disposal.js';
 
 export interface Aabb3 {
   id: string;
@@ -535,15 +536,14 @@ export class KitchenLayout {
   }
 
   private disposeDynamicGlbBatch(): void {
+    disposeObjectSubtree(this.glbGroup);
     for (const mesh of this.glbDynamicMeshes) {
       this.glbGroup.remove(mesh);
       const idx = this.occluderMeshes.indexOf(mesh);
       if (idx >= 0) this.occluderMeshes.splice(idx, 1);
     }
     this.glbDynamicMeshes = [];
-    this.glbDynamicGeos.forEach((g) => g.dispose());
     this.glbDynamicGeos = [];
-    this.glbDynamicMats.forEach((m) => m.dispose());
     this.glbDynamicMats = [];
   }
 
@@ -668,6 +668,8 @@ export class KitchenLayout {
       'kitchen_prop_prep_table'
     ];
     const results = await Promise.all(keys.map((k) => registry.getSharedGlb(k)));
+    this.glbTemplates.forEach((a) => a.dispose());
+    this.glbTemplates.clear();
     keys.forEach((k, i) => {
       const asset = results[i];
       if (asset) this.glbTemplates.set(k, asset);
@@ -725,12 +727,15 @@ export class KitchenLayout {
     }
   }
 
-  public dispose(): void {
+  public dispose(protectedTextures?: Set<THREE.Texture>): void {
     this.disposeDynamicGlbBatch();
     this.glbTemplates.forEach((a) => a.dispose());
     this.glbTemplates.clear();
     this.floorTex.dispose();
-    this.persistentGeos.forEach((g) => g.dispose());
-    this.persistentMats.forEach((m) => m.dispose());
+    disposeObjectSubtree(this.root, { textures: protectedTextures });
+    this.persistentGeos = [];
+    this.persistentMats = [];
+    this.interactiveMeshes.length = 0;
+    this.occluderMeshes.length = 0;
   }
 }

@@ -42,14 +42,29 @@ function dayOfYearToMonthDay(year: number, dayOfYear: number): { month: number; 
 }
 
 /**
- * Maps a 1-indexed calendar day of year (1..366) to a meteorological/service season.
+ * Maps a 1-indexed calendar month (1..12) to a meteorological/service season.
  */
-export function seasonFromDayOfYear(dayOfYear: number): Season {
+function seasonFromMonth(month: number): Season {
+  if (month >= 3 && month <= 5) return 'spring'; // Mar .. May
+  if (month >= 6 && month <= 8) return 'summer'; // Jun .. Aug
+  if (month >= 9 && month <= 11) return 'fall'; // Sep .. Nov
+  return 'winter'; // Dec .. Feb
+}
+
+/**
+ * Maps a 1-indexed calendar day of year (1..366) to a meteorological/service season.
+ * Pass `year` so leap years (e.g. 2028) classify Feb 29 (day 60) accurately as winter.
+ */
+export function seasonFromDayOfYear(dayOfYear: number, year?: number): Season {
+  if (typeof year === 'number' && Number.isFinite(year)) {
+    const { month } = dayOfYearToMonthDay(year, dayOfYear);
+    return seasonFromMonth(month);
+  }
   const d = Math.max(1, Math.min(366, Math.floor(dayOfYear)));
-  if (d >= 60 && d <= 151) return 'spring'; // Mar 1 .. May 31
-  if (d >= 152 && d <= 243) return 'summer'; // Jun 1 .. Aug 31
-  if (d >= 244 && d <= 334) return 'fall'; // Sep 1 .. Nov 30
-  return 'winter'; // Dec 1 .. Feb 29
+  if (d >= 60 && d <= 151) return 'spring'; // Mar 1 .. May 31 (non-leap)
+  if (d >= 152 && d <= 243) return 'summer'; // Jun 1 .. Aug 31 (non-leap)
+  if (d >= 244 && d <= 334) return 'fall'; // Sep 1 .. Nov 30 (non-leap)
+  return 'winter'; // Dec 1 .. Feb 28 (non-leap)
 }
 
 /**
@@ -75,7 +90,7 @@ export function createInitialCareerCalendar(
     inGameDay: 1,
     month,
     dayOfMonth,
-    season: seasonFromDayOfYear(dayOfYear),
+    season: seasonFromMonth(month),
     dateLabel: formatCalendarDate(year, dayOfYear),
     regionId
   };
@@ -105,7 +120,7 @@ export function advanceCareerCalendar(
     inGameDay: cal.inGameDay + step,
     month,
     dayOfMonth,
-    season: seasonFromDayOfYear(dayOfYear),
+    season: seasonFromMonth(month),
     dateLabel: formatCalendarDate(year, dayOfYear)
   };
 }

@@ -174,16 +174,18 @@ const SCAFFOLD_LABEL: Record<ScaffoldLevel, string> = {
 };
 
 function getCameraPresetForStep(checkKey: string, snap: SimSnapshot): CameraPresetKey {
+  const isPitco = getApplianceKind(snap.applianceId) === 'pitco_sg14';
   switch (checkKey) {
     case 'bag_placed':
     case 'driver_equipped':
       return 'bag';
     case 'elec_panel_removed':
     case 'panel_reinstalled':
-    case 'schematic_opened':
     case 'fuse_replaced':
-    case 'wiring_photo_snapped':
       return 'electrical';
+    case 'schematic_opened':
+    case 'wiring_photo_snapped':
+      return isPitco ? 'control_bay' : 'electrical';
     case 'disc_off_loto':
     case 'lab_disc_off':
       return 'disconnect';

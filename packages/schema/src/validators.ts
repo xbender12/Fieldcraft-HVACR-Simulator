@@ -27,6 +27,8 @@ export const WireColorSchema = z.enum([
 
 export const ApplianceKindSchema = z.enum(['carrier_24sca536', 'pitco_sg14']);
 
+export const ApplianceSchematicTypeSchema = z.enum(['ac_240v_24v', 'dc_millivolt']);
+
 export const PitcoGasKnobStateSchema = z.enum(['OFF', 'PILOT', 'ON']);
 
 export const SeasonSchema = z.enum(['spring', 'summer', 'fall', 'winter']);

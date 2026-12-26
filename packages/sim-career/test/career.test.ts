@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CareerCalendarStateSchema,
+  CareerProfile,
   PITCO_SG14_APPLIANCE_ID,
   ScenarioEnvironmentConfigSchema
 } from '@hvac/schema';
@@ -20,6 +21,7 @@ import {
   generateScenarioEnvironment,
   getClimateRegionProfile,
   getDailySeedForDate,
+  hydrateLegacyCareerProfile,
   KITCHEN_LAYOUT_PRESETS,
   purchaseTool,
   reviewFsrsCard,
@@ -620,5 +622,225 @@ describe('Climate Profiles, Calendar Progression & Deterministic Scenario Seed E
 
     expect(yardPresetsSeen).toEqual(new Set(YARD_LAYOUT_PRESETS));
     expect(kitchenPresetsSeen).toEqual(new Set(KITCHEN_LAYOUT_PRESETS));
+  });
+});
+
+describe('Legacy Career Profile Hydration & Migration', () => {
+  const sampleTools = [
+    { id: 'bag_canvas_tote', name: 'Tote', brand: 'Gen', tier: 'baseline' as const, category: 'bag' as const, priceUsd: 0, zeroLockoutBaselineId: 'bag_canvas_tote', speedMultiplier: 1, summary: 's', capabilities: {} },
+    { id: 'meter_klein_mm325', name: 'Klein MM325', brand: 'Klein', tier: 'baseline' as const, category: 'meter' as const, priceUsd: 0, zeroLockoutBaselineId: 'meter_klein_mm325', speedMultiplier: 1, summary: 's', capabilities: {} },
+    { id: 'meter_fluke_117', name: 'Fluke 117', brand: 'Fluke', tier: 'pro' as const, category: 'meter' as const, priceUsd: 249, zeroLockoutBaselineId: 'meter_klein_mm325', speedMultiplier: 1.4, summary: 's', capabilities: {} },
+    { id: 'driver_manual_5_16', name: 'Manual Driver', brand: 'Klein', tier: 'baseline' as const, category: 'driver' as const, priceUsd: 0, zeroLockoutBaselineId: 'driver_manual_5_16', speedMultiplier: 1, summary: 's', capabilities: {} },
+    { id: 'leak_big_blu', name: 'Big Blu', brand: 'RefTech', tier: 'baseline' as const, category: 'leak_detector' as const, priceUsd: 0, zeroLockoutBaselineId: 'leak_big_blu', speedMultiplier: 1, summary: 's', capabilities: {} }
+  ];
+
+  it('migrates a pre-v0.10 legacy profile preserving progression while backfilling calendar, Pitco SKUs, and baseline tools', () => {
+    const legacyRaw = {
+      techName: 'Veteran Tech',
+      level: 7,
+      xp: 1620,
+      rank: 'Field Technician' as const,
+      cashUsd: 845,
+      trustScore: 93,
+      inGameDay: 14,
+      completedTicketIds: ['OB-01', 'OB-02', 'OB-03', 'OB-04'],
+      onboardingComplete: true,
+      ownedToolIds: ['meter_fluke_117'],
+      equippedToolsByCategory: { meter: 'meter_fluke_117' },
+      vanStock: [
+        { partSku: 'cap_dual_45_5', name: '45/5 Cap', costUsd: 18, quantity: 0 },
+        { partSku: 'contactor_1p_30a', name: 'Contactor', costUsd: 22, quantity: 7 }
+      ],
+      dailyCompletedDates: ['2026-12-20'],
+      fsrsCards: {
+        q1: { difficulty: 4.5, stabilityDays: 12, lastReviewedIso: '2026-12-20T00:00:00Z', reps: 3, lapses: 0 }
+      }
+    };
+
+    const migrated = hydrateLegacyCareerProfile(legacyRaw, sampleTools);
+
+    // Preserves all progression fields
+    expect(migrated.techName).toBe('Veteran Tech');
+    expect(migrated.level).toBe(7);
+    expect(migrated.xp).toBe(1620);
+    expect(migrated.rank).toBe('Field Technician');
+    expect(migrated.cashUsd).toBe(845);
+    expect(migrated.trustScore).toBe(93);
+    expect(migrated.completedTicketIds).toEqual(['OB-01', 'OB-02', 'OB-03', 'OB-04']);
+    expect(migrated.onboardingComplete).toBe(true);
+    expect(migrated.dailyCompletedDates).toEqual(['2026-12-20']);
+    expect(migrated.fsrsCards.q1?.reps).toBe(3);
+
+    // Backfills calendar deterministically from inGameDay === 14 (Jun 15 + 13 days = Jun 28)
+    expect(migrated.inGameDay).toBe(14);
+    expect(migrated.calendar).toBeDefined();
+    expect(() => CareerCalendarStateSchema.parse(migrated.calendar)).not.toThrow();
+    expect(migrated.calendar!.inGameDay).toBe(14);
+    expect(migrated.calendar!.dateLabel).toBe('Jun 28');
+    expect(migrated.calendar!.season).toBe('summer');
+
+    // Preserves owned upgrades & backfills missing baseline tools without overwriting equipped upgrades
+    expect(migrated.ownedToolIds).toContain('meter_fluke_117');
+    expect(migrated.ownedToolIds).toContain('bag_canvas_tote');
+    expect(migrated.ownedToolIds).toContain('meter_klein_mm325');
+    expect(migrated.ownedToolIds).toContain('driver_manual_5_16');
+    expect(migrated.ownedToolIds).toContain('leak_big_blu');
+    expect(migrated.equippedToolsByCategory.meter).toBe('meter_fluke_117');
+    expect(migrated.equippedToolsByCategory.bag).toBe('bag_canvas_tote');
+    expect(migrated.equippedToolsByCategory.driver).toBe('driver_manual_5_16');
+
+    // Preserves existing van stock quantities (including 0) and appends missing Carrier & all 5 Pitco SKUs
+    const stockBySku = new Map(migrated.vanStock.map((s) => [s.partSku, s]));
+    expect(stockBySku.get('cap_dual_45_5')?.quantity).toBe(0);
+    expect(stockBySku.get('contactor_1p_30a')?.quantity).toBe(7);
+    for (const pitcoSku of [
+      'pitco_thermopile_60125501',
+      'pitco_hilimit_pp10084',
+      'pitco_tstat_p5047588',
+      'pitco_gas_valve_7000mvrlc',
+      'pitco_drain_switch'
+    ]) {
+      expect(stockBySku.has(pitcoSku), `Missing Pitco SKU ${pitcoSku}`).toBe(true);
+      expect(stockBySku.get(pitcoSku)!.quantity).toBeGreaterThan(0);
+    }
+
+    // Normalizes missing maps/arrays cleanly
+    expect(migrated.pendingCallbacks).toEqual([]);
+    expect(migrated.epaLeakLogs).toEqual([]);
+    expect(migrated.toolBatteryPct).toEqual({});
+    expect(migrated.toolJobsSinceCal).toEqual({});
+  });
+
+  it('handles null, undefined, and partially corrupted calendar records without throwing', () => {
+    const fromNull = hydrateLegacyCareerProfile(null, sampleTools);
+    expect(fromNull.inGameDay).toBe(1);
+    expect(fromNull.calendar?.dateLabel).toBe('Jun 15');
+
+    const fromPartialCal = hydrateLegacyCareerProfile(
+      {
+        inGameDay: 5,
+        calendar: { year: 2026 } as unknown as CareerProfile['calendar']
+      },
+      sampleTools
+    );
+    expect(fromPartialCal.inGameDay).toBe(5);
+    expect(fromPartialCal.calendar?.dateLabel).toBe('Jun 19');
+    expect(fromPartialCal.calendar?.season).toBe('summer');
+  });
+
+  it('migrates a pre-v0.11.0 save (xp 680, cash 1140, Day 9, OB-01..03) and resets cleanly to Day 1 Jun 15', () => {
+    const preV011Raw = {
+      techName: 'Mid-Career Apprentice',
+      xp: 680,
+      cashUsd: 1140,
+      inGameDay: 9,
+      completedTicketIds: ['OB-01', 'OB-02', 'OB-03'],
+      vanStock: [
+        { partSku: 'cap_dual_45_5', name: '45/5 Cap', costUsd: 18, quantity: 4 },
+        { partSku: 'fuse_atc_3a', name: '3A Fuse', costUsd: 6, quantity: 2 }
+      ]
+      // Intentionally omits calendar, Pitco van stock SKUs, Pitco tickets, pendingCallbacks, epaLeakLogs, fsrsCards, dailyCompletedDates
+    };
+
+    const migrated = hydrateLegacyCareerProfile(preV011Raw, sampleTools);
+    expect(migrated.xp).toBe(680);
+    expect(migrated.cashUsd).toBe(1140);
+    expect(migrated.completedTicketIds).toEqual(['OB-01', 'OB-02', 'OB-03']);
+    expect(migrated.onboardingComplete).toBe(false);
+
+    expect(migrated.calendar).toBeDefined();
+    expect(() => CareerCalendarStateSchema.parse(migrated.calendar)).not.toThrow();
+    expect(migrated.inGameDay).toBe(9);
+    expect(migrated.calendar!.inGameDay).toBe(9);
+    expect(migrated.calendar!.dateLabel).toBe('Jun 23');
+    expect(migrated.calendar!.season).toBe('summer');
+
+    const stockBySku = new Map(migrated.vanStock.map((s) => [s.partSku, s]));
+    expect(stockBySku.get('cap_dual_45_5')?.quantity).toBe(4);
+    expect(stockBySku.get('fuse_atc_3a')?.quantity).toBe(2);
+    for (const pitcoSku of [
+      'pitco_thermopile_60125501',
+      'pitco_hilimit_pp10084',
+      'pitco_tstat_p5047588',
+      'pitco_gas_valve_7000mvrlc',
+      'pitco_drain_switch'
+    ]) {
+      expect(stockBySku.get(pitcoSku)?.quantity, `Expected seeded ${pitcoSku}`).toBeGreaterThan(0);
+    }
+
+    for (const tool of sampleTools.filter((t) => t.tier === 'baseline')) {
+      expect(migrated.ownedToolIds).toContain(tool.id);
+      expect(migrated.equippedToolsByCategory[tool.category]).toBe(tool.id);
+    }
+
+    // Reset All Progress produces Day 1 Jun 15 with empty dailyCompletedDates
+    const reset = createInitialCareerProfile(sampleTools);
+    expect(reset.xp).toBe(0);
+    expect(reset.cashUsd).toBe(250);
+    expect(reset.inGameDay).toBe(1);
+    expect(reset.calendar?.dateLabel).toBe('Jun 15');
+    expect(reset.calendar?.season).toBe('summer');
+    expect(reset.dailyCompletedDates).toEqual([]);
+    expect(reset.completedTicketIds).toEqual([]);
+  });
+
+  it('maintains consistent calendar seasons across 365+ consecutive calls and leap-year 2028 Feb 29', () => {
+    const start = createInitialCareerCalendar();
+    let cal = start;
+    const seenSeasons = new Set<string>();
+    const seenYears = new Set<number>();
+
+    for (let day = 0; day < 400; day++) {
+      expect(() => CareerCalendarStateSchema.parse(cal)).not.toThrow();
+      seenSeasons.add(cal.season);
+      seenYears.add(cal.year);
+      if (cal.month === 12 || cal.month === 1 || cal.month === 2) {
+        expect(cal.season).toBe('winter');
+      } else if (cal.month >= 3 && cal.month <= 5) {
+        expect(cal.season).toBe('spring');
+      } else if (cal.month >= 6 && cal.month <= 8) {
+        expect(cal.season).toBe('summer');
+      } else {
+        expect(cal.season).toBe('fall');
+      }
+      cal = advanceCareerCalendar(cal, 1);
+    }
+
+    expect(seenSeasons).toEqual(new Set(['spring', 'summer', 'fall', 'winter']));
+    expect(seenYears.has(2026)).toBe(true);
+    expect(seenYears.has(2027)).toBe(true);
+    expect(cal.inGameDay).toBe(401);
+
+    // Explicit leap-year 2028 boundary check: Feb 28 -> Feb 29 (winter) -> Mar 1 (spring)
+    const feb28_2028 = advanceCareerCalendar(
+      {
+        year: 2028,
+        dayOfYear: 59,
+        inGameDay: 624,
+        month: 2,
+        dayOfMonth: 28,
+        season: 'winter',
+        dateLabel: 'Feb 28',
+        regionId: DEFAULT_CLIMATE_REGION_ID
+      },
+      0
+    );
+    const feb29_2028 = advanceCareerCalendar(feb28_2028, 1);
+    expect(feb29_2028.year).toBe(2028);
+    expect(feb29_2028.month).toBe(2);
+    expect(feb29_2028.dayOfMonth).toBe(29);
+    expect(feb29_2028.dayOfYear).toBe(60);
+    expect(feb29_2028.dateLabel).toBe('Feb 29');
+    expect(feb29_2028.season).toBe('winter');
+    expect(seasonFromDayOfYear(60, 2028)).toBe('winter');
+
+    const mar1_2028 = advanceCareerCalendar(feb29_2028, 1);
+    expect(mar1_2028.month).toBe(3);
+    expect(mar1_2028.dayOfMonth).toBe(1);
+    expect(mar1_2028.dayOfYear).toBe(61);
+    expect(mar1_2028.season).toBe('spring');
+    expect(seasonFromDayOfYear(61, 2028)).toBe('spring');
+    expect(seasonFromDayOfYear(152, 2028)).toBe('spring'); // May 31, 2028
+    expect(seasonFromDayOfYear(153, 2028)).toBe('summer'); // Jun 1, 2028
   });
 });

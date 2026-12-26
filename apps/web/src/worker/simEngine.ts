@@ -1,4 +1,5 @@
 import {
+  ApplianceKind,
   BlackBoxEvent,
   FryerSnapshot,
   getApplianceKind,
@@ -17,7 +18,10 @@ import {
   WorkmanshipManifest
 } from '@hvac/schema';
 import {
+  APPLIANCE_PLUGIN_REGISTRY,
+  getAppliancePlugin,
   ONBOARDING_TICKETS,
+  PITCO_SG14_FAULTS,
   SPLIT_AC_FAULTS,
   TOOL_CATALOG
 } from '@hvac/catalog';
@@ -56,18 +60,12 @@ import {
 } from '@hvac/sim-thermo';
 
 const FAULT_MAP = new Map(SPLIT_AC_FAULTS.map((f) => [f.id, f]));
+const PITCO_FAULT_MAP = new Map(PITCO_SG14_FAULTS.map((f) => [f.id, f]));
 const TOOL_MAP = new Map(TOOL_CATALOG.map((t) => [t.id, t]));
 
-const PITCO_FAULT_LABELS: Record<string, string> = {
-  pitco_weak_thermopile: 'Weak 750 mV Thermopile',
-  pitco_tripped_hi_limit: 'Tripped 450°F Hi-Limit (PP10084)',
-  pitco_welded_tstat: 'Welded Operating Thermostat',
-  pitco_open_tstat: 'Open Operating Thermostat (Lost Charge)',
-  pitco_clogged_pilot: 'Clogged Pilot Orifice',
-  pitco_corroded_spades: 'Corroded Hi-Limit / T-Stat Spades',
-  pitco_open_drain_switch: 'Open Drain-Valve Interlock Switch',
-  pitco_failed_gas_valve: 'Failed Main Gas Valve Coil'
-};
+const CARRIER_FAULT_ID_SET = new Set(SPLIT_AC_FAULTS.map((f) => f.id));
+const PITCO_FAULT_ID_SET = new Set(PITCO_SG14_FAULTS.map((f) => f.id));
+const PITCO_WIRE_ID_SET = new Set<string>(PITCO_WIRE_IDS);
 
 const PITCO_VALID_NODE_SET = new Set([
   'TP',
@@ -80,6 +78,281 @@ const PITCO_VALID_NODE_SET = new Set([
   'TSTAT_1',
   'TSTAT_2'
 ]);
+
+const CARRIER_ONLY_COMMANDS = new Set<SimCommand['type']>([
+  'SET_REFRIGERANT',
+  'MANIFOLD_CONNECT',
+  'MANIFOLD_PURGE',
+  'START_RECOVERY',
+  'START_VACUUM',
+  'START_VACUUM_DECAY',
+  'ADD_REFRIGERANT',
+  'VENT_REFRIGERANT',
+  'CLEAN_CONDENSER',
+  'REPLACE_PART',
+  'DISCHARGE_CAPACITOR',
+  'TEST_CAP_INSULATED_SHORT',
+  'TOGGLE_DISCONNECT',
+  'TOGGLE_LOTO',
+  'TOGGLE_THERMOSTAT_Y',
+  'TOGGLE_JUMPER',
+  'CLEAR_JUMPERS',
+  'REMOVE_SCREW',
+  'INSTALL_SCREW',
+  'TOGGLE_PANEL',
+  'STAGE_PART',
+  'TOGGLE_MOUNT_SCREW',
+  'REMOVE_MOUNTED_PART',
+  'INSTALL_STAGED_PART'
+]);
+
+const PITCO_ONLY_COMMANDS = new Set<SimCommand['type']>([
+  'TOGGLE_FRYER_DOOR',
+  'TOGGLE_GAS_SUPPLY',
+  'SET_GAS_KNOB',
+  'HOLD_PILOT_IGNITE',
+  'SET_FRYER_TSTAT_TEMP',
+  'RESET_HI_LIMIT',
+  'TOGGLE_DRAIN_VALVE',
+  'REPLACE_FRYER_PART'
+]);
+
+export interface WorkerCommandCheck {
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface WorkerApplianceAdapter {
+  readonly kind: ApplianceKind;
+  readonly leadCheckNode: string;
+  initState: (s: WorkerState) => void;
+  recompute: (s: WorkerState, dtSec: number, immediateThermo: boolean) => void;
+  resetForTicket: (s: WorkerState) => void;
+  getFaultLabel: (faultId: string) => string;
+  isToolAllowed: (toolId: string | null) => boolean;
+  isCommandAllowed: (cmd: SimCommand) => WorkerCommandCheck;
+}
+
+function isToolAllowedForKind(kind: ApplianceKind, toolId: string | null): boolean {
+  if (toolId === null) return true;
+  const tool = TOOL_MAP.get(toolId);
+  if (!tool) return false;
+  const plugin = APPLIANCE_PLUGIN_REGISTRY[kind];
+  return plugin.allowedToolCategories.includes(tool.category);
+}
+
+function resetCommonWorkspaceState(s: WorkerState): void {
+  s.activeToolId = null;
+  s.redNode = null;
+  s.blackNode = null;
+  s.clampedWireId = null;
+  s.meterFuseBlown = false;
+  s.bagPlaced = false;
+  s.bagOpen = false;
+  s.quickPocketToolIds = [];
+  s.leftInUnitToolIds.clear();
+  s.heldWireId = null;
+  s.heldWireEnd = null;
+  s.safetyStrikes = 0;
+  s.lastSafetyStrike = null;
+  s.safetyGameOver = false;
+  s.pendingBlackBox = null;
+  s.pendingInvoice = null;
+  s.thermoState.manifoldConnected.suction = false;
+  s.thermoState.manifoldConnected.liquid = false;
+  s.thermoState.manifoldConnected.purged = false;
+  s.thermoState.manifoldConnected.recoveryRunning = false;
+  s.thermoState.manifoldConnected.vacuumRunning = false;
+  s.thermoState.manifoldConnected.vacuumDecayActive = false;
+}
+
+const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> = {
+  carrier_24sca536: {
+    kind: 'carrier_24sca536',
+    leadCheckNode: 'L1',
+    resetForTicket(s) {
+      resetCommonWorkspaceState(s);
+      s.meterMode = 'VAC_600';
+      s.fryer = null;
+      s.elec.activeJumpers = [];
+      s.physicalParts = createDefaultPhysicalParts();
+    },
+    initState(s) {
+      applyFaultMutations(s);
+      recomputeCarrier(s, 0.1, true);
+      // Pre-warm thermo cycle slightly if disconnect & tstat start closed
+      for (let i = 0; i < 18; i++) {
+        recomputeCarrier(s, 1.0, false);
+      }
+    },
+    recompute(s, dtSec, immediateThermo) {
+      recomputeCarrier(s, dtSec, immediateThermo);
+    },
+    getFaultLabel(faultId) {
+      return FAULT_MAP.get(faultId)?.title ?? faultId;
+    },
+    isToolAllowed(toolId) {
+      return isToolAllowedForKind('carrier_24sca536', toolId);
+    },
+    isCommandAllowed(cmd) {
+      if (PITCO_ONLY_COMMANDS.has(cmd.type)) {
+        return {
+          allowed: false,
+          reason: `Command ${cmd.type} is only supported on the Pitco SG14 gas fryer.`
+        };
+      }
+      if (cmd.type === 'EQUIP_TOOL' && !isToolAllowedForKind('carrier_24sca536', cmd.toolId)) {
+        return {
+          allowed: false,
+          reason: `Tool ${cmd.toolId} is not supported on ${getAppliancePlugin('carrier_24sca536').displayName}.`
+        };
+      }
+      if (cmd.type === 'SET_METER_PROBES') {
+        if (
+          (cmd.redNode !== null && PITCO_VALID_NODE_SET.has(cmd.redNode)) ||
+          (cmd.blackNode !== null && PITCO_VALID_NODE_SET.has(cmd.blackNode))
+        ) {
+          return {
+            allowed: false,
+            reason: `Fryer terminal node (${cmd.redNode ?? ''}/${cmd.blackNode ?? ''}) is not valid on Carrier 24SCA536.`
+          };
+        }
+      }
+      if (cmd.type === 'CLAMP_WIRE' && cmd.wireId !== null && PITCO_WIRE_ID_SET.has(cmd.wireId)) {
+        return {
+          allowed: false,
+          reason: `Fryer wire ${cmd.wireId} cannot be clamped on Carrier 24SCA536.`
+        };
+      }
+      if (
+        (cmd.type === 'SET_WIRE_STATE' ||
+          cmd.type === 'DETACH_WIRE' ||
+          cmd.type === 'SELECT_WIRE' ||
+          cmd.type === 'LAND_WIRE') &&
+        cmd.wireId !== null &&
+        PITCO_WIRE_ID_SET.has(cmd.wireId)
+      ) {
+        return {
+          allowed: false,
+          reason: `Fryer wire ${cmd.wireId} is not valid on Carrier 24SCA536.`
+        };
+      }
+      if (cmd.type === 'LAND_WIRE' && PITCO_VALID_NODE_SET.has(cmd.targetNodeId)) {
+        return {
+          allowed: false,
+          reason: `Fryer terminal node ${cmd.targetNodeId} is not valid on Carrier 24SCA536.`
+        };
+      }
+      if (cmd.type === 'TOGGLE_FAULT' && cmd.enabled && PITCO_FAULT_ID_SET.has(cmd.faultId)) {
+        return {
+          allowed: false,
+          reason: `Fault ${cmd.faultId} does not apply to Carrier 24SCA536.`
+        };
+      }
+      return { allowed: true };
+    }
+  },
+  pitco_sg14: {
+    kind: 'pitco_sg14',
+    leadCheckNode: 'TP',
+    resetForTicket(s) {
+      resetCommonWorkspaceState(s);
+      s.meterMode = 'VDC_2000MV';
+      s.fryer = createInitialFryerState(s.ticket, s.activeFaultIds, s.environment.ambientTempF);
+    },
+    initState(s) {
+      // Seed inert Carrier snapshots so non-fryer fields are always valid & finite
+      s.lastMnaRes = solveCondenserElectrical({ ...s.elec, disconnectClosed: false, thermostatCallY: false });
+      s.lastThermoSnap = stepVaporCycle(s.thermoState, {
+        dtSec: 0.1,
+        compRunning: false,
+        compCurrentAmps: 0,
+        contactorClosed: false,
+        contactorResistanceOhm: 0.02,
+        fanRunning: false,
+        capHermUf: 45,
+        faults: s.faultsThermo,
+        hasActiveLeak: false
+      });
+      recomputePitco(s, 0.1);
+    },
+    recompute(s, dtSec) {
+      recomputePitco(s, dtSec);
+    },
+    getFaultLabel(faultId) {
+      return PITCO_FAULT_MAP.get(faultId)?.title ?? faultId;
+    },
+    isToolAllowed(toolId) {
+      return isToolAllowedForKind('pitco_sg14', toolId);
+    },
+    isCommandAllowed(cmd) {
+      if (CARRIER_ONLY_COMMANDS.has(cmd.type)) {
+        return {
+          allowed: false,
+          reason: `Command ${cmd.type} is not applicable on the Pitco SG14 standing-pilot gas fryer.`
+        };
+      }
+      if (cmd.type === 'EQUIP_TOOL' && !isToolAllowedForKind('pitco_sg14', cmd.toolId)) {
+        const toolName = cmd.toolId ? (TOOL_MAP.get(cmd.toolId)?.name ?? cmd.toolId) : '';
+        return {
+          allowed: false,
+          reason: `${toolName} is not used on the Pitco SG14 gas fryer.`
+        };
+      }
+      if (cmd.type === 'SET_METER_PROBES') {
+        if (
+          (cmd.redNode !== null && !PITCO_VALID_NODE_SET.has(cmd.redNode)) ||
+          (cmd.blackNode !== null && !PITCO_VALID_NODE_SET.has(cmd.blackNode))
+        ) {
+          return {
+            allowed: false,
+            reason: `Terminal node (${cmd.redNode ?? ''}/${cmd.blackNode ?? ''}) does not exist on Pitco SG14.`
+          };
+        }
+      }
+      if (cmd.type === 'CLAMP_WIRE' && cmd.wireId !== null && !PITCO_WIRE_ID_SET.has(cmd.wireId)) {
+        return {
+          allowed: false,
+          reason: `Wire ${cmd.wireId} does not exist on Pitco SG14.`
+        };
+      }
+      if (
+        (cmd.type === 'SET_WIRE_STATE' ||
+          cmd.type === 'DETACH_WIRE' ||
+          cmd.type === 'SELECT_WIRE' ||
+          cmd.type === 'LAND_WIRE') &&
+        cmd.wireId !== null &&
+        !PITCO_WIRE_ID_SET.has(cmd.wireId)
+      ) {
+        return {
+          allowed: false,
+          reason: `Wire ${cmd.wireId} does not exist on Pitco SG14.`
+        };
+      }
+      if (cmd.type === 'LAND_WIRE' && !PITCO_VALID_NODE_SET.has(cmd.targetNodeId)) {
+        return {
+          allowed: false,
+          reason: `Terminal node ${cmd.targetNodeId} does not exist on Pitco SG14.`
+        };
+      }
+      if (cmd.type === 'TOGGLE_FAULT' && cmd.enabled && CARRIER_FAULT_ID_SET.has(cmd.faultId)) {
+        return {
+          allowed: false,
+          reason: `Fault ${cmd.faultId} does not apply to Pitco SG14.`
+        };
+      }
+      return { allowed: true };
+    }
+  }
+};
+
+export function getWorkerApplianceAdapter(applianceIdOrKind: string): WorkerApplianceAdapter {
+  const kind: ApplianceKind =
+    applianceIdOrKind === 'carrier_24sca536' || applianceIdOrKind === 'pitco_sg14'
+      ? applianceIdOrKind
+      : getApplianceKind(applianceIdOrKind);
+  return WORKER_APPLIANCE_ADAPTERS[kind];
+}
 
 interface FryerRuntimeState {
   gasSupplyOpen: boolean;
@@ -761,29 +1034,9 @@ function createWorkerState(
     pendingInvoice: null
   };
 
-  if (isPitco) {
-    // Seed inert Carrier snapshots so non-fryer fields are always valid & finite
-    s.lastMnaRes = solveCondenserElectrical({ ...s.elec, disconnectClosed: false, thermostatCallY: false });
-    s.lastThermoSnap = stepVaporCycle(s.thermoState, {
-      dtSec: 0.1,
-      compRunning: false,
-      compCurrentAmps: 0,
-      contactorClosed: false,
-      contactorResistanceOhm: 0.02,
-      fanRunning: false,
-      capHermUf: 45,
-      faults: s.faultsThermo,
-      hasActiveLeak: false
-    });
-    recomputePitco(s, 0.1);
-  } else {
-    applyFaultMutations(s);
-    recomputeSimulation(s, 0.1, true);
-    // Pre-warm thermo cycle slightly if disconnect & tstat start closed
-    for (let i = 0; i < 18; i++) {
-      recomputeSimulation(s, 1.0, false);
-    }
-  }
+  const adapter = getWorkerApplianceAdapter(ticket.applianceId);
+  adapter.resetForTicket(s);
+  adapter.initState(s);
   return s;
 }
 
@@ -873,10 +1126,11 @@ function checkOnboardingMilestones(s: WorkerState): void {
 }
 
 function recomputeSimulation(s: WorkerState, dtSec: number, immediateThermo = false): void {
-  if (isPitcoState(s)) {
-    recomputePitco(s, dtSec);
-    return;
-  }
+  const adapter = getWorkerApplianceAdapter(s.ticket.applianceId);
+  adapter.recompute(s, dtSec, immediateThermo);
+}
+
+function recomputeCarrier(s: WorkerState, dtSec: number, immediateThermo = false): void {
   // Couple physical part removal state directly into MNA electrical topology
   s.elec.contactorRemoved = s.physicalParts.contactor.mountedState === 'removed';
   s.elec.capRemoved = s.physicalParts.cap_dual.mountedState === 'removed';
@@ -1348,6 +1602,15 @@ function createSimEngineImpl(
       return emitSnapshot();
     }
 
+    if (cmd.type !== 'LOAD_TICKET') {
+      const activeAdapter = getWorkerApplianceAdapter(state.ticket.applianceId);
+      const check = activeAdapter.isCommandAllowed(cmd);
+      if (!check.allowed) {
+        if (check.reason) pushMsg(state, check.reason);
+        return emitSnapshot();
+      }
+    }
+
     switch (cmd.type) {
     case 'LOAD_TICKET':
       state = createWorkerState(
@@ -1365,6 +1628,7 @@ function createSimEngineImpl(
       break;
 
     case 'SET_AMBIENT': {
+      if (!Number.isFinite(cmd.ambientTempF)) return emitSnapshot();
       const isPitco = isPitcoState(state);
       const clamped = isPitco
         ? Math.max(74, Math.min(104, cmd.ambientTempF))
@@ -1379,6 +1643,7 @@ function createSimEngineImpl(
     }
 
     case 'SET_ENVIRONMENT': {
+      if (!Number.isFinite(cmd.environment.ambientTempF)) return emitSnapshot();
       const isPitco = isPitcoState(state);
       const clampedAmbient = isPitco
         ? Math.max(74, Math.min(104, Math.round(cmd.environment.ambientTempF)))
@@ -1393,6 +1658,7 @@ function createSimEngineImpl(
     }
 
     case 'SET_ELEVATION':
+      if (!Number.isFinite(cmd.elevationFt)) return emitSnapshot();
       state.thermoState.elevationFt = Math.max(0, Math.min(6000, cmd.elevationFt));
       recomputeSimulation(state, 1.0, true);
       return emitSnapshot();
@@ -1407,7 +1673,8 @@ function createSimEngineImpl(
       recomputeSimulation(state, 1.0, true);
       return emitSnapshot();
 
-    case 'TOGGLE_FAULT':
+    case 'TOGGLE_FAULT': {
+      const activeAdapter = getWorkerApplianceAdapter(state.ticket.applianceId);
       if (isPitcoState(state)) {
         const f = state.fryer!;
         if (cmd.enabled) {
@@ -1420,30 +1687,31 @@ function createSimEngineImpl(
           } else if (cmd.faultId === 'pitco_open_tstat') {
             f.oilVat.tstatClosed = false;
           }
-          pushMsg(state, `Injected fault: ${PITCO_FAULT_LABELS[cmd.faultId] ?? cmd.faultId}`);
+          pushMsg(state, `Injected fault: ${activeAdapter.getFaultLabel(cmd.faultId)}`);
         } else {
           state.activeFaultIds.delete(cmd.faultId);
           if (cmd.faultId === 'pitco_tripped_hi_limit') {
             f.oilVat.hiLimitTripped = false;
           }
-          pushMsg(state, `Cleared fault: ${PITCO_FAULT_LABELS[cmd.faultId] ?? cmd.faultId}`);
+          pushMsg(state, `Cleared fault: ${activeAdapter.getFaultLabel(cmd.faultId)}`);
         }
         recomputeSimulation(state, 0.2, true);
         return emitSnapshot();
       }
       if (cmd.enabled) {
         state.activeFaultIds.add(cmd.faultId);
-        pushMsg(state, `Injected fault: ${FAULT_MAP.get(cmd.faultId)?.title ?? cmd.faultId}`);
+        pushMsg(state, `Injected fault: ${activeAdapter.getFaultLabel(cmd.faultId)}`);
       } else {
         state.activeFaultIds.delete(cmd.faultId);
         if (cmd.faultId === 'ac_leaking_schrader' && !state.coreReplaced) {
           state.thermoState.chargeOz = state.thermoState.factoryChargeOz;
         }
-        pushMsg(state, `Cleared fault: ${FAULT_MAP.get(cmd.faultId)?.title ?? cmd.faultId}`);
+        pushMsg(state, `Cleared fault: ${activeAdapter.getFaultLabel(cmd.faultId)}`);
       }
       applyFaultMutations(state);
       recomputeSimulation(state, 1.5, true);
       return emitSnapshot();
+    }
 
     case 'PLACE_BAG':
       state.bagPlaced = true;
@@ -1590,11 +1858,15 @@ function createSimEngineImpl(
       }
       const existing = state.elec.wireStates[cmd.wireId];
       const spec = WIRE_ENDPOINT_SPECS[cmd.wireId];
+      if (!spec) {
+        pushMsg(state, `Wire ${cmd.wireId} is fixed inside the chassis loom.`);
+        break;
+      }
       state.elec.wireStates[cmd.wireId] = {
         status: cmd.status,
         partialResistanceOhm: cmd.status === 'partial' ? 2.5 : 0,
-        fromNodeId: cmd.status === 'seated' ? (existing?.fromNodeId ?? spec?.fromDefault) : (existing?.fromNodeId ?? spec?.fromDefault),
-        toNodeId: cmd.status === 'seated' ? (existing?.toNodeId ?? spec?.toDefault) : (existing?.toNodeId ?? spec?.toDefault)
+        fromNodeId: cmd.status === 'seated' ? (existing?.fromNodeId ?? spec.fromDefault) : (existing?.fromNodeId ?? spec.fromDefault),
+        toNodeId: cmd.status === 'seated' ? (existing?.toNodeId ?? spec.toDefault) : (existing?.toNodeId ?? spec.toDefault)
       };
       if (cmd.status === 'seated' && cmd.wireId === 'W_T1_CAPC' && state.activeFaultIds.has('ac_loose_spade')) {
         state.activeFaultIds.delete('ac_loose_spade');
@@ -1986,12 +2258,14 @@ function createSimEngineImpl(
       state.meterMode = 'AMPS_CLAMP';
       break;
 
-    case 'PROBE_TO_PROBE_CHECK':
+    case 'PROBE_TO_PROBE_CHECK': {
+      const checkNode = getWorkerApplianceAdapter(state.ticket.applianceId).leadCheckNode;
       state.meterMode = 'CONT';
-      state.redNode = 'L1';
-      state.blackNode = 'L1';
+      state.redNode = checkNode;
+      state.blackNode = checkNode;
       pushMsg(state, 'Probe-to-probe lead resistance check: 0.2 Ω (≤ 0.3 Ω PASS)');
       break;
+    }
 
     case 'REPLACE_METER_FUSE':
       state.meterFuseBlown = false;
@@ -2369,7 +2643,7 @@ function createSimEngineImpl(
       break;
 
     case 'SET_FRYER_TSTAT_TEMP':
-      if (isPitcoState(state)) {
+      if (isPitcoState(state) && Number.isFinite(cmd.tempF)) {
         const clamped = Math.max(200, Math.min(400, Math.round(cmd.tempF)));
         state.fryer!.oilVat.operatingDialTempF = clamped;
         pushMsg(state, `Operating thermostat dial set to ${clamped}°F.`);
@@ -2636,7 +2910,18 @@ function createSimEngineImpl(
     }
   }
 
-  recomputeSimulation(state, 0.05, false);
+  const immediateThermo =
+    cmd.type === 'MANIFOLD_CONNECT' ||
+    cmd.type === 'MANIFOLD_PURGE' ||
+    cmd.type === 'START_RECOVERY' ||
+    cmd.type === 'START_VACUUM' ||
+    cmd.type === 'START_VACUUM_DECAY' ||
+    cmd.type === 'ADD_REFRIGERANT' ||
+    cmd.type === 'VENT_REFRIGERANT' ||
+    cmd.type === 'CLEAN_CONDENSER' ||
+    cmd.type === 'STOW_TOOL' ||
+    cmd.type === 'REPLACE_PART';
+  recomputeSimulation(state, 0.05, immediateThermo);
   return emitSnapshot();
   }
 

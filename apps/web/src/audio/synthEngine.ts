@@ -12,6 +12,8 @@ interface MenuMusicTrack {
   dispose(): void;
 }
 
+export type AudioEnvironmentMode = 'menu' | 'yard' | 'kitchen';
+
 export type AudioCue =
   | 'dial_click'
   | 'switch_on'
@@ -101,6 +103,8 @@ export interface AudioDiagnostics {
   windVolume: number;
   windMuted: boolean;
   liveWindGain: number;
+  audioEnvironmentMode: AudioEnvironmentMode;
+  activeAmbientLoops: number;
 }
 
 export class ProceduralAudioEngine {
@@ -118,29 +122,41 @@ export class ProceduralAudioEngine {
   private buffers = new Map<string, AudioBuffer>();
   private failedSamples: string[] = [];
   private loadingSamples = false;
+  private pinkNoiseBuf: AudioBuffer | null = null;
+  private audioEnvMode: AudioEnvironmentMode = 'menu';
+  private ambientLoopRegistry = new Set<AudioScheduledSourceNode>();
 
-  // Continuous machine acoustics
+  // Continuous machine acoustics (lazily started in 'yard' only)
   private humOscs: OscillatorNode[] = [];
+  private humSubGains: GainNode[] = [];
+  private humLp: BiquadFilterNode | null = null;
   private humGain: GainNode | null = null;
   private fanSrc: AudioBufferSourceNode | null = null;
+  private fanBp: BiquadFilterNode | null = null;
+  private fanLp: BiquadFilterNode | null = null;
   private fanGain: GainNode | null = null;
   private fanModOsc: OscillatorNode | null = null;
   private fanModGain: GainNode | null = null;
 
-  // Continuous commercial kitchen / Pitco SG14 gas fryer acoustics
+  // Continuous commercial kitchen / Pitco SG14 gas fryer acoustics (started in 'kitchen' only)
   private hoodSrc: AudioBufferSourceNode | null = null;
+  private hoodBp: BiquadFilterNode | null = null;
   private hoodGain: GainNode | null = null;
   private burnerSrc: AudioBufferSourceNode | null = null;
+  private burnerLp: BiquadFilterNode | null = null;
   private burnerGain: GainNode | null = null;
   private sizzleSrc: AudioBufferSourceNode | null = null;
+  private sizzleHp: BiquadFilterNode | null = null;
+  private sizzleLp: BiquadFilterNode | null = null;
   private sizzleGain: GainNode | null = null;
 
-  // Continuous jobsite ambience & isolated outdoor wind bus
+  // Continuous outdoor yard ambience & isolated wind bus (started in 'yard' only)
   private windSrc: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windLp: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private gustOsc: OscillatorNode | null = null;
+  private gustGain: GainNode | null = null;
   private droneOsc: OscillatorNode | null = null;
   private droneGain: GainNode | null = null;
   private birdTimerId: number | null = null;
@@ -195,6 +211,17 @@ export class ProceduralAudioEngine {
     return this.unlocked;
   }
 
+  public getAudioEnvironmentMode(): AudioEnvironmentMode {
+    return this.audioEnvMode;
+  }
+
+  public getActiveAmbientLoopCount(): number {
+    if (this.disposed || !this.unlocked || this.settings.muted || this.onMenuScreen) {
+      return 0;
+    }
+    return this.ambientLoopRegistry.size;
+  }
+
   public getDiagnostics(): AudioDiagnostics {
     const totalCount =
       Object.keys(BUTTON_SOUND_SPRITES).length + Object.keys(ONE_SHOT_FILES).length;
@@ -217,7 +244,9 @@ export class ProceduralAudioEngine {
       liveFanGain: this.liveFanGain,
       windVolume: this.settings.windVolume,
       windMuted: this.settings.windMuted,
-      liveWindGain: this.liveWindGain
+      liveWindGain: this.liveWindGain,
+      audioEnvironmentMode: this.audioEnvMode,
+      activeAmbientLoops: this.getActiveAmbientLoopCount()
     };
   }
 
@@ -280,12 +309,19 @@ export class ProceduralAudioEngine {
       this.customMusicEngines[prevTheme]?.stop();
       this.syncMusicAndAmbienceState();
     } else {
+      this.syncEnvironmentLoops();
       this.syncBusVolumes();
     }
   }
 
   private recomputeLiveFanGain(): void {
-    if (this.settings.muted || this.onMenuScreen || this.settings.equipmentMuted || this.lastFanNorm <= 0) {
+    if (
+      this.audioEnvMode !== 'yard' ||
+      this.settings.muted ||
+      this.onMenuScreen ||
+      this.settings.equipmentMuted ||
+      this.lastFanNorm <= 0
+    ) {
       this.liveFanGain = 0;
     } else {
       this.liveFanGain = this.lastFanNorm * 0.095 * this.settings.equipmentVolume;
@@ -311,12 +347,19 @@ export class ProceduralAudioEngine {
     this.envSeason = season;
     this.envTimeOfDay = timeOfDay;
     this.envWeather = weather;
+    this.syncYardTimers();
     this.applyAmbiencePresetNodes();
   }
 
   private recomputeLiveWindGain(): void {
     this.presetWindBase = this.getPresetWindBase(this.settings.ambiencePreset);
-    if (this.onMenuScreen || this.settings.muted || this.settings.windMuted || this.settings.windVolume <= 0) {
+    if (
+      this.audioEnvMode !== 'yard' ||
+      this.onMenuScreen ||
+      this.settings.muted ||
+      this.settings.windMuted ||
+      this.settings.windVolume <= 0
+    ) {
       this.liveWindGain = 0;
     } else {
       this.liveWindGain = this.presetWindBase * this.settings.windVolume;
@@ -325,17 +368,40 @@ export class ProceduralAudioEngine {
 
   public setMuted(m: boolean): void {
     this.settings.muted = m;
+    this.syncEnvironmentLoops();
     this.recomputeLiveFanGain();
     this.recomputeLiveWindGain();
     this.syncBusVolumes();
   }
 
-  public setMenuMode(inMenu: boolean): void {
-    this.onMenuScreen = inMenu;
-    if (inMenu) this.stopShockSequence();
+  public setAudioEnvironmentMode(mode: AudioEnvironmentMode): void {
+    const changed = this.audioEnvMode !== mode;
+    this.audioEnvMode = mode;
+    this.onMenuScreen = mode === 'menu';
+    if (mode === 'menu') {
+      this.stopShockSequence();
+      this.machineAudioActive = false;
+      this.lastFanNorm = 0;
+    } else if (mode === 'kitchen') {
+      this.machineAudioActive = false;
+      this.lastFanNorm = 0;
+    }
+    this.syncEnvironmentLoops();
     this.recomputeLiveFanGain();
     this.recomputeLiveWindGain();
-    this.syncMusicAndAmbienceState();
+    if (changed) {
+      this.syncMusicAndAmbienceState();
+    } else {
+      this.syncBusVolumes();
+    }
+  }
+
+  public setMenuMode(inMenu: boolean): void {
+    if (inMenu) {
+      this.setAudioEnvironmentMode('menu');
+    } else {
+      this.setAudioEnvironmentMode(this.audioEnvMode === 'menu' ? 'yard' : this.audioEnvMode);
+    }
   }
 
   public stopShockSequence(): void {
@@ -368,9 +434,13 @@ export class ProceduralAudioEngine {
     const ambScale = this.onMenuScreen ? 0 : 1.0;
     this.ambienceGain.gain.setTargetAtTime(this.settings.ambienceVolume * ambScale, t, 0.2);
 
-    // Dedicated outdoor wind bus decoupled from ambienceGain; exact 0 silence when muted / 0% / menu
+    // Dedicated outdoor wind bus decoupled from ambienceGain; exact 0 silence in menu/kitchen or when muted
     const windLevel =
-      !this.onMenuScreen && !this.settings.muted && !this.settings.windMuted && this.settings.windVolume > 0
+      this.audioEnvMode === 'yard' &&
+      !this.onMenuScreen &&
+      !this.settings.muted &&
+      !this.settings.windMuted &&
+      this.settings.windVolume > 0
         ? this.settings.windVolume
         : 0;
     this.windBusGain.gain.cancelScheduledValues(t);
@@ -405,30 +475,35 @@ export class ProceduralAudioEngine {
 
   private applyAmbiencePresetNodes(): void {
     this.recomputeLiveWindGain();
-    if (!this.ctx || !this.windFilter || !this.windLp || !this.windGain || !this.droneOsc || !this.droneGain) return;
-    const t = this.ctx.currentTime;
     const p = this.settings.ambiencePreset;
+    if (this.audioEnvMode === 'yard' && this.unlocked && !this.disposed && !this.settings.muted) {
+      if (p === 'suburban') {
+        this.stopDroneLoop();
+      } else {
+        this.ensureDroneLoop();
+      }
+    }
+    if (!this.ctx || !this.windFilter || !this.windLp || !this.windGain) return;
+    const t = this.ctx.currentTime;
     const windBase = this.getPresetWindBase(p);
     if (p === 'suburban') {
       // Quiet residential backyard: soft low breeze + birdsong/crickets only (zero background buzz/hum when unit is off)
       this.windFilter.frequency.setTargetAtTime(this.envWeather === 'breezy' ? 310 : 260, t, 0.4);
       this.windLp.frequency.setTargetAtTime(this.envWeather === 'breezy' ? 620 : 520, t, 0.4);
       this.windGain.gain.setTargetAtTime(windBase, t, 0.25);
-      this.droneOsc.frequency.setTargetAtTime(55, t, 0.3);
-      this.droneGain.gain.setTargetAtTime(0, t, 0.2);
     } else if (p === 'rooftop') {
       this.windFilter.frequency.setTargetAtTime(340, t, 0.4);
       this.windLp.frequency.setTargetAtTime(520, t, 0.4);
       this.windGain.gain.setTargetAtTime(windBase, t, 0.25);
-      this.droneOsc.frequency.setTargetAtTime(64, t, 0.3);
-      this.droneGain.gain.setTargetAtTime(0.036, t, 0.4);
+      this.droneOsc?.frequency.setTargetAtTime(64, t, 0.3);
+      this.droneGain?.gain.setTargetAtTime(0.036, t, 0.4);
     } else {
       // Quiet workshop interior room tone
       this.windFilter.frequency.setTargetAtTime(190, t, 0.4);
       this.windLp.frequency.setTargetAtTime(520, t, 0.4);
       this.windGain.gain.setTargetAtTime(windBase, t, 0.25);
-      this.droneOsc.frequency.setTargetAtTime(60, t, 0.3);
-      this.droneGain.gain.setTargetAtTime(0.022, t, 0.4);
+      this.droneOsc?.frequency.setTargetAtTime(60, t, 0.3);
+      this.droneGain?.gain.setTargetAtTime(0.022, t, 0.4);
     }
   }
 
@@ -455,11 +530,413 @@ export class ProceduralAudioEngine {
 
       this.initBusesAndContinuousNodes();
       this.unlocked = true;
+      this.syncEnvironmentLoops();
       this.syncMusicAndAmbienceState();
       void this.loadSampleLibrary();
     } catch {
       // ignore
     }
+  }
+
+  private safeDisconnect(node: AudioNode | null | undefined): void {
+    if (!node) return;
+    try {
+      node.disconnect();
+    } catch {
+      // Node may already be disconnected
+    }
+  }
+
+  private stopAndDisconnectSource(
+    src: AudioScheduledSourceNode | null | undefined,
+    fromRegistry = false
+  ): void {
+    if (!src) return;
+    try {
+      src.stop();
+    } catch {
+      // Source may already be stopped
+    }
+    this.safeDisconnect(src);
+    if (fromRegistry) {
+      this.ambientLoopRegistry.delete(src);
+    }
+  }
+
+  private clearAmbientTimers(): void {
+    if (this.birdTimerId !== null) {
+      window.clearInterval(this.birdTimerId);
+      this.birdTimerId = null;
+    }
+    if (this.cricketTimerId !== null) {
+      window.clearInterval(this.cricketTimerId);
+      this.cricketTimerId = null;
+    }
+  }
+
+  private syncYardTimers(): void {
+    this.clearAmbientTimers();
+    if (
+      this.disposed ||
+      !this.unlocked ||
+      this.audioEnvMode !== 'yard' ||
+      this.settings.muted ||
+      this.settings.ambienceVolume <= 0 ||
+      this.settings.ambiencePreset !== 'suburban'
+    ) {
+      return;
+    }
+
+    if (this.envTimeOfDay !== 'dusk_night') {
+      this.birdTimerId = window.setInterval(() => {
+        if (
+          this.disposed ||
+          !this.ctx ||
+          !this.ambienceGain ||
+          this.audioEnvMode !== 'yard' ||
+          this.settings.muted ||
+          this.settings.ambienceVolume <= 0 ||
+          this.settings.ambiencePreset !== 'suburban' ||
+          this.envTimeOfDay === 'dusk_night'
+        ) {
+          return;
+        }
+        const baseChance =
+          this.envSeason === 'spring' || this.envSeason === 'summer'
+            ? this.envTimeOfDay === 'morning' || this.envTimeOfDay === 'midday'
+              ? 0.42
+              : 0.24
+            : this.envSeason === 'fall'
+              ? 0.18
+              : 0.08;
+        if (Math.random() > baseChance) return;
+        this.playDistantBird();
+      }, 5200);
+    } else if (this.envSeason !== 'winter') {
+      this.cricketTimerId = window.setInterval(() => {
+        if (
+          this.disposed ||
+          !this.ctx ||
+          !this.ambienceGain ||
+          this.audioEnvMode !== 'yard' ||
+          this.settings.muted ||
+          this.settings.ambienceVolume <= 0 ||
+          this.settings.ambiencePreset !== 'suburban' ||
+          this.envTimeOfDay !== 'dusk_night' ||
+          this.envSeason === 'winter'
+        ) {
+          return;
+        }
+        if (Math.random() > 0.58) return;
+        this.playDistantCricket();
+      }, 2900);
+    }
+  }
+
+  private stopDroneLoop(): void {
+    this.stopAndDisconnectSource(this.droneOsc, true);
+    this.safeDisconnect(this.droneGain);
+    this.droneOsc = null;
+    this.droneGain = null;
+  }
+
+  private ensureDroneLoop(): void {
+    if (this.droneOsc || !this.ctx || !this.ambienceGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    const isRooftop = this.settings.ambiencePreset === 'rooftop';
+    osc.frequency.value = isRooftop ? 64 : 60;
+    const gain = this.ctx.createGain();
+    gain.gain.value = isRooftop ? 0.036 : 0.022;
+    osc.connect(gain).connect(this.ambienceGain);
+    osc.start();
+    this.droneOsc = osc;
+    this.droneGain = gain;
+    this.ambientLoopRegistry.add(osc);
+  }
+
+  private startYardAmbientLoops(): void {
+    if (!this.ctx || !this.windBusGain || !this.pinkNoiseBuf) return;
+    if (!this.windSrc) {
+      const ctx = this.ctx;
+      const windSrc = ctx.createBufferSource();
+      windSrc.buffer = this.pinkNoiseBuf;
+      windSrc.loop = true;
+
+      const windFilter = ctx.createBiquadFilter();
+      windFilter.type = 'bandpass';
+      windFilter.frequency.value = 260;
+      windFilter.Q.value = 0.7;
+
+      const windLp = ctx.createBiquadFilter();
+      windLp.type = 'lowpass';
+      windLp.frequency.value = 520;
+
+      const windGain = ctx.createGain();
+      windGain.gain.value = this.getPresetWindBase(this.settings.ambiencePreset);
+
+      const gustOsc = ctx.createOscillator();
+      gustOsc.frequency.value = 0.11;
+      const gustGain = ctx.createGain();
+      gustGain.gain.value = 75;
+      gustOsc.connect(gustGain).connect(windFilter.frequency);
+      gustOsc.start();
+
+      windSrc.connect(windFilter).connect(windLp).connect(windGain).connect(this.windBusGain);
+      windSrc.start();
+
+      this.windSrc = windSrc;
+      this.windFilter = windFilter;
+      this.windLp = windLp;
+      this.windGain = windGain;
+      this.gustOsc = gustOsc;
+      this.gustGain = gustGain;
+      this.ambientLoopRegistry.add(windSrc);
+      this.ambientLoopRegistry.add(gustOsc);
+    }
+
+    if (this.settings.ambiencePreset !== 'suburban') {
+      this.ensureDroneLoop();
+    } else {
+      this.stopDroneLoop();
+    }
+    this.syncYardTimers();
+  }
+
+  private teardownYardAmbientLoops(): void {
+    this.clearAmbientTimers();
+    this.stopAndDisconnectSource(this.windSrc, true);
+    this.stopAndDisconnectSource(this.gustOsc, true);
+    this.safeDisconnect(this.gustGain);
+    this.safeDisconnect(this.windFilter);
+    this.safeDisconnect(this.windLp);
+    this.safeDisconnect(this.windGain);
+    this.windSrc = null;
+    this.gustOsc = null;
+    this.gustGain = null;
+    this.windFilter = null;
+    this.windLp = null;
+    this.windGain = null;
+    this.stopDroneLoop();
+  }
+
+  private startKitchenAmbientLoops(): void {
+    if (!this.ctx || !this.ambienceGain || !this.pinkNoiseBuf || this.hoodSrc) return;
+    const ctx = this.ctx;
+    const hoodSrc = ctx.createBufferSource();
+    hoodSrc.buffer = this.pinkNoiseBuf;
+    hoodSrc.loop = true;
+    const hoodBp = ctx.createBiquadFilter();
+    hoodBp.type = 'bandpass';
+    hoodBp.frequency.value = 185;
+    hoodBp.Q.value = 0.65;
+    const hoodGain = ctx.createGain();
+    hoodGain.gain.value = 0.058;
+    hoodSrc.connect(hoodBp).connect(hoodGain).connect(this.ambienceGain);
+    hoodSrc.start();
+
+    this.hoodSrc = hoodSrc;
+    this.hoodBp = hoodBp;
+    this.hoodGain = hoodGain;
+    this.ambientLoopRegistry.add(hoodSrc);
+  }
+
+  private teardownKitchenAmbientLoops(): void {
+    this.stopAndDisconnectSource(this.hoodSrc, true);
+    this.safeDisconnect(this.hoodBp);
+    this.safeDisconnect(this.hoodGain);
+    this.hoodSrc = null;
+    this.hoodBp = null;
+    this.hoodGain = null;
+  }
+
+  private ensureCarrierHumLoops(): void {
+    if (!this.ctx || !this.equipmentGain || this.humOscs.length > 0) return;
+    const ctx = this.ctx;
+    const humGain = ctx.createGain();
+    humGain.gain.value = 0;
+    const humLp = ctx.createBiquadFilter();
+    humLp.type = 'lowpass';
+    humLp.frequency.value = 280;
+    humLp.connect(humGain).connect(this.equipmentGain);
+
+    const harmonics: Array<{ freq: number; type: OscillatorType }> = [
+      { freq: 60, type: 'sawtooth' },
+      { freq: 120, type: 'triangle' },
+      { freq: 180, type: 'sine' }
+    ];
+    const subGains: GainNode[] = [];
+    this.humOscs = harmonics.map((h) => {
+      const osc = ctx.createOscillator();
+      osc.type = h.type;
+      osc.frequency.value = h.freq;
+      const g = ctx.createGain();
+      g.gain.value = h.freq === 60 ? 0.5 : h.freq === 120 ? 0.35 : 0.15;
+      osc.connect(g).connect(humLp);
+      osc.start();
+      subGains.push(g);
+      return osc;
+    });
+    this.humSubGains = subGains;
+    this.humLp = humLp;
+    this.humGain = humGain;
+  }
+
+  private teardownCarrierHumLoops(): void {
+    for (const o of this.humOscs) {
+      this.stopAndDisconnectSource(o, false);
+    }
+    this.humOscs = [];
+    for (const g of this.humSubGains) {
+      this.safeDisconnect(g);
+    }
+    this.humSubGains = [];
+    this.safeDisconnect(this.humLp);
+    this.safeDisconnect(this.humGain);
+    this.humLp = null;
+    this.humGain = null;
+  }
+
+  private ensureCarrierFanLoops(): void {
+    if (!this.ctx || !this.equipmentGain || !this.pinkNoiseBuf || this.fanSrc) return;
+    const ctx = this.ctx;
+    const fanSrc = ctx.createBufferSource();
+    fanSrc.buffer = this.pinkNoiseBuf;
+    fanSrc.loop = true;
+    const fanBp = ctx.createBiquadFilter();
+    fanBp.type = 'bandpass';
+    fanBp.frequency.value = 290;
+    fanBp.Q.value = 0.55;
+    const fanLp = ctx.createBiquadFilter();
+    fanLp.type = 'lowpass';
+    fanLp.frequency.value = 950;
+    const fanGain = ctx.createGain();
+    fanGain.gain.value = 0;
+
+    const fanModOsc = ctx.createOscillator();
+    fanModOsc.frequency.value = 41.25;
+    const fanModGain = ctx.createGain();
+    fanModGain.gain.value = 0;
+    fanModOsc.connect(fanModGain).connect(fanGain.gain);
+    fanModOsc.start();
+
+    fanSrc.connect(fanBp).connect(fanLp).connect(fanGain).connect(this.equipmentGain);
+    fanSrc.start();
+
+    this.fanSrc = fanSrc;
+    this.fanBp = fanBp;
+    this.fanLp = fanLp;
+    this.fanGain = fanGain;
+    this.fanModOsc = fanModOsc;
+    this.fanModGain = fanModGain;
+  }
+
+  private teardownCarrierFanLoops(): void {
+    this.stopAndDisconnectSource(this.fanSrc, false);
+    this.stopAndDisconnectSource(this.fanModOsc, false);
+    this.safeDisconnect(this.fanModGain);
+    this.safeDisconnect(this.fanBp);
+    this.safeDisconnect(this.fanLp);
+    this.safeDisconnect(this.fanGain);
+    this.fanSrc = null;
+    this.fanModOsc = null;
+    this.fanModGain = null;
+    this.fanBp = null;
+    this.fanLp = null;
+    this.fanGain = null;
+  }
+
+  private teardownCarrierEquipmentLoops(): void {
+    this.teardownCarrierHumLoops();
+    this.teardownCarrierFanLoops();
+    this.machineAudioActive = false;
+  }
+
+  private ensureFryerBurnerLoop(): void {
+    if (!this.ctx || !this.equipmentGain || !this.pinkNoiseBuf || this.burnerSrc) return;
+    const ctx = this.ctx;
+    const burnerSrc = ctx.createBufferSource();
+    burnerSrc.buffer = this.pinkNoiseBuf;
+    burnerSrc.loop = true;
+    const burnerLp = ctx.createBiquadFilter();
+    burnerLp.type = 'lowpass';
+    burnerLp.frequency.value = 420;
+    const burnerGain = ctx.createGain();
+    burnerGain.gain.value = 0;
+    burnerSrc.connect(burnerLp).connect(burnerGain).connect(this.equipmentGain);
+    burnerSrc.start();
+    this.burnerSrc = burnerSrc;
+    this.burnerLp = burnerLp;
+    this.burnerGain = burnerGain;
+  }
+
+  private teardownFryerBurnerLoop(): void {
+    this.stopAndDisconnectSource(this.burnerSrc, false);
+    this.safeDisconnect(this.burnerLp);
+    this.safeDisconnect(this.burnerGain);
+    this.burnerSrc = null;
+    this.burnerLp = null;
+    this.burnerGain = null;
+  }
+
+  private ensureFryerSizzleLoop(): void {
+    if (!this.ctx || !this.equipmentGain || !this.pinkNoiseBuf || this.sizzleSrc) return;
+    const ctx = this.ctx;
+    const sizzleSrc = ctx.createBufferSource();
+    sizzleSrc.buffer = this.pinkNoiseBuf;
+    sizzleSrc.loop = true;
+    const sizzleHp = ctx.createBiquadFilter();
+    sizzleHp.type = 'highpass';
+    sizzleHp.frequency.value = 3200;
+    const sizzleLp = ctx.createBiquadFilter();
+    sizzleLp.type = 'lowpass';
+    sizzleLp.frequency.value = 7800;
+    const sizzleGain = ctx.createGain();
+    sizzleGain.gain.value = 0;
+    sizzleSrc.connect(sizzleHp).connect(sizzleLp).connect(sizzleGain).connect(this.equipmentGain);
+    sizzleSrc.start();
+    this.sizzleSrc = sizzleSrc;
+    this.sizzleHp = sizzleHp;
+    this.sizzleLp = sizzleLp;
+    this.sizzleGain = sizzleGain;
+  }
+
+  private teardownFryerSizzleLoop(): void {
+    this.stopAndDisconnectSource(this.sizzleSrc, false);
+    this.safeDisconnect(this.sizzleHp);
+    this.safeDisconnect(this.sizzleLp);
+    this.safeDisconnect(this.sizzleGain);
+    this.sizzleSrc = null;
+    this.sizzleHp = null;
+    this.sizzleLp = null;
+    this.sizzleGain = null;
+  }
+
+  private teardownFryerEquipmentLoops(): void {
+    this.teardownFryerBurnerLoop();
+    this.teardownFryerSizzleLoop();
+  }
+
+  private syncEnvironmentLoops(): void {
+    if (this.disposed || !this.unlocked || this.settings.muted || this.audioEnvMode === 'menu') {
+      this.teardownYardAmbientLoops();
+      this.teardownKitchenAmbientLoops();
+      this.teardownCarrierEquipmentLoops();
+      this.teardownFryerEquipmentLoops();
+      return;
+    }
+
+    if (this.audioEnvMode === 'yard') {
+      this.teardownKitchenAmbientLoops();
+      this.teardownFryerEquipmentLoops();
+      this.startYardAmbientLoops();
+      return;
+    }
+
+    // Kitchen mode: strictly exhaust hood ambient loop only — zero wind/birds/crickets/AC hum!
+    this.teardownYardAmbientLoops();
+    this.teardownCarrierEquipmentLoops();
+    this.startKitchenAmbientLoops();
   }
 
   private initBusesAndContinuousNodes(): void {
@@ -483,7 +960,7 @@ export class ProceduralAudioEngine {
 
     this.getOrCreateMusicEngine(this.settings.menuMusicTheme);
 
-    // Pink-ish noise buffer (shared for fan + outdoor wind ambience)
+    // Reusable stereo pink-ish noise buffer (shared lazily by fan / wind / hood / burner / sizzle)
     const bufLen = ctx.sampleRate * 3;
     const pinkBuf = ctx.createBuffer(2, bufLen, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
@@ -497,161 +974,7 @@ export class ProceduralAudioEngine {
         data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.06) * 2.2));
       }
     }
-
-    // 1. Multi-harmonic scroll compressor hum (60 / 120 / 180 Hz) routed to equipmentGain
-    this.humGain = ctx.createGain();
-    this.humGain.gain.value = 0;
-    const humLp = ctx.createBiquadFilter();
-    humLp.type = 'lowpass';
-    humLp.frequency.value = 280;
-    humLp.connect(this.humGain).connect(this.equipmentGain);
-
-    const harmonics: Array<{ freq: number; type: OscillatorType }> = [
-      { freq: 60, type: 'sawtooth' },
-      { freq: 120, type: 'triangle' },
-      { freq: 180, type: 'sine' }
-    ];
-    this.humOscs = harmonics.map((h) => {
-      const osc = ctx.createOscillator();
-      osc.type = h.type;
-      osc.frequency.value = h.freq;
-      const g = ctx.createGain();
-      g.gain.value = h.freq === 60 ? 0.5 : h.freq === 120 ? 0.35 : 0.15;
-      osc.connect(g).connect(humLp);
-      osc.start();
-      return osc;
-    });
-
-    // 2. Aerodynamic 3-blade condenser fan airflow modulated by Blade Pass Frequency -> equipmentGain
-    this.fanSrc = ctx.createBufferSource();
-    this.fanSrc.buffer = pinkBuf;
-    this.fanSrc.loop = true;
-    const fanBp = ctx.createBiquadFilter();
-    fanBp.type = 'bandpass';
-    fanBp.frequency.value = 290;
-    fanBp.Q.value = 0.55;
-    const fanLp = ctx.createBiquadFilter();
-    fanLp.type = 'lowpass';
-    fanLp.frequency.value = 950;
-    this.fanGain = ctx.createGain();
-    this.fanGain.gain.value = 0;
-
-    this.fanModOsc = ctx.createOscillator();
-    this.fanModOsc.frequency.value = 41.25; // 3 blades * 825 RPM / 60
-    this.fanModGain = ctx.createGain();
-    // Must start strictly at 0! Connecting a nonzero modulator into fanGain.gain adds ±mod even when base gain is 0.
-    this.fanModGain.gain.value = 0;
-    this.fanModOsc.connect(this.fanModGain).connect(this.fanGain.gain);
-    this.fanModOsc.start();
-
-    this.fanSrc.connect(fanBp).connect(fanLp).connect(this.fanGain).connect(this.equipmentGain);
-    this.fanSrc.start();
-
-    // 2b. Commercial kitchen exhaust hood hum + tube burner roar + oil sizzle (routed to equipmentGain / ambienceGain)
-    this.hoodSrc = ctx.createBufferSource();
-    this.hoodSrc.buffer = pinkBuf;
-    this.hoodSrc.loop = true;
-    const hoodBp = ctx.createBiquadFilter();
-    hoodBp.type = 'bandpass';
-    hoodBp.frequency.value = 185;
-    hoodBp.Q.value = 0.65;
-    this.hoodGain = ctx.createGain();
-    this.hoodGain.gain.value = 0;
-    this.hoodSrc.connect(hoodBp).connect(this.hoodGain).connect(this.ambienceGain);
-    this.hoodSrc.start();
-
-    this.burnerSrc = ctx.createBufferSource();
-    this.burnerSrc.buffer = pinkBuf;
-    this.burnerSrc.loop = true;
-    const burnerLp = ctx.createBiquadFilter();
-    burnerLp.type = 'lowpass';
-    burnerLp.frequency.value = 420;
-    this.burnerGain = ctx.createGain();
-    this.burnerGain.gain.value = 0;
-    this.burnerSrc.connect(burnerLp).connect(this.burnerGain).connect(this.equipmentGain);
-    this.burnerSrc.start();
-
-    this.sizzleSrc = ctx.createBufferSource();
-    this.sizzleSrc.buffer = pinkBuf;
-    this.sizzleSrc.loop = true;
-    const sizzleHp = ctx.createBiquadFilter();
-    sizzleHp.type = 'highpass';
-    sizzleHp.frequency.value = 3200;
-    const sizzleLp = ctx.createBiquadFilter();
-    sizzleLp.type = 'lowpass';
-    sizzleLp.frequency.value = 7800;
-    this.sizzleGain = ctx.createGain();
-    this.sizzleGain.gain.value = 0;
-    this.sizzleSrc.connect(sizzleHp).connect(sizzleLp).connect(this.sizzleGain).connect(this.equipmentGain);
-    this.sizzleSrc.start();
-
-    // 3. Dedicated Outdoor Wind / Breeze sub-bus (decoupled from ambienceGain)
-    //    windSrc -> windFilter (260 Hz BP, Q=0.7) -> windLp (520 Hz LP) -> windPresetGain -> windBusGain -> masterGain
-    this.windSrc = ctx.createBufferSource();
-    this.windSrc.buffer = pinkBuf;
-    this.windSrc.loop = true;
-    this.windFilter = ctx.createBiquadFilter();
-    this.windFilter.type = 'bandpass';
-    this.windFilter.frequency.value = 260;
-    this.windFilter.Q.value = 0.7;
-    this.windLp = ctx.createBiquadFilter();
-    this.windLp.type = 'lowpass';
-    this.windLp.frequency.value = 520;
-    this.windGain = ctx.createGain();
-    this.windGain.gain.value = 0.028;
-
-    // Gentle low-frequency breeze gust LFO (kept below hiss band)
-    const gustOsc = ctx.createOscillator();
-    gustOsc.frequency.value = 0.11;
-    const gustGain = ctx.createGain();
-    gustGain.gain.value = 75;
-    gustOsc.connect(gustGain).connect(this.windFilter.frequency);
-    gustOsc.start();
-    this.gustOsc = gustOsc;
-
-    this.windSrc
-      .connect(this.windFilter)
-      .connect(this.windLp)
-      .connect(this.windGain)
-      .connect(this.windBusGain);
-    this.windSrc.start();
-
-    // Distant neighborhood / rooftop mechanical tone (0 in suburban yard)
-    this.droneOsc = ctx.createOscillator();
-    this.droneOsc.type = 'sine';
-    this.droneOsc.frequency.value = 55;
-    this.droneGain = ctx.createGain();
-    this.droneGain.gain.value = 0;
-    this.droneOsc.connect(this.droneGain).connect(this.ambienceGain);
-    this.droneOsc.start();
-
-    // Occasional distant birdsong chirps in Suburban Yard daytime mode (scaled by season)
-    this.birdTimerId = window.setInterval(() => {
-      if (this.disposed || !this.ctx || !this.ambienceGain || this.onMenuScreen || this.settings.muted || this.settings.ambienceVolume <= 0) return;
-      if (this.settings.ambiencePreset !== 'suburban') return;
-      if (this.envTimeOfDay === 'dusk_night') return;
-      const baseChance =
-        this.envSeason === 'spring' || this.envSeason === 'summer'
-          ? this.envTimeOfDay === 'morning' || this.envTimeOfDay === 'midday'
-            ? 0.42
-            : 0.24
-          : this.envSeason === 'fall'
-            ? 0.18
-            : 0.08;
-      if (Math.random() > baseChance) return;
-      this.playDistantBird();
-    }, 5200);
-
-    // Subtle dusk/night outdoor suburban cricket chirp
-    this.cricketTimerId = window.setInterval(() => {
-      if (this.disposed || !this.ctx || !this.ambienceGain || this.onMenuScreen || this.settings.muted || this.settings.ambienceVolume <= 0) return;
-      if (this.settings.ambiencePreset !== 'suburban') return;
-      if (this.envTimeOfDay !== 'dusk_night') return;
-      if (this.envSeason === 'winter') return;
-      if (Math.random() > 0.58) return;
-      this.playDistantCricket();
-    }, 2900);
-
+    this.pinkNoiseBuf = pinkBuf;
     this.syncBusVolumes();
   }
 
@@ -771,63 +1094,66 @@ export class ProceduralAudioEngine {
   ): void {
     const fanActive = fanRpm >= 5;
     const fanStalled = !!opts?.fanStalled && !fanActive;
+    const humActive = compLockedRotor || compRunning || fanStalled;
+
+    if (this.settings.muted || this.onMenuScreen || this.audioEnvMode === 'kitchen') {
+      this.lastFanNorm = 0;
+      this.liveFanGain = 0;
+      this.teardownCarrierEquipmentLoops();
+      return;
+    }
+
     const fanNorm = fanActive ? Math.max(0, Math.min(1, fanRpm / 825)) : 0;
     this.lastFanNorm = fanNorm;
     this.recomputeLiveFanGain();
 
-    if (!this.ctx || !this.humGain || !this.fanGain || !this.fanModOsc || !this.fanModGain || this.humOscs.length === 0) return;
-    const t = this.ctx.currentTime;
-    if (this.settings.muted || this.onMenuScreen) {
-      this.machineAudioActive = false;
-      this.liveFanGain = 0;
-      this.humGain.gain.cancelScheduledValues(t);
-      this.humGain.gain.setValueAtTime(0, t);
-      this.fanGain.gain.cancelScheduledValues(t);
-      this.fanGain.gain.setValueAtTime(0, t);
-      this.fanModGain.gain.cancelScheduledValues(t);
-      this.fanModGain.gain.setValueAtTime(0, t);
+    if (!this.ctx || !this.equipmentGain) {
       return;
     }
-
+    const t = this.ctx.currentTime;
     const headPsi = opts?.headPsi ?? 310;
     const headRatio = Math.max(0, Math.min(1, (headPsi - 310) / 300));
 
-    if (compLockedRotor) {
-      this.humOscs[0].frequency.setTargetAtTime(58, t, 0.05);
-      this.humOscs[1].frequency.setTargetAtTime(116, t, 0.05);
-      this.humOscs[2].frequency.setTargetAtTime(174, t, 0.05);
-      this.humGain.gain.setTargetAtTime(0.145, t, 0.04);
-    } else if (compRunning) {
-      const pitchShift = headRatio * 24;
-      this.humOscs[0].frequency.setTargetAtTime(60 + pitchShift, t, 0.12);
-      this.humOscs[1].frequency.setTargetAtTime(120 + pitchShift * 2, t, 0.12);
-      this.humOscs[2].frequency.setTargetAtTime(180 + pitchShift * 2.5, t, 0.12);
-      this.humGain.gain.setTargetAtTime(0.052 + headRatio * 0.048, t, 0.15);
-    } else if (fanStalled) {
-      // Stalled PSC condenser fan motor humming under power
-      this.humOscs[0].frequency.setTargetAtTime(120, t, 0.08);
-      this.humOscs[1].frequency.setTargetAtTime(240, t, 0.08);
-      this.humOscs[2].frequency.setTargetAtTime(180, t, 0.08);
-      this.humGain.gain.setTargetAtTime(0.032, t, 0.1);
+    if (humActive) {
+      this.ensureCarrierHumLoops();
+      if (this.humGain && this.humOscs.length >= 3) {
+        if (compLockedRotor) {
+          this.humOscs[0].frequency.setTargetAtTime(58, t, 0.05);
+          this.humOscs[1].frequency.setTargetAtTime(116, t, 0.05);
+          this.humOscs[2].frequency.setTargetAtTime(174, t, 0.05);
+          this.humGain.gain.setTargetAtTime(0.145, t, 0.04);
+        } else if (compRunning) {
+          const pitchShift = headRatio * 24;
+          this.humOscs[0].frequency.setTargetAtTime(60 + pitchShift, t, 0.12);
+          this.humOscs[1].frequency.setTargetAtTime(120 + pitchShift * 2, t, 0.12);
+          this.humOscs[2].frequency.setTargetAtTime(180 + pitchShift * 2.5, t, 0.12);
+          this.humGain.gain.setTargetAtTime(0.052 + headRatio * 0.048, t, 0.15);
+        } else {
+          // Stalled PSC condenser fan motor humming under power
+          this.humOscs[0].frequency.setTargetAtTime(120, t, 0.08);
+          this.humOscs[1].frequency.setTargetAtTime(240, t, 0.08);
+          this.humOscs[2].frequency.setTargetAtTime(180, t, 0.08);
+          this.humGain.gain.setTargetAtTime(0.032, t, 0.1);
+        }
+      }
     } else {
-      this.humGain.gain.cancelScheduledValues(t);
-      this.humGain.gain.setValueAtTime(0, t);
+      this.teardownCarrierHumLoops();
     }
 
-    if (!fanActive) {
-      this.liveFanGain = 0;
-      this.fanGain.gain.cancelScheduledValues(t);
-      this.fanGain.gain.setValueAtTime(0, t);
-      this.fanModGain.gain.cancelScheduledValues(t);
-      this.fanModGain.gain.setValueAtTime(0, t);
+    if (fanActive) {
+      this.ensureCarrierFanLoops();
+      if (this.fanGain && this.fanModOsc && this.fanModGain) {
+        const bpf = Math.max(6, (3 * fanRpm) / 60);
+        this.fanModOsc.frequency.setTargetAtTime(bpf, t, 0.1);
+        this.fanGain.gain.setTargetAtTime(fanNorm * 0.095, t, 0.18);
+        this.fanModGain.gain.setTargetAtTime(fanNorm * 0.012, t, 0.18);
+      }
     } else {
-      const bpf = Math.max(6, (3 * fanRpm) / 60);
-      this.fanModOsc.frequency.setTargetAtTime(bpf, t, 0.1);
-      this.fanGain.gain.setTargetAtTime(fanNorm * 0.095, t, 0.18);
-      // Scale modulator strictly with fanNorm so ZERO buzzing leaks when fan is stopped!
-      this.fanModGain.gain.setTargetAtTime(fanNorm * 0.012, t, 0.18);
+      this.liveFanGain = 0;
+      this.teardownCarrierFanLoops();
     }
-    this.machineAudioActive = compRunning || compLockedRotor || fanStalled || fanActive;
+
+    this.machineAudioActive = humActive || fanActive;
   }
 
   public updateFryerAudio(opts: {
@@ -837,26 +1163,43 @@ export class ProceduralAudioEngine {
     oilBoiling: number;
     doorOpen: boolean;
   }): void {
-    if (!this.ctx || !this.hoodGain || !this.burnerGain || !this.sizzleGain) return;
-    const t = this.ctx.currentTime;
     if (!opts.active || this.settings.muted || this.onMenuScreen) {
-      this.hoodGain.gain.cancelScheduledValues(t);
-      this.hoodGain.gain.setValueAtTime(0, t);
-      this.burnerGain.gain.cancelScheduledValues(t);
-      this.burnerGain.gain.setValueAtTime(0, t);
-      this.sizzleGain.gain.cancelScheduledValues(t);
-      this.sizzleGain.gain.setValueAtTime(0, t);
+      this.teardownFryerEquipmentLoops();
+      if (!opts.active && !this.onMenuScreen && this.audioEnvMode === 'kitchen') {
+        this.setAudioEnvironmentMode('yard');
+      }
       return;
     }
+
+    if (this.audioEnvMode !== 'kitchen') {
+      this.setAudioEnvironmentMode('kitchen');
+    }
+
+    if (!this.ctx || !this.equipmentGain) return;
+    const t = this.ctx.currentTime;
     const doorMult = opts.doorOpen ? 1.35 : 0.85;
-    this.hoodGain.gain.setTargetAtTime(0.058, t, 0.25);
-    this.burnerGain.gain.setTargetAtTime(
-      opts.burnersFiring ? 0.115 * doorMult : opts.pilotLit ? 0.014 * doorMult : 0,
-      t,
-      0.16
-    );
+    if (this.hoodGain) {
+      this.hoodGain.gain.setTargetAtTime(0.058, t, 0.25);
+    }
+
+    if (opts.burnersFiring || opts.pilotLit) {
+      this.ensureFryerBurnerLoop();
+      this.burnerGain?.gain.setTargetAtTime(
+        opts.burnersFiring ? 0.115 * doorMult : 0.014 * doorMult,
+        t,
+        0.16
+      );
+    } else {
+      this.teardownFryerBurnerLoop();
+    }
+
     const sizzleTarget = opts.oilBoiling > 0.05 ? Math.min(0.085, opts.oilBoiling * 0.075) : 0;
-    this.sizzleGain.gain.setTargetAtTime(sizzleTarget, t, 0.22);
+    if (sizzleTarget > 0) {
+      this.ensureFryerSizzleLoop();
+      this.sizzleGain?.gain.setTargetAtTime(sizzleTarget, t, 0.22);
+    } else {
+      this.teardownFryerSizzleLoop();
+    }
   }
 
   public triggerHaptic(patternMs: number[] = [12]): void {
@@ -1450,30 +1793,35 @@ export class ProceduralAudioEngine {
   public dispose(): void {
     this.disposed = true;
     this.stopShockSequence();
-    if (this.birdTimerId !== null) {
-      window.clearInterval(this.birdTimerId);
-      this.birdTimerId = null;
+    this.teardownYardAmbientLoops();
+    this.teardownKitchenAmbientLoops();
+    this.teardownCarrierEquipmentLoops();
+    this.teardownFryerEquipmentLoops();
+    for (const node of Array.from(this.ambientLoopRegistry)) {
+      this.stopAndDisconnectSource(node, true);
     }
-    if (this.cricketTimerId !== null) {
-      window.clearInterval(this.cricketTimerId);
-      this.cricketTimerId = null;
-    }
+    this.ambientLoopRegistry.clear();
     Object.values(this.musicEngines).forEach((eng) => eng?.dispose());
     Object.values(this.customMusicEngines).forEach((eng) => eng?.dispose());
     this.overrideLoader.dispose();
+    this.safeDisconnect(this.musicGain);
+    this.safeDisconnect(this.sfxGain);
+    this.safeDisconnect(this.equipmentGain);
+    this.safeDisconnect(this.ambienceGain);
+    this.safeDisconnect(this.windBusGain);
+    this.safeDisconnect(this.masterGain);
+    this.musicGain = null;
+    this.sfxGain = null;
+    this.equipmentGain = null;
+    this.ambienceGain = null;
+    this.windBusGain = null;
+    this.masterGain = null;
+    this.pinkNoiseBuf = null;
     try {
-      this.humOscs.forEach((o) => o.stop());
-      this.fanSrc?.stop();
-      this.fanModOsc?.stop();
-      this.hoodSrc?.stop();
-      this.burnerSrc?.stop();
-      this.sizzleSrc?.stop();
-      this.windSrc?.stop();
-      this.gustOsc?.stop();
-      this.droneOsc?.stop();
       void this.ctx?.close();
     } catch {
       // ignore
     }
+    this.ctx = null;
   }
 }

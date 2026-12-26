@@ -1,30 +1,12 @@
 import { CareerProfile } from '@hvac/schema';
 import { TOOL_CATALOG } from '@hvac/catalog';
 import {
-  advanceCareerCalendar,
-  createInitialCareerCalendar,
-  createInitialCareerProfile
+  createInitialCareerProfile,
+  hydrateLegacyCareerProfile
 } from '@hvac/sim-career';
 
-function hydrateCareerProfile(raw: CareerProfile): CareerProfile {
-  const baseCal = raw.calendar;
-  if (
-    !baseCal ||
-    typeof baseCal.year !== 'number' ||
-    typeof baseCal.dayOfYear !== 'number' ||
-    !baseCal.season ||
-    !baseCal.dateLabel
-  ) {
-    const initial = createInitialCareerCalendar();
-    const daysAhead = Math.max(0, (Math.floor(raw.inGameDay) || 1) - 1);
-    const migratedCal = daysAhead > 0 ? advanceCareerCalendar(initial, daysAhead) : initial;
-    return {
-      ...raw,
-      inGameDay: migratedCal.inGameDay,
-      calendar: migratedCal
-    };
-  }
-  return raw;
+function hydrateCareerProfile(raw: Partial<CareerProfile> | null | undefined): CareerProfile {
+  return hydrateLegacyCareerProfile(raw, TOOL_CATALOG);
 }
 
 const DB_NAME = 'fieldcraft_hvacr_db';

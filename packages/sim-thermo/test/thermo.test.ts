@@ -532,4 +532,102 @@ describe('Pitco SG14 Oil Vat Thermal & Runaway Model', () => {
       }
     }
   });
+
+  it('remains finite and bounded across 45°F–115°F ambient extremes for all 6 refrigerants and Pitco oil vat', () => {
+    const refs = ['R-410A', 'R-454B', 'R-32', 'R-404A', 'R-134a', 'R-290'] as const;
+    const noFaults = {
+      condenserBlockagePct: 0,
+      chargeLossOz: 0,
+      drierRestrictionLevel: 0,
+      nonCondensablePsi: 0,
+      oilLeakCue: false,
+      hpsFaultOpen: false,
+      lpsFaultOpen: false,
+      leakingSchraderCore: false
+    };
+
+    for (const ref of refs) {
+      for (const amb of [45, 65, 85, 105, 115]) {
+        for (const elev of [0, 6000]) {
+          const st = createInitialVaporCycleState(ref, amb, elev, 104);
+          let snap;
+          for (let i = 0; i < 60; i++) {
+            snap = stepVaporCycle(st, {
+              dtSec: 1.0,
+              compRunning: true,
+              compCurrentAmps: 14.6,
+              contactorClosed: true,
+              contactorResistanceOhm: 0.02,
+              fanRunning: true,
+              capHermUf: 45,
+              hasActiveLeak: false,
+              faults: noFaults
+            });
+            expect(Number.isFinite(snap.suctionPsig)).toBe(true);
+            expect(Number.isFinite(snap.liquidPsig)).toBe(true);
+            expect(Number.isFinite(snap.superheatF)).toBe(true);
+            expect(Number.isFinite(snap.subcoolingF)).toBe(true);
+            expect(Number.isFinite(snap.drierDeltaTF)).toBe(true);
+            expect(Number.isFinite(snap.compressionRatio)).toBe(true);
+            expect(snap.liquidPsig).toBeLessThan(850);
+            expect(snap.suctionPsig).toBeGreaterThan(-15);
+            for (const temp of Object.values(snap.surfaceTemps)) {
+              expect(Number.isFinite(temp)).toBe(true);
+            }
+          }
+          // NaN dt guard produces zero NaN poisoning
+          const afterNanDt = stepVaporCycle(st, {
+            dtSec: Number.NaN,
+            compRunning: true,
+            compCurrentAmps: 14.6,
+            contactorClosed: true,
+            contactorResistanceOhm: 0.02,
+            fanRunning: true,
+            capHermUf: 45,
+            hasActiveLeak: false,
+            faults: noFaults
+          });
+          expect(Number.isFinite(afterNanDt.liquidPsig)).toBe(true);
+          expect(Number.isFinite(afterNanDt.suctionPsig)).toBe(true);
+        }
+      }
+    }
+
+    for (const amb of [45, 74, 86, 104, 115]) {
+      const vat = createInitialOilVatState(180, amb, 350);
+      expect(vat.ambientTempF).toBeGreaterThanOrEqual(74);
+      expect(vat.ambientTempF).toBeLessThanOrEqual(104);
+      for (let i = 0; i < 40; i++) {
+        const res = stepOilVat(vat, {
+          dtSec: 1.0,
+          mainBurnersFiring: vat.tstatClosed,
+          pilotLit: true,
+          cloggedPilot: false,
+          weldedTstat: false,
+          openTstat: false,
+          manifoldPressureInWc: vat.tstatClosed ? 4.0 : 0,
+          ambientTempF: amb
+        });
+        expect(Number.isFinite(res.oilTempF)).toBe(true);
+        expect(res.oilTempF).toBeGreaterThanOrEqual(74);
+        expect(res.oilTempF).toBeLessThanOrEqual(500);
+        expect(Number.isFinite(res.vatOilSmokeLevel)).toBe(true);
+        expect(Number.isFinite(res.oilBoilingActivity)).toBe(true);
+        for (const temp of Object.values(res.surfaceTemps)) {
+          expect(Number.isFinite(temp)).toBe(true);
+        }
+      }
+      const afterNanDt = stepOilVat(vat, {
+        dtSec: Number.NaN,
+        mainBurnersFiring: false,
+        pilotLit: true,
+        cloggedPilot: false,
+        weldedTstat: false,
+        openTstat: false,
+        manifoldPressureInWc: 0,
+        ambientTempF: Number.NaN
+      });
+      expect(Number.isFinite(afterNanDt.oilTempF)).toBe(true);
+    }
+  });
 });

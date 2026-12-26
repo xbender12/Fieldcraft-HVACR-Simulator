@@ -21,6 +21,8 @@ interface SimDebugStats {
   triangles: number;
   geometries: number;
   textures: number;
+  glbFallbackCount?: number;
+  activeAmbientLoops?: number;
   fps: number;
   graphicsQuality?: string;
   resolvedPreset?: 'potato' | 'performance' | 'balanced' | 'max';
@@ -101,6 +103,8 @@ interface SimDebugBridge {
     yardCount?: number;
     totalLoaded: number;
     totalExpected: number;
+    glbFallbackCount?: number;
+    glbFallbackReasons?: string[];
   };
   setEnvironment?: (env: Record<string, unknown>) => Record<string, unknown>;
   getEnvironmentState?: () => Record<string, unknown>;
@@ -256,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural Environments & Fryer Academy E2E Suite', () => {
+test.describe('FieldCraft 3D v0.11.1 — Vertical Slice, Pitco SG14, Procedural Environments, Fryer Academy & Stabilization E2E Suite', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.0 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.0');
+    // Assert v0.11.1 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.1');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.0');
+    expect(appVersion).toBe('0.11.1');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -295,7 +299,7 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
     const glbHero = await page.evaluate(() => window.__SIM_DEBUG__?.getGlbHeroStatus?.());
     expect(glbHero?.socketCount ?? 0).toBeGreaterThanOrEqual(20);
 
-    // Confirm all 21/21 Carrier + shared tool/prop GLBs + 5 modular yard GLBs loaded (Pitco + Kitchen 7 GLBs lazy-load on Pitco switch)
+    // Confirm all 26/33 Carrier + shared tool/prop + modular yard GLBs loaded (Pitco + Kitchen 7 GLBs lazy-load on Pitco switch)
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()), { timeout: 15_000 })
       .toMatchObject({
@@ -303,8 +307,8 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
         toolCount: 5,
         propCount: 4,
         yardCount: 5,
-        totalLoaded: 21,
-        totalExpected: 28
+        totalLoaded: 26,
+        totalExpected: 33
       });
 
     // Confirm deterministic seeded RNG jobsite variation updates cleanly
@@ -1210,7 +1214,7 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
     await waitForPlayReady(page);
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()?.totalLoaded ?? 0), { timeout: 15_000 })
-      .toBe(21);
+      .toBe(26);
 
     // 1. Wait for initial LoadingScreen fade-out, verify Walk DC <= 45
     await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
@@ -1304,7 +1308,7 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
     await waitForPlayReady(page);
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()?.totalLoaded ?? 0), { timeout: 15_000 })
-      .toBe(21);
+      .toBe(26);
     await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
 
     // Start OB-01 in career mode
@@ -2174,7 +2178,7 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.0');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.1');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2306,7 +2310,7 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
     await waitForPlayReady(page);
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()?.totalLoaded ?? 0), { timeout: 15_000 })
-      .toBe(21);
+      .toBe(26);
     await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
 
     await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
@@ -2824,14 +2828,14 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
       .toBe('PITCO-01');
 
-    // Confirm all 7 Pitco + Kitchen GLBs loaded (2 pitco + 5 kitchen)
+    // Confirm all 7 Pitco + Kitchen GLBs loaded (2 pitco + 5 kitchen) -> 33/33 total
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()), { timeout: 15_000 })
       .toMatchObject({
         pitcoCount: 2,
         kitchenCount: 5,
-        totalLoaded: 28,
-        totalExpected: 28
+        totalLoaded: 33,
+        totalExpected: 33
       });
 
     // Confirm drawCalls <= 45 in Kitchen Walk view
@@ -3417,6 +3421,324 @@ test.describe('FieldCraft 3D v0.11.0 — Vertical Slice, Pitco SG14, Procedural 
       Math.abs((kitchenMemAfter?.textures ?? 0) - kitchenMemSamples[kitchenMemSamples.length - 1].texs),
       'Kitchen preset switching must not leak textures'
     ).toBeLessThanOrEqual(2);
+
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 21 — v0.11.1 Quantitative Warmup-Plateau GPU, Audio & .glb Leak Verification', async ({ page }) => {
+    test.setTimeout(120_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const failedRequests: string[] = [];
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    const waitForFrames = async (count = 3) => {
+      await page.evaluate(
+        (n) =>
+          new Promise<void>((resolve) => {
+            let remaining = n;
+            const tick = () => {
+              remaining -= 1;
+              if (remaining <= 0) resolve();
+              else requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }),
+        count
+      );
+    };
+
+    const waitForStopReady = async (opts: {
+      ticketId: string;
+      applianceId: string;
+      layoutPreset: string;
+      timeOfDay: string;
+      ambientTempF: number;
+      minLoadedGlbs: number;
+    }) => {
+      await page.evaluate(
+        ({ ticketId }) => {
+          const dbg = window.__SIM_DEBUG__;
+          if (!dbg) throw new Error('window.__SIM_DEBUG__ missing');
+          dbg.loadTicketById(ticketId, 'sandbox');
+        },
+        { ticketId: opts.ticketId }
+      );
+
+      await page.waitForFunction(
+        ({ ticketId, applianceId, minLoadedGlbs }) => {
+          const dbg = window.__SIM_DEBUG__;
+          if (!dbg) return false;
+          const snap = dbg.getSnapshot?.();
+          const stats = dbg.getStats?.();
+          const glb = dbg.getLoadedGlbSummary?.();
+          return (
+            stats?.sceneMode === 'play' &&
+            stats.drawCalls > 0 &&
+            snap?.ticket?.ticketId === ticketId &&
+            snap?.applianceId === applianceId &&
+            (glb?.totalLoaded ?? 0) >= minLoadedGlbs
+          );
+        },
+        {
+          ticketId: opts.ticketId,
+          applianceId: opts.applianceId,
+          minLoadedGlbs: opts.minLoadedGlbs
+        },
+        { timeout: 20_000 }
+      );
+
+      await page.evaluate(
+        ({ layoutPreset, timeOfDay, ambientTempF, applianceId }) => {
+          const dbg = window.__SIM_DEBUG__!;
+          const env = {
+            seed: `LEAK-${layoutPreset}-${timeOfDay}`,
+            seedSource: 'sandbox_override',
+            layoutPreset,
+            unitPlacementSlot: applianceId === 'pitco_sg14_gas_fryer' ? 'fryer_slot_0' : 'pad_slot_0',
+            season: 'summer',
+            timeOfDay,
+            weather: 'clear',
+            ambientTempF,
+            calendarDateLabel: 'Jun 15'
+          };
+          dbg.sendCommand({ type: 'SET_ENVIRONMENT', environment: env });
+          dbg.setEnvironment?.(env);
+        },
+        {
+          layoutPreset: opts.layoutPreset,
+          timeOfDay: opts.timeOfDay,
+          ambientTempF: opts.ambientTempF,
+          applianceId: opts.applianceId
+        }
+      );
+
+      await page.waitForFunction(
+        ({ ticketId, applianceId, layoutPreset, timeOfDay, minLoadedGlbs }) => {
+          const dbg = window.__SIM_DEBUG__;
+          if (!dbg) return false;
+          const snap = dbg.getSnapshot?.();
+          const stats = dbg.getStats?.();
+          const glb = dbg.getLoadedGlbSummary?.();
+          const envState = dbg.getEnvironmentState?.() as
+            | { yardPreset?: string; kitchenPreset?: string; environment?: { timeOfDay?: string } }
+            | undefined;
+          const activePreset = applianceId === 'pitco_sg14_gas_fryer'
+            ? envState?.kitchenPreset
+            : envState?.yardPreset;
+          return (
+            stats?.sceneMode === 'play' &&
+            stats.drawCalls > 0 &&
+            snap?.ticket?.ticketId === ticketId &&
+            snap?.applianceId === applianceId &&
+            snap?.environment?.timeOfDay === timeOfDay &&
+            snap?.environment?.layoutPreset === layoutPreset &&
+            activePreset === layoutPreset &&
+            envState?.environment?.timeOfDay === timeOfDay &&
+            (glb?.totalLoaded ?? 0) >= minLoadedGlbs
+          );
+        },
+        {
+          ticketId: opts.ticketId,
+          applianceId: opts.applianceId,
+          layoutPreset: opts.layoutPreset,
+          timeOfDay: opts.timeOfDay,
+          minLoadedGlbs: opts.minLoadedGlbs
+        },
+        { timeout: 20_000 }
+      );
+      await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+      await waitForFrames(3);
+
+      return page.evaluate(() => {
+        const dbg = window.__SIM_DEBUG__!;
+        const stats = dbg.getStats();
+        const glb = dbg.getLoadedGlbSummary?.();
+        const audio = dbg.getAudioDiagnostics?.() as { activeAmbientLoops?: number } | null;
+        return {
+          geometries: stats.geometries,
+          textures: stats.textures,
+          drawCalls: stats.drawCalls,
+          triangles: stats.triangles,
+          glbFallbackCount: stats.glbFallbackCount ?? glb?.glbFallbackCount ?? 0,
+          glbFallbackReasons: glb?.glbFallbackReasons ?? [],
+          totalLoaded: glb?.totalLoaded ?? 0,
+          totalExpected: glb?.totalExpected ?? 33,
+          activeAmbientLoops: stats.activeAmbientLoops ?? audio?.activeAmbientLoops ?? -1
+        };
+      });
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await waitForFrames(3);
+
+    // 1. Real pointer click on Main Menu first so AudioContext unlocks cleanly
+    await page.locator('.menu-music-pill').click();
+    await waitForFrames(3);
+
+    const menuSample = await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__!;
+      const stats = dbg.getStats();
+      const audio = dbg.getAudioDiagnostics?.() as { activeAmbientLoops?: number } | null;
+      return {
+        sceneMode: stats.sceneMode,
+        activeAmbientLoops: stats.activeAmbientLoops ?? audio?.activeAmbientLoops ?? -1,
+        drawCalls: stats.drawCalls,
+        geometries: stats.geometries,
+        textures: stats.textures
+      };
+    });
+    expect(menuSample.sceneMode).toBe('menu');
+    expect(menuSample.activeAmbientLoops, 'Main Menu must have 0 active ambient loops').toBe(0);
+
+    // Start Career via real button click to enter Play scene
+    await page.locator('.menu-btn.primary').click();
+    await waitForPlayReady(page);
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // 2. Warmup Cycle: Carrier Yard (midday) -> Pitco Kitchen (dusk_night)
+    const warmupYard = await waitForStopReady({
+      ticketId: 'OB-01',
+      applianceId: 'carrier_24sca536_3ton',
+      layoutPreset: 'open_patio',
+      timeOfDay: 'midday',
+      ambientTempF: 90,
+      minLoadedGlbs: 26
+    });
+    expect(warmupYard.glbFallbackCount, `Warmup Yard GLB fallbacks: ${warmupYard.glbFallbackReasons.join(', ')}`).toBe(0);
+
+    const warmupPitco = await waitForStopReady({
+      ticketId: 'PITCO-01',
+      applianceId: 'pitco_sg14_gas_fryer',
+      layoutPreset: 'wide_chain_cookline',
+      timeOfDay: 'dusk_night',
+      ambientTempF: 88,
+      minLoadedGlbs: 33
+    });
+    expect(warmupPitco.totalLoaded).toBe(33);
+    expect(warmupPitco.totalExpected).toBe(33);
+    expect(warmupPitco.glbFallbackCount, `Warmup Pitco GLB fallbacks: ${warmupPitco.glbFallbackReasons.join(', ')}`).toBe(0);
+    expect(warmupPitco.drawCalls).toBeLessThanOrEqual(45);
+    expect(warmupPitco.activeAmbientLoops).toBeLessThanOrEqual(3);
+
+    const B_geom = warmupPitco.geometries;
+    const B_tex = warmupPitco.textures;
+
+    // 3. Leak Stress Loop: 5 consecutive switches alternating Carrier Yard & Pitco Kitchen
+    const stops = [
+      { label: 'Stop 1: Yard (golden_hour)', ticketId: 'OB-01', applianceId: 'carrier_24sca536_3ton', layoutPreset: 'open_patio', timeOfDay: 'golden_hour', ambientTempF: 86 },
+      { label: 'Stop 2: Kitchen (morning)', ticketId: 'PITCO-01', applianceId: 'pitco_sg14_gas_fryer', layoutPreset: 'tight_diner_corner', timeOfDay: 'morning', ambientTempF: 82 },
+      { label: 'Stop 3: Yard (dusk_night)', ticketId: 'OB-01', applianceId: 'carrier_24sca536_3ton', layoutPreset: 'side_yard_alley', timeOfDay: 'dusk_night', ambientTempF: 78 },
+      { label: 'Stop 4: Kitchen (midday)', ticketId: 'PITCO-01', applianceId: 'pitco_sg14_gas_fryer', layoutPreset: 'wide_chain_cookline', timeOfDay: 'midday', ambientTempF: 94 },
+      { label: 'Stop 5: Yard (midday)', ticketId: 'OB-01', applianceId: 'carrier_24sca536_3ton', layoutPreset: 'right_breezeway_shrubs', timeOfDay: 'midday', ambientTempF: 92 }
+    ];
+
+    const rows: Array<{
+      stage: string;
+      geometries: number;
+      textures: number;
+      drawCalls: number;
+      glbFallbackCount: number;
+      activeAmbientLoops: number;
+      totalLoaded: number;
+    }> = [
+      {
+        stage: 'Main Menu (unlocked)',
+        geometries: menuSample.geometries,
+        textures: menuSample.textures,
+        drawCalls: menuSample.drawCalls,
+        glbFallbackCount: 0,
+        activeAmbientLoops: menuSample.activeAmbientLoops,
+        totalLoaded: 0
+      },
+      {
+        stage: 'Warmup: Yard (midday)',
+        geometries: warmupYard.geometries,
+        textures: warmupYard.textures,
+        drawCalls: warmupYard.drawCalls,
+        glbFallbackCount: warmupYard.glbFallbackCount,
+        activeAmbientLoops: warmupYard.activeAmbientLoops,
+        totalLoaded: warmupYard.totalLoaded
+      },
+      {
+        stage: 'Warmup Baseline: Kitchen (dusk_night)',
+        geometries: B_geom,
+        textures: B_tex,
+        drawCalls: warmupPitco.drawCalls,
+        glbFallbackCount: warmupPitco.glbFallbackCount,
+        activeAmbientLoops: warmupPitco.activeAmbientLoops,
+        totalLoaded: warmupPitco.totalLoaded
+      }
+    ];
+
+    for (const stop of stops) {
+      const s = await waitForStopReady({
+        ticketId: stop.ticketId,
+        applianceId: stop.applianceId,
+        layoutPreset: stop.layoutPreset,
+        timeOfDay: stop.timeOfDay,
+        ambientTempF: stop.ambientTempF,
+        minLoadedGlbs: 33
+      });
+      rows.push({
+        stage: stop.label,
+        geometries: s.geometries,
+        textures: s.textures,
+        drawCalls: s.drawCalls,
+        glbFallbackCount: s.glbFallbackCount,
+        activeAmbientLoops: s.activeAmbientLoops,
+        totalLoaded: s.totalLoaded
+      });
+
+      expect(s.totalLoaded, `${stop.label}: all 33 GLBs loaded`).toBe(33);
+      expect(s.glbFallbackCount, `${stop.label}: glbFallbackCount === 0 (${s.glbFallbackReasons.join(', ')})`).toBe(0);
+      expect(s.geometries, `${stop.label}: geometries (${s.geometries}) <= B_geom+2 (${B_geom + 2})`).toBeLessThanOrEqual(B_geom + 2);
+      expect(s.textures, `${stop.label}: textures (${s.textures}) <= B_tex+2 (${B_tex + 2})`).toBeLessThanOrEqual(B_tex + 2);
+      expect(s.drawCalls, `${stop.label}: drawCalls (${s.drawCalls}) <= 45`).toBeLessThanOrEqual(45);
+      expect(s.activeAmbientLoops, `${stop.label}: activeAmbientLoops in [1..3]`).toBeGreaterThanOrEqual(1);
+      expect(s.activeAmbientLoops, `${stop.label}: activeAmbientLoops (${s.activeAmbientLoops}) <= 3`).toBeLessThanOrEqual(3);
+    }
+
+    // 4. Return to Main Menu and verify ambient loops cleanly drop back to 0
+    await page.locator('.hud-top-right').getByRole('button', { name: '⚙', exact: true }).click();
+    await expect(page.locator('.settings-shell')).toBeVisible();
+    await page.locator('.settings-shell').getByRole('button', { name: 'Main Menu', exact: true }).click();
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getStats?.()?.sceneMode === 'menu', undefined, { timeout: 10_000 });
+    await waitForFrames(3);
+
+    const menuReturnSample = await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__!;
+      const stats = dbg.getStats();
+      const audio = dbg.getAudioDiagnostics?.() as { activeAmbientLoops?: number } | null;
+      return {
+        activeAmbientLoops: stats.activeAmbientLoops ?? audio?.activeAmbientLoops ?? -1,
+        drawCalls: stats.drawCalls,
+        geometries: stats.geometries,
+        textures: stats.textures
+      };
+    });
+    rows.push({
+      stage: 'Return to Main Menu',
+      geometries: menuReturnSample.geometries,
+      textures: menuReturnSample.textures,
+      drawCalls: menuReturnSample.drawCalls,
+      glbFallbackCount: 0,
+      activeAmbientLoops: menuReturnSample.activeAmbientLoops,
+      totalLoaded: 33
+    });
+    expect(menuReturnSample.activeAmbientLoops, 'Return to Main Menu must stop all ambient loops (0)').toBe(0);
+
+    console.log('\n=== Test 21 Warmup-Plateau GPU, Audio & GLB Leak Table ===');
+    console.log(`Post-warmup Baselines: B_geom=${B_geom}, B_tex=${B_tex}`);
+    console.table(rows);
 
     expect(failedRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);

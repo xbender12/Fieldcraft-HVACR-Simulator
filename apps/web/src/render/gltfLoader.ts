@@ -5,9 +5,17 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import type { ApplianceDef } from '@hvac/schema';
 
 import { mergeVertexColoredParts } from './meshBatcher.js';
+import { disposeObjectSubtree } from './disposal.js';
 
 const GLB_MAGIC_UINT32 = 0x46546c67; // "glTF" in little-endian
-const SOCKET_PREFIXES = ['SOCK_SCREW_', 'SOCK_TERM_', 'SOCK_PORT_', 'SOCK_CLAMP_', 'SOCK_PART_'] as const;
+const SOCKET_PREFIXES = [
+  'SOCK_SCREW_',
+  'SOCK_TERM_',
+  'SOCK_PORT_',
+  'SOCK_CLAMP_',
+  'SOCK_PART_',
+  'SOCK_YARD_'
+] as const;
 
 export interface TwoBucketBatchOptions {
   excludeSubtrees?: Array<THREE.Object3D | null | undefined>;
@@ -231,6 +239,8 @@ export interface LoadGlbOptions {
   /** Optional existing anchor maps to populate directly (shared with procedural rigs). */
   socketAnchors?: Map<string, THREE.Object3D>;
   terminalAnchors?: Map<string, THREE.Object3D>;
+  /** Required SOCK_* empty names that must exist in the loaded GLB; missing entries trigger fallback telemetry. */
+  requiredSockets?: readonly string[];
   /** Override base path for Basis KTX2 transcoder files (default '/basis/'). */
   transcoderPath?: string;
 }
@@ -239,25 +249,7 @@ export interface LoadGlbOptions {
  * Recursively disposes all geometries, materials, and textures owned by a loaded glTF scene subtree.
  */
 export function disposeGlbSubtree(root: THREE.Object3D): void {
-  const seenMats = new Set<THREE.Material>();
-  const seenTex = new Set<THREE.Texture>();
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-      obj.geometry.dispose();
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const m of mats) {
-        if (seenMats.has(m)) continue;
-        seenMats.add(m);
-        for (const val of Object.values(m)) {
-          if (val instanceof THREE.Texture && !seenTex.has(val)) {
-            seenTex.add(val);
-            val.dispose();
-          }
-        }
-        m.dispose();
-      }
-    }
-  });
+  disposeObjectSubtree(root);
 }
 
 /**
@@ -369,6 +361,14 @@ export class GlbAssetLoader {
       options.terminalAnchors,
       options.applianceDef
     );
+
+    if (options.requiredSockets && options.requiredSockets.length > 0) {
+      const missing = options.requiredSockets.filter((req) => !sockets.has(req));
+      if (missing.length > 0) {
+        disposeGlbSubtree(gltf.scene);
+        return null;
+      }
+    }
 
     return {
       url,

@@ -1,8 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.0`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.11.1`) from what is **planned next**.
 
-## Implemented & Verified (`v0.11.0` — Procedural Environments, Modular Yard Kit, Calendar Seasons & Full AC + Fryer Academy)
+## Implemented & Verified (`v0.11.1` — Stabilization, Appliance Plugin Registry, Leak/Audio Hardening & Full-Game QA)
+
+- [x] **Stabilization, Architecture & Full-Game QA (`v0.11.1`)**: Thin Appliance Plugin Registry (`packages/catalog/src/applianceRegistry.ts`, `apps/web/src/render/appliances/applianceRegistry.ts`, `WorkerApplianceAdapter` in `simEngine.ts`); centralized WebGL disposal (`apps/web/src/render/disposal.ts`); read-only `glbFallbackCount`, `glbFallbackReasons`, `activeAmbientLoops`, and accurate `totalExpected: 33` telemetry in `window.__SIM_DEBUG__` and `DevDebugPanel`; `hydrateLegacyCareerProfile()` legacy save migration with all 5 Pitco SKUs and baseline tools; leap-year `Feb 29` calendar fix, symmetric cross-appliance wire/node/command isolation, and `NaN` guards; `PitcoLadderSchematic` pulsing 2D probe rings + Oil temp badge, `gas_valve` & `control_bay` tutorial camera fixes, and all 8 Pitco fault mappings; `shrub_step_2` sightline fix (`right_breezeway_shrubs` `gauges`/`valves`), `FpsController` Walk Mode bounds clamping, Pitco highlight anchor fixes (`bag_tool_meter`), and strict ambient audio loop teardown (`0` menu, `2` suburban yard, `3` rooftop/workshop, `1` kitchen). Verified across **93/93 Vitest**, **33/33 GLBs**, **21/21 Playwright E2E** (incl. `Test 21` flat leak plateau: `B_geom=75, B_tex=22 → 76/22` across all 5 switches, `0` fallbacks), and 8 live Chromium `dist/` screenshots (`0/0/0` errors).
 
 - [x] **Monorepo & Contracts**: npm workspaces (`@hvac/schema`, `@hvac/sim-electrical`, `@hvac/sim-thermo`, `@hvac/sim-career`, `@hvac/catalog`, `@hvac/web`) with Zod runtime validation.
 - [x] **Complex MNA Electrical Solver**: AC/DC phasor solver, Carrier 24SCA536 circuit (1P+shunt `L2–T2`, PSC capacitor topology, C-S-R + thermal overload, ghost voltage `10 MΩ` vs `3 kΩ` LoZ, live-Ω ceramic fuse blow, L1+L2 clamp flux cancellation), and Pitco SG14 millivolt loop math kernel.

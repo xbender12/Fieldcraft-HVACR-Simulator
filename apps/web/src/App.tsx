@@ -107,7 +107,7 @@ export function App() {
   const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
   const [pinnedPos, setPinnedPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    return { x: Math.max(12, w - 266), y: 98 };
+    return { x: Math.max(12, w - 266), y: w <= 720 ? 124 : 98 };
   });
   const pinnedDragRef = useRef<{ active: boolean; ox: number; oy: number }>({ active: false, ox: 0, oy: 0 });
   const [shutterFlash, setShutterFlash] = useState(false);
@@ -455,6 +455,10 @@ export function App() {
 
   const equipAndFocusManifold = () => {
     const cur = simRef.current?.getSnapshot() ?? null;
+    if (cur && getApplianceKind(cur.applianceId) === 'pitco_sg14') {
+      flashToast('Manifold gauges are not used on the Pitco SG14 gas fryer.');
+      return;
+    }
     const { manifoldId } = getEquippedIds(cur, profileRef.current);
     if (!cur?.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
     setManifoldDeployed(true);
@@ -685,9 +689,13 @@ export function App() {
               send({ type: 'EQUIP_TOOL', toolId: meterId });
               focusCam('meter');
             } else if (data.toolId.startsWith('manifold_')) {
-              setManifoldDeployed(true);
-              send({ type: 'EQUIP_TOOL', toolId: manifoldId });
-              focusCam('gauges');
+              if (getApplianceKind(cur.applianceId) === 'pitco_sg14') {
+                flashToast('Manifold gauges are not used on the Pitco SG14 gas fryer.');
+              } else {
+                setManifoldDeployed(true);
+                send({ type: 'EQUIP_TOOL', toolId: manifoldId });
+                focusCam('gauges');
+              }
             } else {
               send({ type: 'EQUIP_TOOL', toolId: data.toolId });
             }
@@ -904,6 +912,7 @@ export function App() {
         }
       });
       manager.setStepSimHook((dtMs) => sim.send({ type: 'STEP_SIM', dtMs }));
+      manager.setAudioTelemetryGetter(() => audio.getActiveAmbientLoopCount());
       manager.attachLoupeCanvas(loupeCanvasRef.current);
       manager.setSceneMode('menu');
       audio.setHapticFallback((amp, dur) => manager.triggerMicroImpulse(amp, dur));
@@ -1017,6 +1026,13 @@ export function App() {
     audioRef.current?.setMenuMode(screen === 'menu');
     if (screen === 'menu') {
       audioRef.current?.updateAmbientMachine(false, false, 0);
+      audioRef.current?.updateFryerAudio({
+        active: false,
+        pilotLit: false,
+        burnersFiring: false,
+        oilBoiling: 0,
+        doorOpen: false
+      });
       setHoverInfo(null);
       setShowTablet(false);
       setShowSchematic(false);
@@ -1181,6 +1197,14 @@ export function App() {
 
   const handleLoadTicket = (ticket: JobTicket, mode: 'career' | 'sandbox', ref?: RefrigerantId) => {
     clearSessionPhotosAndSafety();
+    audioRef.current?.updateAmbientMachine(false, false, 0);
+    audioRef.current?.updateFryerAudio({
+      active: false,
+      pilotLit: false,
+      burnersFiring: false,
+      oilBoiling: 0,
+      doorOpen: false
+    });
     setInvoice(null);
     setPrevInvoiceProfile(null);
     setShowSchematic(false);
@@ -1296,6 +1320,13 @@ export function App() {
     sceneRef.current?.setSceneMode('menu');
     audioRef.current?.setMenuMode(true);
     audioRef.current?.updateAmbientMachine(false, false, 0);
+    audioRef.current?.updateFryerAudio({
+      active: false,
+      pilotLit: false,
+      burnersFiring: false,
+      oilBoiling: 0,
+      doorOpen: false
+    });
     pushDevLog('event', 'Full career database reset to fresh Day 1 / OB-01');
     flashToast('All career progress reset — ready for a fresh Day 1 start.');
   };
@@ -1590,12 +1621,14 @@ export function App() {
                     >
                       3D Multimeter
                     </button>
-                    <button
-                      class={requiredDockTool === 'manifold' ? 'dock-btn-pulse' : ''}
-                      onClick={equipAndFocusManifold}
-                    >
-                      3D Manifold
-                    </button>
+                    {!isPitco && (
+                      <button
+                        class={requiredDockTool === 'manifold' ? 'dock-btn-pulse' : ''}
+                        onClick={equipAndFocusManifold}
+                      >
+                        3D Manifold
+                      </button>
+                    )}
                     <button
                       class={requiredDockTool === 'soap' ? 'dock-btn-pulse' : ''}
                       onClick={() => { send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' }); send({ type: 'TOGGLE_BAG_OPEN', open: false }); }}
@@ -1858,6 +1891,13 @@ export function App() {
                   sceneRef.current?.setSceneMode('menu');
                   audioRef.current?.setMenuMode(true);
                   audioRef.current?.updateAmbientMachine(false, false, 0);
+                  audioRef.current?.updateFryerAudio({
+                    active: false,
+                    pilotLit: false,
+                    burnersFiring: false,
+                    oilBoiling: 0,
+                    doorOpen: false
+                  });
                 }}
               >
                 Main Menu
@@ -1924,6 +1964,13 @@ export function App() {
             sceneRef.current?.setSceneMode('menu');
             audioRef.current?.setMenuMode(true);
             audioRef.current?.updateAmbientMachine(false, false, 0);
+            audioRef.current?.updateFryerAudio({
+              active: false,
+              pilotLit: false,
+              burnersFiring: false,
+              oilBoiling: 0,
+              doorOpen: false
+            });
           }}
           onAnswerQuiz={handleAnswerQuiz}
           onQuizAudioCue={(cue) => audioRef.current?.playCue(cue)}
@@ -2096,6 +2143,14 @@ export function App() {
           onReturnToMenu={() => {
             clearSessionPhotosAndSafety();
             setShowSettings(false);
+            audioRef.current?.updateAmbientMachine(false, false, 0);
+            audioRef.current?.updateFryerAudio({
+              active: false,
+              pilotLit: false,
+              burnersFiring: false,
+              oilBoiling: 0,
+              doorOpen: false
+            });
             setScreen('menu');
           }}
           onExportSave={handleExportCareer}

@@ -1,10 +1,15 @@
 import { CameraPresetKey, SimSnapshot } from '@hvac/schema';
 import { useState } from 'preact/hooks';
-import { NODE_PLAIN_ROLES } from './tutorialGuidance.js';
+import { NODE_PLAIN_ROLES, shortNodeLabel } from './tutorialGuidance.js';
 
 interface Props {
   snapshot: SimSnapshot;
   colorblind: boolean;
+  guidedHints?: boolean;
+  highlightColor?: string;
+  nextNodeId?: string | null;
+  nextNodeLead?: 'red' | 'black' | null;
+  targetNodes?: [string, string] | null;
   onFocusComponent: (preset: CameraPresetKey) => void;
   onProbeNode: (nodeId: string, which?: 'red' | 'black') => void;
   onProbePair: (redNode: string, blackNode: string) => void;
@@ -20,6 +25,11 @@ interface Props {
 export function PitcoLadderSchematic({
   snapshot,
   colorblind,
+  guidedHints = true,
+  highlightColor = '#00E5FF',
+  nextNodeId = null,
+  nextNodeLead = null,
+  targetNodes = null,
   onFocusComponent,
   onProbeNode,
   onProbePair
@@ -52,29 +62,77 @@ export function PitcoLadderSchematic({
   const nodeDot = (x: number, y: number, node: string, lbl: string, lblDy = 13) => {
     const p = isProbed(node);
     const fill = p === 'red' ? '#ef4444' : p === 'black' ? '#38bdf8' : '#e2e8f0';
+    const isNextTarget = guidedHints && nextNodeId === node;
+    const isSecondaryTarget =
+      guidedHints && !isNextTarget && !!targetNodes && (targetNodes[0] === node || targetNodes[1] === node);
+    const targetStroke = nextNodeLead === 'red' ? '#ef4444' : highlightColor;
+    const tagText = `NEXT: ${shortNodeLabel(node)} (${nextNodeLead === 'red' ? 'RED' : 'BLK'})`;
+    const tagW = Math.max(66, tagText.length * 4.5 + 8);
+    const tagX = Math.max(tagW / 2 + 4, Math.min(456 - tagW / 2, x));
+    const tagY = y < 56 ? y + 22 : y - 22;
+    const roleDesc = NODE_PLAIN_ROLES[node] ?? node;
     return (
       <g
         style={{ cursor: 'pointer' }}
         onClick={(ev) => onProbeNode(node, ev.shiftKey ? 'black' : undefined)}
       >
-        <title>{NODE_PLAIN_ROLES[node] ?? node}</title>
+        <title>{`${roleDesc}${isNextTarget ? ` — ${tagText}` : ''}`}</title>
+        {isNextTarget && (
+          <>
+            {nextNodeLead === 'black' && (
+              <circle cx={x} cy={y} r={11} fill="none" stroke="#ffffff" stroke-width="1.6" opacity="0.92" />
+            )}
+            <circle cx={x} cy={y} r={10} fill="none" stroke={targetStroke} stroke-width="2.2" opacity="0.95">
+              <animate attributeName="r" values="7;15;7" dur="0.95s" repeatCount="indefinite" />
+              <animate attributeName="opacity" values="1;0.45;1" dur="0.95s" repeatCount="indefinite" />
+            </circle>
+          </>
+        )}
+        {isSecondaryTarget && (
+          <circle cx={x} cy={y} r={7.5} fill="none" stroke="#fde047" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.8" />
+        )}
         {p && (
           <circle cx={x} cy={y} r={9} fill="none" stroke={fill} stroke-width="2" opacity="0.92">
             <animate attributeName="r" values="6;13;6" dur="1.1s" repeatCount="indefinite" />
           </circle>
         )}
-        <circle cx={x} cy={y} r={4.2} fill={fill} stroke="#0f172a" stroke-width="1" />
+        <circle cx={x} cy={y} r={isNextTarget ? 5 : 4.2} fill={fill} stroke={isNextTarget ? '#f8fafc' : '#0f172a'} stroke-width={isNextTarget ? '1.6' : '1'} />
         <text
           x={x}
           y={y + lblDy}
           text-anchor="middle"
           font-size="6.8"
-          fill="#cbd5e1"
+          fill={isNextTarget ? '#fef08a' : '#cbd5e1'}
           font-family="monospace"
           font-weight="bold"
         >
           {lbl}
         </text>
+        {isNextTarget && (
+          <g pointer-events="none">
+            <rect
+              x={tagX - tagW / 2}
+              y={tagY - 7}
+              width={tagW}
+              height={12}
+              rx={3}
+              fill={nextNodeLead === 'red' ? '#7f1d1d' : '#0c4a6e'}
+              stroke={nextNodeLead === 'red' ? '#f87171' : '#f8fafc'}
+              stroke-width="1"
+            />
+            <text
+              x={tagX}
+              y={tagY + 1.5}
+              text-anchor="middle"
+              font-size="6.1"
+              font-family="monospace"
+              font-weight="bold"
+              fill="#f8fafc"
+            >
+              {tagText}
+            </text>
+          </g>
+        )}
       </g>
     );
   };

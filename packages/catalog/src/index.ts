@@ -4,6 +4,7 @@ import { PITCO_SG14_DEF } from './appliances/pitcoSg14.js';
 
 export * from './appliances/carrierSplitAc.js';
 export * from './appliances/pitcoSg14.js';
+export * from './applianceRegistry.js';
 export * from './faults/splitAcFaults.js';
 export * from './faults/pitcoSg14Faults.js';
 export * from './tickets/onboardingTickets.js';

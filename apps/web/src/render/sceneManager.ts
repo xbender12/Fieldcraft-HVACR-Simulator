@@ -6,12 +6,16 @@ import {
   getApplianceKind,
   KitchenLayoutPreset,
   ScenarioEnvironmentConfig,
-  SimSnapshot,
-  YardLayoutPreset
+  SimSnapshot
 } from '@hvac/schema';
-import { CARRIER_24SCA536_DEF } from '@hvac/catalog';
+import { getAppliancePlugin } from '@hvac/catalog';
 import { CarrierSplitAcRig } from './appliances/carrierSplitAc.js';
 import { PitcoSg14Rig } from './appliances/pitcoSg14.js';
+import {
+  createCarrierRenderAdapter,
+  createPitcoRenderAdapter,
+  type RenderApplianceAdapter
+} from './appliances/applianceRegistry.js';
 import {
   KITCHEN_LAYOUT_SPECS,
   KitchenLayout,
@@ -25,6 +29,7 @@ import {
   YardLayout
 } from './environments/yardLayout.js';
 import { AtmosphereController } from './environments/atmosphereController.js';
+import { disposeObjectSubtree } from './disposal.js';
 import { ToolBagActor } from './toolBagActor.js';
 import { MenuEnvironment } from './menuEnvironment.js';
 import { MeterActor } from './meterActor.js';
@@ -43,16 +48,6 @@ import {
   ResolvedPresetName,
   resolveGraphicsConfig
 } from './graphicsPresets.js';
-
-const PITCO_CAMERA_PRESETS: Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>> = {
-  exterior: [0.65, 1.38, 1.85, 0.0, 0.62, -0.32],
-  bag: [-0.02, 0.64, 1.66, -0.37, 0.10, 0.76],
-  vat: [0.36, 1.38, 0.34, 0.0, 0.78, -0.36],
-  control_bay: [0.06, 0.56, 0.68, 0.0, 0.46, -0.18],
-  gas_valve: [-0.06, 0.44, 0.24, -0.015, 0.41, -0.18],
-  burners: [0.10, 0.38, 0.34, 0.01, 0.34, -0.28],
-  meter: [0.38, 0.62, 0.56, 0.265, 0.56, 0.04]
-};
 
 export type SceneMode = 'menu' | 'play';
 
@@ -127,6 +122,8 @@ export interface DebugStats {
   triangles: number;
   geometries: number;
   textures: number;
+  glbFallbackCount: number;
+  activeAmbientLoops: number;
   fps: number;
   hardwareTier: string;
   gpuLabel: string;
@@ -164,6 +161,8 @@ export class SceneManager {
   private pitcoRig: PitcoSg14Rig | null = null;
   private kitchenLayout: KitchenLayout | null = null;
   private yardLayout: YardLayout | null = null;
+  private applianceAdapters = new Map<ApplianceKind, RenderApplianceAdapter>();
+  private audioTelemetryGetter: (() => number) | null = null;
   private atmosphereCtrl = new AtmosphereController();
   private hasExplicitEnvironment = false;
   private lastEnvKey = '';
@@ -336,7 +335,9 @@ export class SceneManager {
     if (this.rig) return;
     this.rig = new CarrierSplitAcRig('R-454B');
     this.yardLayout = new YardLayout();
-    this.yardLayout.root.visible = this.activeApplianceKind === 'carrier_24sca536';
+    const carrierAdapter = createCarrierRenderAdapter(this.rig, this.yardLayout);
+    this.applianceAdapters.set('carrier_24sca536', carrierAdapter);
+    carrierAdapter.setVisible(this.activeApplianceKind === 'carrier_24sca536');
     this.bagActor = new ToolBagActor();
     this.meterActor = new MeterActor();
     this.manifoldActor = new ManifoldActor();
@@ -408,15 +409,15 @@ export class SceneManager {
     if (this.pitcoRig && this.kitchenLayout) return;
     this.kitchenLayout = new KitchenLayout();
     this.pitcoRig = new PitcoSg14Rig();
-    this.kitchenLayout.root.visible = this.activeApplianceKind === 'pitco_sg14';
-    this.pitcoRig.root.visible = this.activeApplianceKind === 'pitco_sg14';
+    const pitcoAdapter = createPitcoRenderAdapter(this.pitcoRig, this.kitchenLayout);
+    this.applianceAdapters.set('pitco_sg14', pitcoAdapter);
+    pitcoAdapter.setVisible(this.activeApplianceKind === 'pitco_sg14');
     this.jobsiteGroup.add(this.kitchenLayout.root);
     this.jobsiteGroup.add(this.pitcoRig.root);
 
     if (this.resolvedConfig) {
       const mm = this.lightingRig.getMicroMaps();
-      this.kitchenLayout.applyGraphicsTier(this.resolvedConfig, mm);
-      this.pitcoRig.applyGraphicsTier(this.resolvedConfig, mm);
+      pitcoAdapter.applyGraphicsTier(this.resolvedConfig, mm);
     }
 
     if (this.modelRegistry) {
@@ -443,10 +444,15 @@ export class SceneManager {
     this.rebuildRaycastPool();
   }
 
+  private getActiveAdapter(): RenderApplianceAdapter | null {
+    return this.applianceAdapters.get(this.activeApplianceKind) ?? null;
+  }
+
   private getActivePresetTable(): Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>> {
-    return this.activeApplianceKind === 'pitco_sg14'
-      ? PITCO_CAMERA_PRESETS
-      : CARRIER_24SCA536_DEF.cameraPresets;
+    return (
+      this.getActiveAdapter()?.getCameraPresets() ??
+      getAppliancePlugin(this.activeApplianceKind).cameraPresets
+    );
   }
 
   private setActiveApplianceKind(kind: ApplianceKind): void {
@@ -454,21 +460,28 @@ export class SceneManager {
     this.activeApplianceKind = kind;
     if (kind === 'pitco_sg14') {
       this.ensureKitchenReady();
-      this.jobsiteBg.setHex(0x28303b);
-      this.jobsiteFog.color.setHex(0x28303b);
-      this.meterActor?.root.position.set(0.265, 0.56, 0.04);
-      this.meterActor && (this.meterActor.root.rotation.y = 0.22);
-      if (this.manifoldActor) this.manifoldActor.root.visible = false;
-    } else {
-      this.jobsiteBg.setHex(0xcde2f3);
-      this.jobsiteFog.color.setHex(0xcde2f3);
-      this.meterActor?.root.position.set(0.016, 0.345, 0.422);
-      this.meterActor && (this.meterActor.root.rotation.y = 0.14);
     }
-    if (this.rig) this.rig.root.visible = kind === 'carrier_24sca536';
-    if (this.yardLayout) this.yardLayout.root.visible = kind === 'carrier_24sca536';
-    if (this.kitchenLayout) this.kitchenLayout.root.visible = kind === 'pitco_sg14';
-    if (this.pitcoRig) this.pitcoRig.root.visible = kind === 'pitco_sg14';
+    for (const [adapterKind, adapter] of this.applianceAdapters.entries()) {
+      adapter.setVisible(adapterKind === kind);
+    }
+    const active = this.getActiveAdapter();
+    if (active) {
+      const bgHex = active.getDefaultBgHex();
+      this.jobsiteBg.setHex(bgHex);
+      this.jobsiteFog.color.setHex(bgHex);
+      const meterPose = active.getMeterMountPose();
+      if (this.meterActor) {
+        this.meterActor.root.position.set(
+          meterPose.position[0],
+          meterPose.position[1],
+          meterPose.position[2]
+        );
+        this.meterActor.root.rotation.y = meterPose.rotationY;
+      }
+      if (this.manifoldActor && !active.supportsManifold) {
+        this.manifoldActor.root.visible = false;
+      }
+    }
     if (this.hasExplicitEnvironment) {
       this.reapplyCurrentAtmosphere();
     } else if (this.sceneMode === 'play') {
@@ -501,28 +514,7 @@ export class SceneManager {
 
   public applyScenarioEnvironment(env: ScenarioEnvironmentConfig): void {
     this.hasExplicitEnvironment = true;
-    const isPitco = this.activeApplianceKind === 'pitco_sg14';
-    let layoutChanged = false;
-    if (isPitco) {
-      const validKitchen: KitchenLayoutPreset =
-        env.layoutPreset in KITCHEN_LAYOUT_SPECS
-          ? (env.layoutPreset as KitchenLayoutPreset)
-          : 'wide_chain_cookline';
-      if (this.kitchenLayout) {
-        layoutChanged = this.kitchenLayout.applyLayoutPreset(validKitchen, env.season, env.timeOfDay);
-      }
-    } else {
-      const validYard: YardLayoutPreset =
-        env.layoutPreset in YARD_LAYOUT_SPECS
-          ? (env.layoutPreset as YardLayoutPreset)
-          : 'open_patio';
-      if (this.yardLayout) {
-        layoutChanged = this.yardLayout.applyLayoutPreset(validYard, env.season, env.timeOfDay);
-        if (this.rig && this.yardLayout.hasGlbsLoaded()) {
-          syncServiceVanForPreset(this.rig.root, validYard);
-        }
-      }
-    }
+    const layoutChanged = this.getActiveAdapter()?.applyEnvironment(env) ?? false;
 
     this.atmosphereCtrl.apply(
       env,
@@ -543,6 +535,13 @@ export class SceneManager {
 
     if (layoutChanged) {
       this.rebuildRaycastPool();
+    }
+    const walkBounds = this.getActiveAdapter()?.getWalkBounds() ?? null;
+    if (walkBounds) {
+      this.fpsCtrl.clampToBounds(walkBounds);
+      if (this.controlMode === 'walk') {
+        this.fpsCtrl.applyToCamera(this.camera, 0);
+      }
     }
     this.renderer.shadowMap.needsUpdate = true;
   }
@@ -565,16 +564,12 @@ export class SceneManager {
   }
 
   private rebuildRaycastPool(): void {
-    const isPitco = this.activeApplianceKind === 'pitco_sg14';
-    const targets: THREE.Object3D[] = [];
-    if (isPitco) {
-      if (this.pitcoRig) targets.push(...this.pitcoRig.interactiveMeshes);
-      if (this.kitchenLayout) targets.push(...this.kitchenLayout.interactiveMeshes);
-    } else if (this.rig) {
-      targets.push(...this.rig.interactiveMeshes);
-    }
+    const active = this.getActiveAdapter();
+    const targets: THREE.Object3D[] = active ? active.getInteractiveMeshes() : [];
     if (this.meterActor) targets.push(...this.meterActor.interactiveMeshes);
-    if (!isPitco && this.manifoldActor) targets.push(...this.manifoldActor.interactiveMeshes);
+    if ((active?.supportsManifold ?? true) && this.manifoldActor) {
+      targets.push(...this.manifoldActor.interactiveMeshes);
+    }
     if (this.bagActor) {
       targets.push(
         this.bagActor.placementRing,
@@ -585,14 +580,7 @@ export class SceneManager {
     }
     this.raycastTargets = targets;
 
-    const occluders: THREE.Object3D[] = [];
-    if (isPitco) {
-      if (this.pitcoRig) occluders.push(...this.pitcoRig.occluderMeshes);
-      if (this.kitchenLayout) occluders.push(...this.kitchenLayout.occluderMeshes);
-    } else {
-      if (this.rig) occluders.push(...this.rig.occluderMeshes);
-      if (this.yardLayout) occluders.push(...this.yardLayout.occluderMeshes);
-    }
+    const occluders: THREE.Object3D[] = active ? active.getOccluderMeshes() : [];
     if (this.bagActor) occluders.push(...this.bagActor.occluderMeshes);
     this.occluderMeshes = occluders;
 
@@ -688,10 +676,9 @@ export class SceneManager {
 
     const microMaps = this.lightingRig.getMicroMaps();
     this.menuEnv.applyGraphicsTier(config, microMaps);
-    this.rig?.applyGraphicsTier(config, microMaps);
-    this.yardLayout?.applyGraphicsTier(config, microMaps);
-    this.pitcoRig?.applyGraphicsTier(config, microMaps);
-    this.kitchenLayout?.applyGraphicsTier(config, microMaps);
+    for (const adapter of this.applianceAdapters.values()) {
+      adapter.applyGraphicsTier(config, microMaps);
+    }
     if (this.hasExplicitEnvironment) {
       this.reapplyCurrentAtmosphere();
     }
@@ -777,8 +764,9 @@ export class SceneManager {
     if (this.beacon) {
       this.beacon.setStyle(spec.style ?? 'default');
       this.beacon.setCustomStyle(this.highlightColorHex, this.highlightBrightness);
-      if (spec.kind === 'macro' && targetId && this.rig) {
-        const found = this.rig.getBeaconWorldPos(targetId, this.beaconVec);
+      const activeAdapter = this.getActiveAdapter();
+      if (spec.kind === 'macro' && targetId && activeAdapter) {
+        const found = activeAdapter.getBeaconWorldPos(targetId, this.beaconVec);
         this.beacon.setTarget(found ? this.beaconVec : null);
       } else {
         this.beacon.setTarget(null);
@@ -1688,7 +1676,9 @@ export class SceneManager {
     this.meterActor?.reset();
     this.manifoldActor?.reset();
     this.bagActor?.reset();
-    this.rig?.resetWorkspaceVisuals();
+    for (const adapter of this.applianceAdapters.values()) {
+      adapter.resetForNewTicket();
+    }
     this.setVisualSeed(ticket.ticketId, {
       isOnboarding: !!ticket.isOnboarding,
       careerTier: ticket.careerTier ?? 1
@@ -1754,6 +1744,10 @@ export class SceneManager {
 
   public setStepSimHook(fn: (dtMs: number) => void): void {
     this.stepSimHook = fn;
+  }
+
+  public setAudioTelemetryGetter(fn: () => number): void {
+    this.audioTelemetryGetter = fn;
   }
 
   public triggerMicroImpulse(ampPx = 1.5, durationMs = 40): void {
@@ -1827,12 +1821,16 @@ export class SceneManager {
         // Desktop starts directly in First-Person Walk Mode!
         this.controlMode = 'walk';
         this.controls.enabled = false;
-        if (this.activeApplianceKind === 'pitco_sg14') {
-          this.fpsCtrl.position.set(0.65, 1.62, 1.85);
-          this.fpsCtrl.yaw = 0.34;
-          this.fpsCtrl.pitch = -0.32;
+        const activeAdapter = this.getActiveAdapter();
+        const walkBounds = activeAdapter?.getWalkBounds() ?? null;
+        const spawn = activeAdapter?.getWalkSpawnPose() ?? null;
+        if (spawn) {
+          this.fpsCtrl.position.set(spawn.position[0], spawn.position[1], spawn.position[2]);
+          this.fpsCtrl.yaw = spawn.yaw;
+          this.fpsCtrl.pitch = spawn.pitch;
+          this.fpsCtrl.clampToBounds(walkBounds);
         } else {
-          this.fpsCtrl.resetToDefaultSpawn();
+          this.fpsCtrl.resetToDefaultSpawn(walkBounds);
         }
         this.fpsCtrl.applyToCamera(this.camera, 0);
         this.renderer.domElement.style.cursor = 'crosshair';
@@ -1924,7 +1922,10 @@ export class SceneManager {
     this.transitioningCam = false;
     this.controls.enabled = false;
     this.callbacks.onHoverObject(null);
-    this.fpsCtrl.setPoseFromCamera(this.camera, 0.55);
+    const activeAdapter = this.getActiveAdapter();
+    const walkBounds = activeAdapter?.getWalkBounds() ?? null;
+    const isOutdoor = this.activeApplianceKind !== 'pitco_sg14';
+    this.fpsCtrl.setPoseFromCamera(this.camera, 0.55, walkBounds, isOutdoor);
     this.renderer.domElement.style.cursor = this.pointerLocked ? 'none' : 'crosshair';
     this.emitControlState();
   }
@@ -1977,6 +1978,8 @@ export class SceneManager {
       triangles: this.renderer.info.render.triangles,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
+      glbFallbackCount: this.modelRegistry?.getFallbackStats().glbFallbackCount ?? 0,
+      activeAmbientLoops: this.audioTelemetryGetter ? this.audioTelemetryGetter() : 0,
       fps: Math.round(this.fps),
       hardwareTier: this.hardwareProfile.tier,
       gpuLabel: this.hardwareProfile.gpuLabel,
@@ -2008,12 +2011,7 @@ export class SceneManager {
       armWorldClickGuard: (ms = 180) => this.armWorldClickGuard(ms),
       stepSim: (dtMs: number) => this.stepSimHook?.(dtMs),
       triggerContextLoss: () => this.handleContextLost(new Event('webglcontextlost')),
-      inspectParts: () =>
-        this.activeApplianceKind === 'pitco_sg14' && this.pitcoRig
-          ? Array.from(this.pitcoRig.terminalAnchors.keys())
-          : this.rig
-            ? Array.from(this.rig.terminalAnchors.keys())
-            : [],
+      inspectParts: () => Array.from(this.getActiveAdapter()?.getTerminalAnchors().keys() ?? []),
       getHighlightState: () => {
         const toolGlow = this.bagActor?.getActiveToolGlowInfo() ?? {
           toolId: null,
@@ -2059,13 +2057,8 @@ export class SceneManager {
         let ok = false;
         if (targetId.startsWith('bag_tool_') && this.bagActor) {
           ok = this.bagActor.getToolWorldPos(targetId, this.beaconVec);
-        } else if (this.activeApplianceKind === 'pitco_sg14' && this.pitcoRig) {
-          ok = this.pitcoRig.getBeaconWorldPos(targetId, this.beaconVec);
-        } else if (targetId === 'cabinet_right_louver') {
-          this.beaconVec.set(0.395, 0.42, 0.02);
-          ok = true;
-        } else if (this.rig) {
-          ok = this.rig.getBeaconWorldPos(targetId, this.beaconVec);
+        } else {
+          ok = this.getActiveAdapter()?.getBeaconWorldPos(targetId, this.beaconVec) ?? false;
         }
         if (!ok) return null;
         this.camera.updateMatrixWorld();
@@ -2117,6 +2110,10 @@ export class SceneManager {
         const pitcoCount = this.pitcoRig?.getGlbLoadedCount() ?? 0;
         const kitchenCount = this.kitchenLayout?.getGlbLoadedCount() ?? 0;
         const yardCount = this.yardLayout?.getGlbLoadedCount() ?? 0;
+        const fallback = this.modelRegistry?.getFallbackStats() ?? {
+          glbFallbackCount: 0,
+          glbFallbackReasons: []
+        };
         return {
           applianceCount,
           toolCount,
@@ -2124,8 +2121,10 @@ export class SceneManager {
           pitcoCount,
           kitchenCount,
           yardCount,
-          totalLoaded: applianceCount + toolCount + propCount + pitcoCount + kitchenCount,
-          totalExpected: 28
+          totalLoaded: applianceCount + toolCount + propCount + pitcoCount + kitchenCount + yardCount,
+          totalExpected: 33,
+          glbFallbackCount: fallback.glbFallbackCount,
+          glbFallbackReasons: fallback.glbFallbackReasons
         };
       },
       setVisualSeed: (seed: string | number, options?: { isOnboarding?: boolean; careerTier?: number }) =>
@@ -2209,22 +2208,25 @@ export class SceneManager {
       }
 
       if (this.controlMode === 'walk') {
+        const activeAdapter = this.getActiveAdapter();
+        const walkBounds = activeAdapter?.getWalkBounds() ?? null;
+        const isOutdoor = this.activeApplianceKind !== 'pitco_sg14';
         this.fpsCtrl.update(
           dt,
           this.camera,
-          this.activeApplianceKind === 'carrier_24sca536' && this.toolDeploy.manifold,
-          (surface, crouched) => this.callbacks.onFootstep?.(surface, crouched)
+          (activeAdapter?.supportsManifold ?? true) && this.toolDeploy.manifold,
+          (surface, crouched) => this.callbacks.onFootstep?.(surface, crouched),
+          walkBounds,
+          isOutdoor
         );
-        // Room / yard fence walk bounds clamping per active layout preset
-        if (this.activeApplianceKind === 'pitco_sg14') {
-          const kb = this.kitchenLayout?.getWalkBounds() ?? { x: [-1.7, 1.9], z: [0.24, 2.35] };
-          this.fpsCtrl.position.x = THREE.MathUtils.clamp(this.fpsCtrl.position.x, kb.x[0], kb.x[1]);
-          this.fpsCtrl.position.z = THREE.MathUtils.clamp(this.fpsCtrl.position.z, kb.z[0], kb.z[1]);
-          this.fpsCtrl.applyToCamera(this.camera, 0);
-        } else if (this.yardLayout) {
-          const yb = this.yardLayout.getWalkBounds();
-          this.fpsCtrl.position.x = THREE.MathUtils.clamp(this.fpsCtrl.position.x, yb.x[0], yb.x[1]);
-          this.fpsCtrl.position.z = THREE.MathUtils.clamp(this.fpsCtrl.position.z, yb.z[0], yb.z[1]);
+        if (
+          walkBounds &&
+          (this.fpsCtrl.position.x < walkBounds.x[0] ||
+            this.fpsCtrl.position.x > walkBounds.x[1] ||
+            this.fpsCtrl.position.z < walkBounds.z[0] ||
+            this.fpsCtrl.position.z > walkBounds.z[1])
+        ) {
+          this.fpsCtrl.clampToBounds(walkBounds);
           this.fpsCtrl.applyToCamera(this.camera, 0);
         }
         // Throttle passive reticle aim raycasting to 12 Hz (click/E always raycasts immediately)
@@ -2296,19 +2298,23 @@ export class SceneManager {
 
       if (this.latestSnapshot && this.rig && this.bagActor && this.meterActor && this.manifoldActor) {
         const ws = this.latestSnapshot.workspace;
+        const activeAdapter = this.getActiveAdapter();
         const isPitco = this.activeApplianceKind === 'pitco_sg14';
+        const supportsManifold = activeAdapter?.supportsManifold ?? !isPitco;
         const shadowKey = `${this.activeApplianceKind}|${ws.elecPanelRemoved}|${ws.topGrilleRemoved}|${ws.bagPlaced}|${ws.bagOpen}|${ws.disconnectDoorOpen}|${this.latestSnapshot.fryer?.doorOpen ?? false}|${this.toolDeploy.meter}|${this.toolDeploy.manifold}`;
         if (shadowKey !== this.lastShadowKey) {
           this.lastShadowKey = shadowKey;
           this.renderer.shadowMap.needsUpdate = true;
         }
         const effectiveLod = this.getEffectiveLodScale();
-        if (isPitco) {
-          this.kitchenLayout?.updateFromSnapshot(dt, this.elapsedSec, this.latestSnapshot);
-          this.pitcoRig?.updateFromSnapshot(dt, this.elapsedSec, this.latestSnapshot, this.visualOptions);
-        } else {
-          this.rig.updateFromSnapshot(dt, this.elapsedSec, this.latestSnapshot, this.visualOptions, this.camera.position, effectiveLod);
-        }
+        activeAdapter?.updateFromSnapshot(
+          dt,
+          this.elapsedSec,
+          this.latestSnapshot,
+          this.visualOptions,
+          this.camera.position,
+          effectiveLod
+        );
         this.bagActor.update(
           dt,
           this.elapsedSec,
@@ -2317,13 +2323,13 @@ export class SceneManager {
           effectiveLod,
           isPitco ? 0 : this.rig.getSettledTrayMask(),
           isPitco ? [] : this.rig.getTraySlotScrewIds(),
-          { meter: this.toolDeploy.meter, manifold: !isPitco && this.toolDeploy.manifold }
+          { meter: this.toolDeploy.meter, manifold: supportsManifold && this.toolDeploy.manifold }
         );
         this.meterActor.update(
           dt,
           this.latestSnapshot,
           this.toolDeploy.meterId,
-          isPitco && this.pitcoRig ? this.pitcoRig.terminalAnchors : this.rig.terminalAnchors,
+          activeAdapter?.getTerminalAnchors() ?? this.rig.terminalAnchors,
           this.visualOptions.colorblind,
           this.toolDeploy.meter,
           this.camera.position
@@ -2333,7 +2339,7 @@ export class SceneManager {
           this.latestSnapshot,
           this.toolDeploy.manifoldId,
           this.visualOptions.colorblind,
-          !isPitco && this.toolDeploy.manifold,
+          supportsManifold && this.toolDeploy.manifold,
           this.camera.position
         );
         // Update Macro Beacon OR Direct Micro Part Glow (supports simultaneous batch fastener highlights!)
@@ -2342,10 +2348,7 @@ export class SceneManager {
         let anchorMode: 'above' | 'beside' = 'beside';
         if (this.highlightSpec.kind === 'macro' && this.highlightSpec.targetId) {
           if (this.beacon) {
-            const ok =
-              isPitco && this.pitcoRig
-                ? this.pitcoRig.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec)
-                : this.rig.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec);
+            const ok = activeAdapter?.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec) ?? false;
             this.beacon.setTarget(ok ? this.beaconVec : null);
             hasProjPos = ok;
           }
@@ -2357,7 +2360,11 @@ export class SceneManager {
             this.highlightSpec.targetIds && this.highlightSpec.targetIds.length > 0
               ? this.highlightSpec.targetIds
               : [tid];
-          if (isPitco && this.pitcoRig) {
+          if (tid.startsWith('bag_tool_')) {
+            this.partOverlay?.hide();
+            anchorMode = 'above';
+            hasProjPos = this.bagActor.getToolLabelAnchorWorldPos(tid, this.beaconVec);
+          } else if (isPitco && this.pitcoRig) {
             this.partOverlay?.hide();
             hasProjPos = this.pitcoRig.getBeaconWorldPos(tid, this.beaconVec);
           } else if (tids.every((id) => id.startsWith('SCREW_') || id.startsWith('SOCK_SCREW_'))) {
@@ -2382,10 +2389,6 @@ export class SceneManager {
           } else if (tid === 'meter_dial') {
             this.partOverlay?.hide();
             hasProjPos = this.meterActor.getDialWorldPos(this.beaconVec);
-          } else if (tid.startsWith('bag_tool_')) {
-            this.partOverlay?.hide();
-            anchorMode = 'above';
-            hasProjPos = this.bagActor.getToolLabelAnchorWorldPos(tid, this.beaconVec);
           } else {
             const ov = this.rig.resolveOverlayTarget(tid, this.beaconVec, this.overlayMat);
             if (ov.mode === 'overlay') {
@@ -2494,19 +2497,30 @@ export class SceneManager {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.controls.dispose();
+    const protectedTex = this.lightingRig.getProtectedTextures();
+    this.scene.environment = null;
+    if (this.sunLight?.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
     this.modelRegistry?.dispose();
     this.modelRegistry = null;
-    this.lightingRig.dispose();
     this.menuEnv.dispose();
-    this.rig?.dispose();
-    this.yardLayout?.dispose();
-    this.pitcoRig?.dispose();
-    this.kitchenLayout?.dispose();
+    for (const adapter of this.applianceAdapters.values()) {
+      adapter.dispose(protectedTex);
+    }
+    this.applianceAdapters.clear();
+    this.rig = null;
+    this.yardLayout = null;
+    this.pitcoRig = null;
+    this.kitchenLayout = null;
     this.bagActor?.dispose();
     this.meterActor?.dispose();
     this.manifoldActor?.dispose();
     this.beacon?.dispose();
     this.partOverlay?.dispose();
+    disposeObjectSubtree(this.scene, { textures: protectedTex });
+    this.lightingRig.dispose();
     this.raycastTargets = [];
     this.occluderMeshes = [];
     this.raycastPool = [];

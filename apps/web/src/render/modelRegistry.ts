@@ -50,6 +50,13 @@ export const SHARED_MODEL_URLS = {
 
 export type SharedModelId = keyof typeof SHARED_MODEL_URLS;
 
+const REGISTERED_MODEL_URLS = new Set<string>(Object.values(SHARED_MODEL_URLS));
+
+export interface GlbFallbackStats {
+  glbFallbackCount: number;
+  glbFallbackReasons: string[];
+}
+
 export const PITCO_SOCKETS = {
   terminals: {
     TP: 'SOCK_TERM_GAS_VALVE_TP',
@@ -131,6 +138,9 @@ export class ModelRegistry {
   private readonly templateCache = new Map<string, LoadedGlbAsset | null>();
   private readonly inflight = new Map<string, Promise<LoadedGlbAsset | null>>();
   private readonly instGeoCache = new Map<string, THREE.BufferGeometry | null>();
+  private fallbackCount = 0;
+  private readonly fallbackReasons: string[] = [];
+  private readonly recordedFallbackKeys = new Set<string>();
   private disposed = false;
 
   constructor(renderer: THREE.WebGLRenderer, transcoderPath = '/basis/') {
@@ -141,13 +151,27 @@ export class ModelRegistry {
     return this.loader;
   }
 
+  public getFallbackStats(): GlbFallbackStats {
+    return {
+      glbFallbackCount: this.fallbackCount,
+      glbFallbackReasons: [...this.fallbackReasons]
+    };
+  }
+
+  private recordFallback(dedupeKey: string, reason: string): void {
+    if (this.recordedFallbackKeys.has(dedupeKey)) return;
+    this.recordedFallbackKeys.add(dedupeKey);
+    this.fallbackCount += 1;
+    this.fallbackReasons.push(reason);
+  }
+
   private resolveUrl(idOrUrl: SharedModelId | string): string {
     return idOrUrl in SHARED_MODEL_URLS
       ? SHARED_MODEL_URLS[idOrUrl as SharedModelId]
       : idOrUrl;
   }
 
-  private async fetchTemplate(url: string): Promise<LoadedGlbAsset | null> {
+  private async fetchTemplate(url: string, label: string): Promise<LoadedGlbAsset | null> {
     if (this.disposed) return null;
     if (this.templateCache.has(url)) {
       return this.templateCache.get(url) ?? null;
@@ -160,6 +184,9 @@ export class ModelRegistry {
       if (this.disposed) {
         asset?.dispose();
         return null;
+      }
+      if (!asset && REGISTERED_MODEL_URLS.has(url)) {
+        this.recordFallback(`fetch:${url}`, `GLB fetch/parse failed: ${label} (${url})`);
       }
       this.templateCache.set(url, asset);
       return asset;
@@ -177,7 +204,7 @@ export class ModelRegistry {
     options: LoadGlbOptions = {}
   ): Promise<LoadedGlbAsset | null> {
     const url = this.resolveUrl(idOrUrl);
-    const template = await this.fetchTemplate(url);
+    const template = await this.fetchTemplate(url, String(idOrUrl));
     if (!template || this.disposed) return null;
 
     const scene = cloneSceneWithOwnResources(template.scene);
@@ -188,6 +215,20 @@ export class ModelRegistry {
       options.terminalAnchors,
       options.applianceDef
     );
+
+    if (options.requiredSockets && options.requiredSockets.length > 0) {
+      const missing = options.requiredSockets.filter((req) => !sockets.has(req));
+      if (missing.length > 0) {
+        if (REGISTERED_MODEL_URLS.has(url)) {
+          this.recordFallback(
+            `sockets:${url}:${missing.join(',')}`,
+            `GLB missing required socket(s) [${missing.join(', ')}]: ${String(idOrUrl)} (${url})`
+          );
+        }
+        disposeGlbSubtree(scene);
+        return null;
+      }
+    }
 
     return {
       url,
@@ -214,7 +255,7 @@ export class ModelRegistry {
       return cached ? cached.clone() : null;
     }
 
-    const template = await this.fetchTemplate(url);
+    const template = await this.fetchTemplate(url, String(idOrUrl));
     if (!template || this.disposed) return null;
 
     const merged = extractSingleMergedGeometryFromGlb(template.scene, forceWhiteForTint);

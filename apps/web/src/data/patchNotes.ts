@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.0';
+export const APP_VERSION = '0.11.1';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.1',
+    date: '2026-12-26',
+    badge: 'STABILIZATION & QA',
+    title: 'Stabilization, Appliance Plugin Registry, Leak/Audio Hardening & Full-Game QA',
+    summary:
+      'Hardens FieldCraft 3D across architecture, physics, rendering, audio, tutorials, and saves: introduces a thin Appliance Plugin Registry across catalog/worker/render, centralized WebGL disposal with warmup-plateau leak verification, leap-year calendar & cross-appliance isolation fixes, Pitco 2D ladder probe rings & sightline clearance, clean ambient audio teardown, legacy save migration, and expanded automated test coverage.',
+    highlights: [
+      { tag: 'PERF', text: 'Thin Appliance Plugin Registry (packages/catalog/src/applianceRegistry.ts, WorkerApplianceAdapter, RenderApplianceAdapter) and centralized disposeObjectSubtree() helper with real-time glbFallbackCount, glbFallbackReasons, activeAmbientLoops, and accurate 33-GLB summary telemetry in window.__SIM_DEBUG__ and DevDebugPanel.' },
+      { tag: 'FIX', text: 'Fixed leap-year Feb 29 season boundary bug in career calendar, closed symmetric cross-appliance wire/node/command isolation gaps in simEngine.ts, added NaN input guards across worker & vapor-cycle physics, and added hydrateLegacyCareerProfile() so pre-v0.11.0 saves migrate cleanly with all 5 Pitco SKUs and baseline tools intact.' },
+      { tag: '3D', text: 'Repositioned right_breezeway_shrubs shrub_step_2 clear of gauges/valves sightlines, clamped FPS Walk Mode spawn & bounds strictly inside every Yard/Kitchen preset, fixed Pitco macro/micro highlight anchors (incl. bag_tool_meter above-tool label), and added Pitco 2D Ladder pulsing probe rings & Oil temp badge.' },
+      { tag: 'AUDIO', text: 'Refactored ProceduralAudioEngine ambient loop lifecycle with explicit stop/disconnect teardown across menu/yard/kitchen switches (0 menu, 2 suburban yard, 3 rooftop/workshop, 1 kitchen) and verified flat GPU geometry/texture plateaus across consecutive Carrier ↔ Pitco switches.' }
+    ]
+  },
   {
     version: '0.11.0',
     date: '2026-12-26',

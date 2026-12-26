@@ -2,6 +2,51 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.1] - 2026-12-26
+
+### Added
+- **Appliance Plugin Registry, Centralized WebGL Disposal & Telemetry (Phase 1)**:
+  - Added `ApplianceSchematicType` / `AppliancePluginMeta` (`packages/schema`), `APPLIANCE_PLUGIN_REGISTRY` / `getAppliancePlugin()` (`packages/catalog/src/applianceRegistry.ts`), `WorkerApplianceAdapter` map (`apps/web/src/worker/simEngine.ts`), and `RenderApplianceAdapter` (`apps/web/src/render/appliances/applianceRegistry.ts`).
+  - Created `apps/web/src/render/disposal.ts` (`disposeObjectSubtree`) protecting shared `MicroMapSet` / PMREM textures while disposing replaced geometries, materials, and texture maps cleanly across switches.
+  - Added `glbFallbackCount` + `glbFallbackReasons` (`ModelRegistry`, `requiredSockets` validation) and `activeAmbientLoops` (`ProceduralAudioEngine.getActiveAmbientLoopCount()`), wired to `window.__SIM_DEBUG__.getStats()`, `getLoadedGlbSummary()` (`totalExpected: 33` including `yardCount`), `getAudioDiagnostics()`, and `DevDebugPanel` `Perf` tab.
+  - Exported `hydrateLegacyCareerProfile()` (`packages/sim-career/src/careerEngine.ts`) wired into `careerDb.ts` so pre-`v0.11.0` saves preserve progression/van stock while backfilling calendar, baseline tools, and all 5 Pitco SG14 SKUs.
+- **Expanded Automated QA Suites (Phases 2–3)**:
+  - Added `simEngine.test.ts` (3), `simEngineStress.test.ts` (4), `tutorialGuidance.test.ts` (4), `layoutAudit.test.ts` (6), `audioTeardown.test.ts` (5), plus expanded `career.test.ts` (18) and `thermo.test.ts` (18) — **9/9 Vitest files, 93/93 tests PASS**.
+  - Added **`Test 21`** in `tests/e2e/vertical-slice.spec.ts` verifying warmup-plateau GPU geometry/texture flatness, `drawCalls <= 45`, `glbFallbackCount === 0` (`33/33`), `activeAmbientLoops` (`0` menu, `1` kitchen, `2` yard), and zero console/page/network errors across 5 consecutive Carrier ↔ Pitco switches.
+
+### Fixed
+- **Physics, Calendar & Worker Isolation (`packages/sim-career/src/calendar.ts`, `packages/sim-thermo/src/vaporCycle.ts`, `apps/web/src/worker/simEngine.ts`)**:
+  - Fixed leap-year `Feb 29, 2028` season misclassification (`seasonFromMonth()` + optional `year` param).
+  - Closed symmetric cross-appliance wire/node/command isolation gaps (`SET_WIRE_STATE`, `DETACH_WIRE`, `SELECT_WIRE`, `LAND_WIRE`) and added `NaN` input guards on `SET_AMBIENT`, `SET_ENVIRONMENT`, `SET_ELEVATION`, `SET_FRYER_TSTAT_TEMP`, and `stepVaporCycle`.
+- **Tutorials, 2D Ladder & Responsive HUD (`PitcoLadderSchematic.tsx`, `SchematicModal.tsx`, `tutorialGuidance.ts`, `TutorialCoach.tsx`, `ServiceTabletModal.tsx`, `App.tsx`, `styles.css`)**:
+  - Added pulsing 2D probe target rings & Oil temp badge to `PitcoLadderSchematic` / `SchematicModal`.
+  - Fixed `resolveTargetCamPreset('gas_valve')`, `gas_valve` micro-label, Pitco `control_bay` camera preset mapping, `OB-04` soap callout, all 8 Pitco fault-to-tablet mappings, Hi-Limit Replace double-pulsing, `@media (max-width: 1120px)` compact calendar pill, and mobile pinned photo top clearance (`y = 124`).
+- **Layout Sightlines, Walk Bounds, Highlight Anchors & Audio Teardown (`yardLayout.ts`, `fpsController.ts`, `sceneManager.ts`, `pitcoSg14.ts`, `synthEngine.ts`)**:
+  - Repositioned `right_breezeway_shrubs` `shrub_step_2` to `[1.46, SHRUB_Y, 3.04]` clear of `gauges` & `valves` camera sightlines.
+  - Added `WalkBounds` + `FpsController.clampToBounds()` preventing Walk Mode out-of-bounds spawns across all Yard & Kitchen presets.
+  - Fixed Pitco macro beacon resolution via `getActiveAdapter()`, `bag_tool_meter` above-tool label anchor ordering, and missing `PitcoSg14Rig.getBeaconWorldPos` keys (`bag_ring`, `bag_body`, `tablet`, `gas_supply_valve`, `drain_handle`, `gas_valve`).
+  - Refactored `ProceduralAudioEngine` ambient loop lifecycle with explicit `.stop()` / `.disconnect()` teardown (`0` menu, `2` suburban yard, `3` rooftop/workshop, `1` kitchen).
+- **E2E Suite Hygiene (`tests/e2e/vertical-slice.spec.ts`)**:
+  - Updated stale pre-Phase-1 `totalLoaded`/`totalExpected` expectations (`21/28 → 26/33` in Tests 1, 8, 9, 16; `28/28 → 33/33` in Test 19) and `APP_VERSION` checks (`0.11.0 → 0.11.1`).
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **9/9** files, **93/93** Vitest tests PASS (`3.02s`).
+- `npm run build`: clean Vite production build (`455.58 kB` gzipped main JS, `12.24 kB` gzipped CSS, `242.07 kB` worker).
+- `npm run validate:assets`: **33/33** GLBs PASS (`0` Khronos errors, `0` embedded images).
+- `npm run test:e2e`: **21/21** Playwright E2E tests PASS (`3.4m`):
+  - **`Test 21` Warmup-Plateau Leak Table** (`B_geom=75, B_tex=22`):
+    - Main Menu (unlocked): `11 geom | 10 tex | 9 DC | 0 fallbacks | 0 loops | 0 GLBs`
+    - Warmup Yard (`midday`): `49 geom | 20 tex | 26 DC | 0 fallbacks | 2 loops | 26 GLBs`
+    - Warmup Baseline Kitchen (`dusk_night`): `75 geom | 22 tex | 10 DC | 0 fallbacks | 1 loop | 33 GLBs`
+    - Stop 1 Yard (`golden_hour`): `76 geom | 22 tex | 27 DC | 0 fallbacks | 2 loops | 33 GLBs`
+    - Stop 2 Kitchen (`morning`): `76 geom | 22 tex | 10 DC | 0 fallbacks | 1 loop | 33 GLBs`
+    - Stop 3 Yard (`dusk_night`): `76 geom | 22 tex | 25 DC | 0 fallbacks | 2 loops | 33 GLBs`
+    - Stop 4 Kitchen (`midday`): `76 geom | 22 tex | 10 DC | 0 fallbacks | 1 loop | 33 GLBs`
+    - Stop 5 Yard (`midday`): `76 geom | 22 tex | 26 DC | 0 fallbacks | 2 loops | 33 GLBs`
+    - Return to Main Menu: `76 geom | 22 tex | 9 DC | 0 fallbacks | 0 loops | 33 GLBs`
+- Live Chromium visual QA on built `dist/` (**`0/0/0`** console/page/network errors, `mobileOverflow: false`): `side_yard_alley dusk_night: 24 DC`, `open_patio golden_hour: 25 DC`, `tight_diner_corner Kitchen: 14 DC`, `OB-01 1280×800: 25 DC` / `390×844: 18 DC`, `FRY-01 1280×800: 15 DC` / `390×844: 10 DC`, `right_breezeway_shrubs gauges: 26 DC` (clear sightline confirmed).
+
 ## [0.11.0] - 2026-12-26
 
 ### Added

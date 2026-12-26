@@ -1,14 +1,259 @@
 import {
+  CareerCalendarState,
   CareerProfile,
   CareerRank,
   InvoiceBreakdown,
   JobTicket,
+  Season,
+  ToolCategory,
   ToolDef,
+  VanPartStock,
   WorkmanshipManifest
 } from '@hvac/schema';
 import { scheduleCallbacksFromManifest } from './callbackEngine.js';
 import { advanceCareerCalendar, createInitialCareerCalendar } from './calendar.js';
 import { runWorkspaceIntegrityCheck } from './toolBag.js';
+
+const VALID_RANKS: readonly CareerRank[] = [
+  'Green Apprentice',
+  'Field Technician',
+  'Lead Commercial Tech',
+  'Independent Shop Owner'
+];
+
+const VALID_SEASONS: readonly Season[] = ['spring', 'summer', 'fall', 'winter'];
+
+function isValidCalendarState(cal: unknown): cal is CareerCalendarState {
+  if (!cal || typeof cal !== 'object') return false;
+  const c = cal as Partial<CareerCalendarState>;
+  return (
+    typeof c.year === 'number' &&
+    Number.isFinite(c.year) &&
+    typeof c.dayOfYear === 'number' &&
+    Number.isFinite(c.dayOfYear) &&
+    c.dayOfYear >= 1 &&
+    c.dayOfYear <= 366 &&
+    typeof c.inGameDay === 'number' &&
+    Number.isFinite(c.inGameDay) &&
+    c.inGameDay >= 1 &&
+    typeof c.month === 'number' &&
+    Number.isFinite(c.month) &&
+    c.month >= 1 &&
+    c.month <= 12 &&
+    typeof c.dayOfMonth === 'number' &&
+    Number.isFinite(c.dayOfMonth) &&
+    c.dayOfMonth >= 1 &&
+    c.dayOfMonth <= 31 &&
+    typeof c.season === 'string' &&
+    VALID_SEASONS.includes(c.season as Season) &&
+    typeof c.dateLabel === 'string' &&
+    c.dateLabel.trim().length > 0 &&
+    typeof c.regionId === 'string' &&
+    c.regionId.trim().length > 0
+  );
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function sanitizeNumberMap(val: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!isPlainRecord(val)) return out;
+  for (const [k, v] of Object.entries(val)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function hydrateLegacyCareerProfile(
+  raw: Partial<CareerProfile> | null | undefined,
+  toolCatalog: ToolDef[]
+): CareerProfile {
+  const defaults = createInitialCareerProfile(toolCatalog);
+  if (!raw || typeof raw !== 'object') {
+    return defaults;
+  }
+
+  const xp =
+    typeof raw.xp === 'number' && Number.isFinite(raw.xp) && raw.xp >= 0
+      ? raw.xp
+      : defaults.xp;
+
+  const level =
+    typeof raw.level === 'number' && Number.isFinite(raw.level) && raw.level >= 1
+      ? Math.floor(raw.level)
+      : Math.max(1, 1 + Math.floor(xp / 250));
+
+  const rank: CareerRank =
+    typeof raw.rank === 'string' && VALID_RANKS.includes(raw.rank as CareerRank)
+      ? (raw.rank as CareerRank)
+      : rankFromLevel(level);
+
+  const cashUsd =
+    typeof raw.cashUsd === 'number' && Number.isFinite(raw.cashUsd) && raw.cashUsd >= 0
+      ? raw.cashUsd
+      : defaults.cashUsd;
+
+  const trustScore =
+    typeof raw.trustScore === 'number' && Number.isFinite(raw.trustScore)
+      ? Math.max(0, Math.min(100, raw.trustScore))
+      : defaults.trustScore;
+
+  const techName =
+    typeof raw.techName === 'string' && raw.techName.trim().length > 0
+      ? raw.techName
+      : defaults.techName;
+
+  const completedTicketIds = Array.isArray(raw.completedTicketIds)
+    ? Array.from(
+        new Set(
+          raw.completedTicketIds.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+          )
+        )
+      )
+    : [];
+
+  const onboardingComplete =
+    typeof raw.onboardingComplete === 'boolean'
+      ? raw.onboardingComplete
+      : ['OB-01', 'OB-02', 'OB-03', 'OB-04'].every((id) => completedTicketIds.includes(id));
+
+  // Backfill missing or incomplete calendar deterministically from inGameDay
+  let calendar: CareerCalendarState;
+  if (isValidCalendarState(raw.calendar)) {
+    calendar = { ...raw.calendar };
+  } else {
+    const partialCal = isPlainRecord(raw.calendar)
+      ? (raw.calendar as Partial<CareerCalendarState>)
+      : null;
+    const rawDay =
+      typeof raw.inGameDay === 'number' && Number.isFinite(raw.inGameDay) && raw.inGameDay >= 1
+        ? Math.floor(raw.inGameDay)
+        : typeof partialCal?.inGameDay === 'number' &&
+            Number.isFinite(partialCal.inGameDay) &&
+            partialCal.inGameDay >= 1
+          ? Math.floor(partialCal.inGameDay)
+          : 1;
+    const regionId =
+      typeof partialCal?.regionId === 'string' && partialCal.regionId.trim().length > 0
+        ? partialCal.regionId
+        : undefined;
+    const initialCal = createInitialCareerCalendar(regionId);
+    const daysAhead = Math.max(0, rawDay - 1);
+    calendar = daysAhead > 0 ? advanceCareerCalendar(initialCal, daysAhead) : initialCal;
+  }
+
+  // Ensure all tier === 'baseline' tools exist in ownedToolIds and equippedToolsByCategory
+  const ownedSet = new Set<string>();
+  if (Array.isArray(raw.ownedToolIds)) {
+    for (const id of raw.ownedToolIds) {
+      if (typeof id === 'string' && id.trim().length > 0) {
+        ownedSet.add(id);
+      }
+    }
+  }
+  const equippedToolsByCategory: Partial<Record<ToolCategory, string>> = {};
+  if (isPlainRecord(raw.equippedToolsByCategory)) {
+    for (const [cat, toolId] of Object.entries(raw.equippedToolsByCategory)) {
+      if (typeof toolId === 'string' && toolId.trim().length > 0) {
+        equippedToolsByCategory[cat as ToolCategory] = toolId;
+      }
+    }
+  }
+  for (const tool of toolCatalog) {
+    if (tool.tier === 'baseline') {
+      ownedSet.add(tool.id);
+      if (!equippedToolsByCategory[tool.category]) {
+        equippedToolsByCategory[tool.category] = tool.id;
+      }
+    }
+  }
+
+  // Preserve existing van stock quantities and append any missing default SKUs (including Pitco SG14 SKUs)
+  const mergedVanStock: VanPartStock[] = [];
+  const seenSkus = new Set<string>();
+  if (Array.isArray(raw.vanStock)) {
+    for (const item of raw.vanStock) {
+      if (!item || typeof item !== 'object') continue;
+      const sku = typeof item.partSku === 'string' ? item.partSku.trim() : '';
+      if (!sku || seenSkus.has(sku)) continue;
+      const fallbackDef = defaults.vanStock.find((d) => d.partSku === sku);
+      const qty =
+        typeof item.quantity === 'number' && Number.isFinite(item.quantity)
+          ? Math.max(0, Math.floor(item.quantity))
+          : (fallbackDef?.quantity ?? 0);
+      const costUsd =
+        typeof item.costUsd === 'number' && Number.isFinite(item.costUsd) && item.costUsd >= 0
+          ? item.costUsd
+          : (fallbackDef?.costUsd ?? 0);
+      const name =
+        typeof item.name === 'string' && item.name.trim().length > 0
+          ? item.name
+          : (fallbackDef?.name ?? sku);
+      seenSkus.add(sku);
+      mergedVanStock.push({ partSku: sku, name, costUsd, quantity: qty });
+    }
+  }
+  for (const defItem of defaults.vanStock) {
+    if (!seenSkus.has(defItem.partSku)) {
+      seenSkus.add(defItem.partSku);
+      mergedVanStock.push({ ...defItem });
+    }
+  }
+
+  const pendingCallbacks = Array.isArray(raw.pendingCallbacks)
+    ? raw.pendingCallbacks.filter((c): c is CareerProfile['pendingCallbacks'][number] => Boolean(c && typeof c === 'object'))
+    : [];
+
+  const epaLeakLogs = Array.isArray(raw.epaLeakLogs)
+    ? raw.epaLeakLogs.filter((l): l is CareerProfile['epaLeakLogs'][number] => Boolean(l && typeof l === 'object'))
+    : [];
+
+  const fsrsCards: CareerProfile['fsrsCards'] = {};
+  if (isPlainRecord(raw.fsrsCards)) {
+    for (const [cardId, card] of Object.entries(raw.fsrsCards)) {
+      if (card && typeof card === 'object') {
+        fsrsCards[cardId] = { ...(card as CareerProfile['fsrsCards'][string]) };
+      }
+    }
+  }
+
+  const dailyCompletedDates = Array.isArray(raw.dailyCompletedDates)
+    ? Array.from(
+        new Set(
+          raw.dailyCompletedDates.filter(
+            (d): d is string => typeof d === 'string' && d.trim().length > 0
+          )
+        )
+      )
+    : [];
+
+  return {
+    techName,
+    level,
+    xp,
+    rank,
+    cashUsd,
+    trustScore,
+    inGameDay: calendar.inGameDay,
+    calendar,
+    completedTicketIds,
+    onboardingComplete,
+    ownedToolIds: Array.from(ownedSet),
+    equippedToolsByCategory,
+    toolBatteryPct: sanitizeNumberMap(raw.toolBatteryPct),
+    toolJobsSinceCal: sanitizeNumberMap(raw.toolJobsSinceCal),
+    vanStock: mergedVanStock,
+    pendingCallbacks,
+    epaLeakLogs,
+    fsrsCards,
+    dailyCompletedDates
+  };
+}
 
 export function rankFromLevel(level: number): CareerRank {
   if (level <= 5) return 'Green Apprentice';

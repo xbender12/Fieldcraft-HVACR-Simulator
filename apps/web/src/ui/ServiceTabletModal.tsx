@@ -509,8 +509,8 @@ export function ServiceTabletModal({
                       Replace Thermopile (60125501){isActionTarget('replace_thermopile') && clickHereBadge}
                     </button>
                     <button
-                      class={isActionTarget('reset_hi_limit') ? 'tablet-tut-target' : undefined}
-                      data-tut-target={isActionTarget('reset_hi_limit') ? 'true' : undefined}
+                      class={isActionTarget('reset_hi_limit') && snapshot.activeFaultIds.includes('pitco_tripped_hi_limit') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('reset_hi_limit') && snapshot.activeFaultIds.includes('pitco_tripped_hi_limit') ? 'true' : undefined}
                       onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'hi_limit' })}
                     >
                       Replace 450°F Hi-Limit (PP10084)
@@ -522,14 +522,26 @@ export function ServiceTabletModal({
                     >
                       Replace Operating Tstat (P5047588){isActionTarget('replace_operating_tstat') && clickHereBadge}
                     </button>
-                    <button onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'gas_valve' })}>
-                      Replace Gas Valve (7000MVRLC)
+                    <button
+                      class={isActionTarget('replace_gas_valve') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('replace_gas_valve') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'gas_valve' })}
+                    >
+                      Replace Gas Valve (7000MVRLC){isActionTarget('replace_gas_valve') && clickHereBadge}
                     </button>
-                    <button onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'pilot_orifice' })}>
-                      Clean Pilot Orifice / Air Shutter
+                    <button
+                      class={isActionTarget('replace_pilot_orifice') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('replace_pilot_orifice') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'pilot_orifice' })}
+                    >
+                      Clean Pilot Orifice / Air Shutter{isActionTarget('replace_pilot_orifice') && clickHereBadge}
                     </button>
-                    <button onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'drain_switch' })}>
-                      Replace Drain Interlock Switch
+                    <button
+                      class={isActionTarget('replace_drain_switch') ? 'tablet-tut-target' : undefined}
+                      data-tut-target={isActionTarget('replace_drain_switch') ? 'true' : undefined}
+                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'drain_switch' })}
+                    >
+                      Replace Drain Interlock Switch{isActionTarget('replace_drain_switch') && clickHereBadge}
                     </button>
                     <button
                       class={isActionTarget('clean_spades') ? 'tablet-tut-target' : undefined}

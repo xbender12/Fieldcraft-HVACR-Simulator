@@ -145,6 +145,14 @@ export function DevDebugPanel(props: Props) {
                   <div>Triangles</div><div>{stats?.triangles?.toLocaleString() ?? '--'}</div>
                   <div>Geometries</div><div>{stats?.geometries ?? '--'}</div>
                   <div>Textures</div><div>{stats?.textures ?? '--'}</div>
+                  <div>GLB Fallbacks</div>
+                  <div>
+                    <b class={(stats?.glbFallbackCount ?? 0) > 0 ? 'warn' : 'ok'}>
+                      {stats?.glbFallbackCount ?? 0}
+                    </b>
+                  </div>
+                  <div>Ambient Loops</div>
+                  <div>{stats?.activeAmbientLoops ?? audioDiag?.activeAmbientLoops ?? 0}</div>
                   <div>Context Lost</div><div>{stats?.contextLost ? 'YES' : 'no'}</div>
                   <div>Viewport</div><div>{window.innerWidth}×{window.innerHeight} @{window.devicePixelRatio.toFixed(1)}x</div>
                   <div>Hardware</div><div>{stats ? `${stats.hardwareTier.toUpperCase()} • ${stats.gpuLabel}` : '--'}</div>

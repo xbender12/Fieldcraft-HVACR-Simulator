@@ -3,7 +3,8 @@ import type { Season, TimeOfDay, WeatherMood, YardLayoutPreset } from '@hvac/sch
 import { mergeVertexColoredParts, type VertexColoredPart } from '../meshBatcher.js';
 import type { MicroMapSet, ResolvedGraphicsConfig } from '../graphicsPresets.js';
 import type { LoadedGlbAsset } from '../gltfLoader.js';
-import type { ModelRegistry } from '../modelRegistry.js';
+import { YARD_ANCHORS, type ModelRegistry } from '../modelRegistry.js';
+import { disposeObjectSubtree } from '../disposal.js';
 import { SEASON_VISUAL_PALETTES } from './atmosphereController.js';
 import type { Aabb3, ClearanceViolation } from './kitchenLayout.js';
 
@@ -175,7 +176,7 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
       // Stepped seasonal garden shrubs framing the right breezeway clear of the valves/gauges sightline
       { id: 'shrub_step_0', modelKey: 'yard_shrub_cluster', position: [1.46, SHRUB_Y, 0.96], rotationY: -1.57, scale: [0.85, 0.9, 0.85] },
       { id: 'shrub_step_1', modelKey: 'yard_shrub_cluster', position: [1.46, SHRUB_Y, 1.98], rotationY: -1.45, scale: [0.95, 1.05, 0.95] },
-      { id: 'shrub_step_2', modelKey: 'yard_shrub_cluster', position: [1.22, SHRUB_Y, -0.14], rotationY: 0.15, scale: [0.76, 0.78, 0.76] },
+      { id: 'shrub_step_2', modelKey: 'yard_shrub_cluster', position: [1.46, SHRUB_Y, 3.04], rotationY: -1.52, scale: [0.82, 0.88, 0.82] },
       { id: 'shrub_l0', modelKey: 'yard_shrub_cluster', position: [-2.05, SHRUB_Y, -0.14], rotationY: -0.35, scale: [0.96, 0.96, 0.96] }
     ],
     propBoxes: [
@@ -183,7 +184,7 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
       { id: 'fence_b', min: [-3.0, 0, 4.39], max: [1.8, 1.85, 4.51] },
       { id: 'shrub_step_0', min: [1.18, 0, 0.47], max: [1.74, 0.65, 1.45] },
       { id: 'shrub_step_1', min: [1.15, 0, 1.43], max: [1.77, 0.76, 2.53] },
-      { id: 'shrub_step_2', min: [0.78, 0, -0.39], max: [1.66, 0.56, 0.11] },
+      { id: 'shrub_step_2', min: [1.19, 0, 2.57], max: [1.73, 0.63, 3.51] },
       { id: 'shrub_l0', min: [-2.60, 0, -0.46], max: [-1.50, 0.70, 0.18] }
     ]
   }
@@ -458,15 +459,14 @@ export class YardLayout {
   }
 
   private disposeDynamicBatch(): void {
+    disposeObjectSubtree(this.glbGroup);
     for (const mesh of this.glbDynamicMeshes) {
       this.glbGroup.remove(mesh);
       const idx = this.occluderMeshes.indexOf(mesh);
       if (idx >= 0) this.occluderMeshes.splice(idx, 1);
     }
     this.glbDynamicMeshes = [];
-    this.glbDynamicGeos.forEach((g) => g.dispose());
     this.glbDynamicGeos = [];
-    this.glbDynamicMats.forEach((m) => m.dispose());
     this.glbDynamicMats = [];
     this.foliageMat = null;
   }
@@ -691,7 +691,17 @@ export class YardLayout {
       'yard_ground_pad',
       'yard_shrub_cluster'
     ];
-    const results = await Promise.all(keys.map((k) => registry.getSharedGlb(k)));
+    const requiredByKey: Partial<Record<YardModelKey, readonly string[]>> = {
+      yard_house_wall: [YARD_ANCHORS.WALL_DISC, YARD_ANCHORS.WALL_SCONCE],
+      yard_ground_pad: [YARD_ANCHORS.PAD_CENTER, YARD_ANCHORS.BAG_CLEARANCE]
+    };
+    const results = await Promise.all(
+      keys.map((k) =>
+        registry.getSharedGlb(k, requiredByKey[k] ? { requiredSockets: requiredByKey[k] } : {})
+      )
+    );
+    this.glbTemplates.forEach((a) => a.dispose());
+    this.glbTemplates.clear();
     keys.forEach((k, i) => {
       const asset = results[i];
       if (asset) this.glbTemplates.set(k, asset);
@@ -712,11 +722,13 @@ export class YardLayout {
     this.workFillLight.intensity = this.workFillBase;
   }
 
-  public dispose(): void {
+  public dispose(protectedTextures?: Set<THREE.Texture>): void {
     this.disposeDynamicBatch();
     this.glbTemplates.forEach((a) => a.dispose());
     this.glbTemplates.clear();
-    this.persistentGeos.forEach((g) => g.dispose());
-    this.persistentMats.forEach((m) => m.dispose());
+    disposeObjectSubtree(this.root, { textures: protectedTextures });
+    this.persistentGeos = [];
+    this.persistentMats = [];
+    this.occluderMeshes.length = 0;
   }
 }
