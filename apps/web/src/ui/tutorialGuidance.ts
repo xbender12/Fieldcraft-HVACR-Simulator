@@ -1,4 +1,18 @@
 import { CameraPresetKey, getApplianceKind, MeterMode, SimSnapshot } from '@hvac/schema';
+import { WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
+import type { CarrierSwapPartKey } from '../render/appliances/carrierPartSwapController.js';
+
+const CAP_SWAP_WIRES = ['W_T1_CAPC', 'W_CAPC_FANR', 'W_HERM_COMPS', 'W_FAN_FANS'] as const;
+const CONTACTOR_SWAP_WIRES = [
+  'W_DISC_L1',
+  'W_DISC_L2',
+  'W_T1_COMPC',
+  'W_T1_FANC',
+  'W_T2_COMPR',
+  'W_T1_CAPC',
+  'W_LPS_COIL',
+  'W_COIL_C'
+] as const;
 
 export type BeaconStyle = 'default' | 'red' | 'black' | 'hasp';
 export type HighlightKind = 'none' | 'macro' | 'micro';
@@ -25,7 +39,9 @@ export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey
     targetId === 'bag_ring' ||
     targetId === 'bag_body' ||
     targetId === 'tablet' ||
-    targetId.startsWith('bag_tool_')
+    targetId.startsWith('bag_tool_') ||
+    targetId.startsWith('new_part_') ||
+    targetId.startsWith('old_part_')
   ) {
     return 'bag';
   }
@@ -48,6 +64,11 @@ export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey
     targetId === 'cap_dual_45_5' ||
     targetId === 'fuse_3a_atc' ||
     targetId === 'fuse_ghost_socket' ||
+    targetId === 'cap_ghost_socket' ||
+    targetId === 'contactor_ghost_socket' ||
+    targetId === 'CAP_STRAP_1' ||
+    targetId === 'CON_MOUNT_1' ||
+    targetId === 'CON_MOUNT_2' ||
     targetId === 'L1' ||
     targetId === 'L2' ||
     targetId === 'T1' ||
@@ -126,10 +147,17 @@ export function getMicroTargetLabel(targetId: string | null, nextNodeLead: 'red'
   if (targetId === 'manifold_wheel_low') return 'Blue Handwheel';
   if (targetId === 'manifold_wheel_high') return 'Red Handwheel';
   if (targetId === 'meter_dial') return 'Meter Dial';
-  if (targetId === 'contactor_c25') return 'CC1 Contactor';
-  if (targetId === 'cap_dual_45_5') return '45/5 µF Capacitor';
+  if (targetId === 'contactor_c25') return 'Click to pull failed C25 contactor';
+  if (targetId === 'cap_dual_45_5') return 'Click to pull failed 45/5 µF cap';
   if (targetId === 'fuse_3a_atc') return 'Click to pull blown 3A fuse';
-  if (targetId === 'fuse_ghost_socket') return '3A Fuse Socket — Click to Snap In';
+  if (targetId === 'fuse_ghost_socket') return '3A Fuse Socket — Drag or Click to Snap In';
+  if (targetId === 'cap_ghost_socket') return '45/5 µF Cap Socket — Drag or Click to Snap In';
+  if (targetId === 'contactor_ghost_socket') return 'C25 Contactor Socket — Drag or Click to Snap In';
+  if (targetId === 'new_part_fuse_3a') return 'New 3A Fuse — Drag or Click to Install';
+  if (targetId === 'new_part_cap_dual') return 'New 45/5 µF Cap — Drag or Click to Install';
+  if (targetId === 'new_part_contactor') return 'New C25 Contactor — Drag or Click to Install';
+  if (targetId === 'CAP_STRAP_1') return 'Cap Strap Screw (5/16")';
+  if (targetId === 'CON_MOUNT_1' || targetId === 'CON_MOUNT_2') return 'Contactor Mount Screw (5/16")';
   if (targetId === 'staged_part') return 'Staged Replacement — Install';
   if (targetId === 'fryer_door') return 'Front Control Door';
   if (targetId === 'gas_knob') return 'Gas Valve Knob';
@@ -409,9 +437,39 @@ export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroS
     case 'fuse_replaced': {
       const fp = snap.workspace.physicalParts?.fuse_3a;
       return [
-        { label: 'Pull blown 3A fuse out of holder', done: Boolean(fp && fp.mountedState !== 'original') },
-        { label: 'Grab new 3A fuse (Tablet [T] → Van Parts)', done: Boolean(fp?.stagedNew || fp?.mountedState === 'new_installed') },
-        { label: 'Click glowing green socket to snap new 3A fuse in', done: Boolean(snap.workspace.fuseReplaced || fp?.mountedState === 'new_installed') }
+        { label: 'Pull blown 3A fuse to salvage mat beside bag', done: Boolean(fp && fp.mountedState !== 'original') },
+        { label: 'Order new 3A fuse (Tablet [T] → Van Parts → New Part Box)', done: Boolean(fp?.stagedNew || fp?.mountedState === 'new_installed') },
+        { label: 'Drag or click new 3A fuse into glowing green Ghost Socket', done: Boolean(snap.workspace.fuseReplaced || fp?.mountedState === 'new_installed') }
+      ];
+    }
+    case 'cap_swapped': {
+      const cp = snap.workspace.physicalParts?.cap_dual;
+      const detached = CAP_SWAP_WIRES.filter((wid) => e.wires[wid]?.status === 'detached').length;
+      const unbolted = (cp?.mountingScrewsRemoved.length ?? 0) > 0;
+      const pulled = Boolean(cp && cp.mountedState !== 'original');
+      const installed = cp?.mountedState === 'new_installed';
+      return [
+        { label: 'Unplug C, HERM & FAN wires off old cap', done: pulled || (installed ? detached === 0 : detached === CAP_SWAP_WIRES.length) },
+        { label: 'Remove capacitor strap screw (5/16" Driver)', done: pulled || (installed ? !unbolted : unbolted) },
+        { label: 'Pull old cap to salvage mat beside bag', done: pulled },
+        { label: 'Order new 45/5 µF cap (Tablet [T] → Van Parts)', done: Boolean(cp?.stagedNew || installed) },
+        { label: 'Drag or click new cap into green Ghost Socket', done: installed },
+        { label: 'Fasten strap screw & reconnect C/HERM/FAN wires', done: installed && !unbolted && detached === 0 }
+      ];
+    }
+    case 'contactor_swapped': {
+      const cp = snap.workspace.physicalParts?.contactor;
+      const detached = CONTACTOR_SWAP_WIRES.filter((wid) => e.wires[wid]?.status === 'detached').length;
+      const mountOut = cp?.mountingScrewsRemoved.length ?? 0;
+      const pulled = Boolean(cp && cp.mountedState !== 'original');
+      const installed = cp?.mountedState === 'new_installed';
+      return [
+        { label: 'Unplug L1/L2/T1/T2 & Coil wires off old contactor', done: pulled || (installed ? detached === 0 : detached === CONTACTOR_SWAP_WIRES.length) },
+        { label: 'Remove 2 contactor mount screws (5/16" Driver)', done: pulled || (installed ? mountOut === 0 : mountOut >= 2) },
+        { label: 'Pull old contactor to salvage mat beside bag', done: pulled },
+        { label: 'Order new C25 contactor (Tablet [T] → Van Parts)', done: Boolean(cp?.stagedNew || installed) },
+        { label: 'Drag or click new contactor into green Ghost Socket', done: installed },
+        { label: 'Fasten 2 mount screws & reconnect all wires', done: installed && mountOut === 0 && detached === 0 }
       ];
     }
     case 'core_replaced':
@@ -552,9 +610,208 @@ function resolveProbeTarget(
   };
 }
 
+interface PartSwapGuidance {
+  beaconKey: string | null;
+  batchTargetIds: string[];
+  batchMicroLabel: string | null;
+  substepCallout: string;
+  requiredDockTool: 'driver' | null;
+}
+
+function getAttachedNodesForPart(part: 'cap_dual' | 'contactor', snap: SimSnapshot): string[] {
+  const wireIds = part === 'cap_dual' ? CAP_SWAP_WIRES : CONTACTOR_SWAP_WIRES;
+  const nodeFilter =
+    part === 'cap_dual'
+      ? new Set(['CAP_C', 'CAP_HERM', 'CAP_FAN'])
+      : new Set(['L1', 'L2', 'T1', 'T2', 'COIL_A', 'COIL_B', 'SEC_C']);
+  const nodes = new Set<string>();
+  for (const wid of wireIds) {
+    const spec = WIRE_ENDPOINT_SPECS[wid];
+    const ws = snap.electrical.wires[wid];
+    if (!spec || !ws || ws.status === 'detached') continue;
+    const f = ws.fromNodeId ?? spec.fromDefault;
+    const t = ws.toNodeId ?? spec.toDefault;
+    if (f && nodeFilter.has(f)) nodes.add(f === 'COIL_B' ? 'SEC_C' : f);
+    if (t && nodeFilter.has(t)) nodes.add(t === 'COIL_B' ? 'SEC_C' : t);
+  }
+  return Array.from(nodes);
+}
+
+function getMissingOrMiswiredNodesForPart(part: 'cap_dual' | 'contactor', snap: SimSnapshot): string[] {
+  const wireIds = part === 'cap_dual' ? CAP_SWAP_WIRES : CONTACTOR_SWAP_WIRES;
+  const nodeFilter =
+    part === 'cap_dual'
+      ? new Set(['CAP_C', 'CAP_HERM', 'CAP_FAN'])
+      : new Set(['L1', 'L2', 'T1', 'T2', 'COIL_A', 'COIL_B']);
+  const nodes = new Set<string>();
+  for (const wid of wireIds) {
+    const spec = WIRE_ENDPOINT_SPECS[wid];
+    const ws = snap.electrical.wires[wid];
+    if (!spec || !ws) continue;
+    const f = ws.fromNodeId ?? spec.fromDefault;
+    const t = ws.toNodeId ?? spec.toDefault;
+    const ok =
+      ws.status !== 'detached' &&
+      ((f === spec.fromDefault && t === spec.toDefault) ||
+        (f === spec.toDefault && t === spec.fromDefault));
+    if (!ok) {
+      if (nodeFilter.has(spec.fromDefault)) nodes.add(spec.fromDefault === 'COIL_B' ? 'SEC_C' : spec.fromDefault);
+      if (nodeFilter.has(spec.toDefault)) nodes.add(spec.toDefault === 'COIL_B' ? 'SEC_C' : spec.toDefault);
+    }
+  }
+  return Array.from(nodes);
+}
+
+function resolveCarrierPartSwapGuidance(
+  part: CarrierSwapPartKey,
+  snap: SimSnapshot,
+  selectedSwapPart: CarrierSwapPartKey | null
+): PartSwapGuidance | null {
+  const ws = snap.workspace;
+  const pp = ws.physicalParts?.[part];
+  if (!pp) return null;
+
+  const meta = {
+    fuse_3a: {
+      short: '3A fuse',
+      oldKey: 'fuse_3a_atc',
+      newKey: 'new_part_fuse_3a',
+      ghostKey: 'fuse_ghost_socket',
+      vanLabel: 'Grab New 3A ATC Fuse'
+    },
+    cap_dual: {
+      short: '45/5 µF cap',
+      oldKey: 'cap_dual_45_5',
+      newKey: 'new_part_cap_dual',
+      ghostKey: 'cap_ghost_socket',
+      vanLabel: 'Grab New 45/5 µF Cap'
+    },
+    contactor: {
+      short: 'C25 contactor',
+      oldKey: 'contactor_c25',
+      newKey: 'new_part_contactor',
+      ghostKey: 'contactor_ghost_socket',
+      vanLabel: 'Grab New C25 Contactor'
+    }
+  }[part];
+
+  if (!ws.bagPlaced) {
+    return {
+      beaconKey: 'bag_ring',
+      batchTargetIds: [],
+      batchMicroLabel: null,
+      substepCallout: `Set down your Tool Bag first so parts have a clean staging zone`,
+      requiredDockTool: null
+    };
+  }
+
+  // Phase A: Original part still mounted -> unplug wires -> remove mount screws -> pull old part
+  if (pp.mountedState === 'original') {
+    if (part !== 'fuse_3a') {
+      const attached = getAttachedNodesForPart(part, snap);
+      if (attached.length > 0) {
+        return {
+          beaconKey: attached[0],
+          batchTargetIds: attached,
+          batchMicroLabel: `Unplug ${meta.short} wires (${attached.length} terminals left)`,
+          substepCallout: `Step 1: Unplug all wires from the glowing ${meta.short} terminals (${attached.map(shortNodeLabel).join(', ')})`,
+          requiredDockTool: null
+        };
+      }
+      const remainingScrews = pp.requiredMountingScrews.filter((s) => !pp.mountingScrewsRemoved.includes(s));
+      if (remainingScrews.length > 0) {
+        return {
+          beaconKey: remainingScrews[0],
+          batchTargetIds: remainingScrews,
+          batchMicroLabel:
+            remainingScrews.length === 1
+              ? `1× Mount Screw — Remove`
+              : `${remainingScrews.length}× Mount Screws — Remove`,
+          substepCallout: `Step 2: Use 5/16" Driver [1] to loosen ${remainingScrews.length} mounting screw(s)`,
+          requiredDockTool: ws.activeToolId?.startsWith('driver_') ? null : 'driver'
+        };
+      }
+    }
+    return {
+      beaconKey: meta.oldKey,
+      batchTargetIds: [],
+      batchMicroLabel: part === 'fuse_3a' ? 'Click to pull blown 3A fuse' : `Click to pull failed ${meta.short}`,
+      substepCallout:
+        part === 'fuse_3a'
+          ? 'Step 1: Click the blown 3A fuse to pull it out onto the salvage mat beside your bag and reveal the green Ghost Socket'
+          : `Pull the failed ${meta.short} — it lands on the salvage mat beside your bag and reveals the green Ghost Socket`,
+      requiredDockTool: null
+    };
+  }
+
+  // Phase B: Empty Ghost Socket -> order new part into New Part Box beside bag -> drag or click into Ghost Socket
+  if (pp.mountedState === 'removed') {
+    if (!pp.stagedNew) {
+      return {
+        beaconKey: 'tablet',
+        batchTargetIds: [],
+        batchMicroLabel: null,
+        substepCallout:
+          part === 'fuse_3a'
+            ? 'Step 2: Open Tablet [T] → Van Parts → Grab New 3A ATC Fuse (spawns in the New Part Box beside your Tool Bag)'
+            : `Open Tablet [T] → Van Parts → ${meta.vanLabel} (spawns in the New Part Box beside your Tool Bag)`,
+        requiredDockTool: null
+      };
+    }
+    if (selectedSwapPart === part) {
+      return {
+        beaconKey: meta.ghostKey,
+        batchTargetIds: [],
+        batchMicroLabel: `${meta.short} Ghost Socket — Click to Snap In`,
+        substepCallout:
+          part === 'fuse_3a'
+            ? 'Step 3: Holding new 3A fuse — click (or drag into) the glowing green Ghost Socket to snap it in!'
+            : `Holding new ${meta.short} — click (or drag into) the glowing green Ghost Socket to snap it in!`,
+        requiredDockTool: null
+      };
+    }
+    return {
+      beaconKey: meta.newKey,
+      batchTargetIds: [],
+      batchMicroLabel: `New ${meta.short} — Drag or Click to Install`,
+      substepCallout:
+        part === 'fuse_3a'
+          ? 'Step 3: Drag the new 3A fuse from the box beside your bag into the green Ghost Socket (or click it, then click the socket)'
+          : `Drag the new ${meta.short} from the box beside your bag into the green Ghost Socket (or click it, then click the socket)`,
+      requiredDockTool: null
+    };
+  }
+
+  // Phase C: New part installed -> fasten mount screws & reconnect wires
+  if (part !== 'fuse_3a') {
+    if (pp.mountingScrewsRemoved.length > 0) {
+      return {
+        beaconKey: pp.mountingScrewsRemoved[0],
+        batchTargetIds: [...pp.mountingScrewsRemoved],
+        batchMicroLabel: `Fasten ${pp.mountingScrewsRemoved.length}× Mount Screw(s)`,
+        substepCallout: `Use 5/16" Driver [1] to tighten the ${pp.mountingScrewsRemoved.length} mounting screw(s) on the new ${meta.short}`,
+        requiredDockTool: ws.activeToolId?.startsWith('driver_') ? null : 'driver'
+      };
+    }
+    const missingNodes = getMissingOrMiswiredNodesForPart(part, snap);
+    if (missingNodes.length > 0) {
+      return {
+        beaconKey: missingNodes[0],
+        batchTargetIds: missingNodes,
+        batchMicroLabel: `Reconnect ${meta.short} wires (${missingNodes.length} left)`,
+        substepCallout: `Reconnect matching wires onto ${missingNodes.map(shortNodeLabel).join(', ')} (check your [P] Before Photo!)`,
+        requiredDockTool: null
+      };
+    }
+  }
+
+  return null;
+}
+
 export function getActiveObjective(
   snap: SimSnapshot,
-  tapProbeTarget: 'red' | 'black'
+  tapProbeTarget: 'red' | 'black',
+  selectedSwapPart: CarrierSwapPartKey | null = null
 ): ActiveObjectiveInfo | null {
   const steps = snap.ticket.onboardingSteps;
   if (!snap.ticket.isOnboarding || !steps || steps.length === 0) return null;
@@ -824,21 +1081,35 @@ export function getActiveObjective(
           : 'Cycle clamp to single conductor W_T1_COMPC';
       break;
     case 'fuse_replaced': {
-      const fp = snap.workspace.physicalParts?.fuse_3a;
-      if (!ws.bagPlaced) {
-        beaconKey = 'bag_ring';
-        substepCallout = 'Set down your tool bag first, then pull the blown 3A fuse';
-      } else if (fp && fp.mountedState === 'removed' && fp.stagedNew) {
-        beaconKey = 'fuse_ghost_socket';
-        batchMicroLabel = '3A Fuse Socket — Click to Snap In';
-        substepCallout = 'Step 3: Holding: New 3A Fuse — Click the glowing green socket to snap it in!';
-      } else if (fp && fp.mountedState === 'removed' && !fp.stagedNew) {
-        beaconKey = 'tablet';
-        substepCallout = 'Step 2: Open Service Tablet [T] → Van Parts → Grab New 3A ATC Fuse';
-      } else {
-        beaconKey = 'fuse_3a_atc';
-        batchMicroLabel = 'Click to pull blown 3A fuse';
-        substepCallout = 'Step 1: Click the glowing blown 3A fuse to pull it out and reveal the empty socket';
+      const g = resolveCarrierPartSwapGuidance('fuse_3a', snap, selectedSwapPart);
+      if (g) {
+        beaconKey = g.beaconKey;
+        batchTargetIds = g.batchTargetIds;
+        batchMicroLabel = g.batchMicroLabel;
+        substepCallout = g.substepCallout;
+        requiredDockTool = g.requiredDockTool;
+      }
+      break;
+    }
+    case 'cap_swapped': {
+      const g = resolveCarrierPartSwapGuidance('cap_dual', snap, selectedSwapPart);
+      if (g) {
+        beaconKey = g.beaconKey;
+        batchTargetIds = g.batchTargetIds;
+        batchMicroLabel = g.batchMicroLabel;
+        substepCallout = g.substepCallout;
+        requiredDockTool = g.requiredDockTool;
+      }
+      break;
+    }
+    case 'contactor_swapped': {
+      const g = resolveCarrierPartSwapGuidance('contactor', snap, selectedSwapPart);
+      if (g) {
+        beaconKey = g.beaconKey;
+        batchTargetIds = g.batchTargetIds;
+        batchMicroLabel = g.batchMicroLabel;
+        substepCallout = g.substepCallout;
+        requiredDockTool = g.requiredDockTool;
       }
       break;
     }
@@ -942,37 +1213,39 @@ export function getActiveObjective(
       }
       break;
     case 'faults_cleared': {
-      const pp = snap.workspace.physicalParts;
-      const anyStagedReady = Boolean(
-        (pp?.cap_dual?.stagedNew && pp.cap_dual.mountedState === 'removed') ||
-        (pp?.contactor?.stagedNew && pp.contactor.mountedState === 'removed')
-      );
       if (snap.activeFaultIds.length > 0) {
-        if (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'removed') {
-          beaconKey = 'fuse_ghost_socket';
-          batchMicroLabel = '3A Fuse Socket — Click to Snap In';
-          substepCallout = 'Holding: New 3A Fuse — Click the glowing green socket to snap it in!';
-        } else if (anyStagedReady) {
-          beaconKey = 'staged_part';
-          substepCallout = 'Click the staged replacement part beside the bay to install it!';
-        } else if (pp?.fuse_3a?.stagedNew && pp.fuse_3a.mountedState === 'original') {
-          beaconKey = 'fuse_3a_atc';
-          batchMicroLabel = 'Click to pull blown 3A fuse';
-          substepCallout = 'Click the blown 3A ATC fuse to pull it out, then click the glowing socket to snap the new fuse in';
-        } else if (pp?.contactor?.stagedNew && pp.contactor.mountedState === 'original') {
-          beaconKey = 'contactor_c25';
-          batchMicroLabel = 'CC1 Contactor — Swap';
-          substepCallout = 'Detach leads & mounting screws, remove old CC1 contactor, then click staged part';
-        } else if (pp?.cap_dual?.stagedNew && pp.cap_dual.mountedState === 'original') {
-          beaconKey = 'cap_dual_45_5';
-          batchMicroLabel = '45/5 µF Cap — Swap';
-          substepCallout = 'Detach leads & strap screw, remove old dual cap, then click staged part';
-        } else if (snap.activeFaultIds.length === 1 && snap.activeFaultIds[0] === 'ac_leaking_schrader') {
+        const hasFuse = snap.activeFaultIds.includes('ac_blown_3a_fuse');
+        const hasCap =
+          snap.activeFaultIds.includes('ac_weak_cap_18') ||
+          snap.activeFaultIds.includes('ac_open_cap_bulged') ||
+          snap.activeFaultIds.includes('ac_open_fan_cap');
+        const hasCon =
+          snap.activeFaultIds.includes('ac_pitted_contactor') ||
+          snap.activeFaultIds.includes('ac_open_contactor_coil');
+        const swapKey: CarrierSwapPartKey | null = hasFuse
+          ? 'fuse_3a'
+          : hasCap
+            ? 'cap_dual'
+            : hasCon
+              ? 'contactor'
+              : null;
+        if (swapKey) {
+          const g = resolveCarrierPartSwapGuidance(swapKey, snap, selectedSwapPart);
+          if (g) {
+            beaconKey = g.beaconKey;
+            batchTargetIds = g.batchTargetIds;
+            batchMicroLabel = g.batchMicroLabel;
+            substepCallout = g.substepCallout;
+            requiredDockTool = g.requiredDockTool;
+            break;
+          }
+        }
+        if (snap.activeFaultIds.length === 1 && snap.activeFaultIds[0] === 'ac_leaking_schrader') {
           beaconKey = 'pad_rig';
           substepCallout = 'Weigh in R-454B as LIQUID ONLY (~104 oz) using CHG on the pad rig';
         } else {
           beaconKey = 'tablet';
-          substepCallout = 'Open Tablet [T] → Van Parts to stage replacement part(s), then swap physically';
+          substepCallout = 'Open Tablet [T] → Van Parts to order replacement part(s) beside your Tool Bag';
         }
       } else if (ws.elecPanelRemoved) {
         beaconKey = 'elec_cover';
@@ -1343,6 +1616,16 @@ export function getTabletTutorialTarget(snap: SimSnapshot): TabletTutorialTarget
       const fp = snap.workspace.physicalParts?.fuse_3a;
       if (fp && (fp.stagedNew || fp.mountedState === 'new_installed')) return null;
       return { tab: 'parts', action: 'swap_fuse_3a', label: 'Grab New 3A ATC Fuse' };
+    }
+    case 'cap_swapped': {
+      const cp = snap.workspace.physicalParts?.cap_dual;
+      if (cp && (cp.stagedNew || cp.mountedState === 'new_installed')) return null;
+      return { tab: 'parts', action: 'swap_cap_dual', label: 'Grab New 45/5 µF Cap' };
+    }
+    case 'contactor_swapped': {
+      const cp = snap.workspace.physicalParts?.contactor;
+      if (cp && (cp.stagedNew || cp.mountedState === 'new_installed')) return null;
+      return { tab: 'parts', action: 'swap_contactor', label: 'Grab New C25 Contactor' };
     }
     case 'core_replaced':
       if (!snap.workspace.coreReplaced) {

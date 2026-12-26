@@ -19,6 +19,11 @@ import {
   type StaticBackdropColorRange
 } from '../jobsiteVariation.js';
 import { disposeObjectSubtree } from '../disposal.js';
+import {
+  CARRIER_SWAP_PART_KEYS,
+  CARRIER_SWAP_SPECS,
+  CarrierPartSwapController
+} from './carrierPartSwapController.js';
 
 /** Maps °F to FLIR Ironbow RGB color for authentic thermal camera vision */
 function tempFToIronbow(tempF: number, minF = 70, maxF = 185): THREE.Color {
@@ -52,6 +57,7 @@ interface PendingPin {
  */
 export class CarrierSplitAcRig {
   public readonly root = new THREE.Group();
+  public readonly partSwapController = new CarrierPartSwapController();
   public readonly interactiveMeshes: THREE.Object3D[] = [];
   public readonly occluderMeshes: THREE.Object3D[] = [];
   public readonly terminalAnchors = new Map<string, THREE.Object3D>();
@@ -153,8 +159,6 @@ export class CarrierSplitAcRig {
   private glbFuseAsset: LoadedGlbAsset | null = null;
   private glbFuseBladeNode: THREE.Object3D | null = null;
   private glbFuseBladeMat: THREE.MeshStandardMaterial | null = null;
-  private fuseGhostSocketMesh!: THREE.Mesh;
-  private fuseGhostSocketMat!: THREE.MeshStandardMaterial;
   private glbGroundLugAsset: LoadedGlbAsset | null = null;
   private glbCompAsset: LoadedGlbAsset | null = null;
   private glbCompMats: THREE.MeshStandardMaterial[] = [];
@@ -443,14 +447,12 @@ export class CarrierSplitAcRig {
       pin.anchor.getWorldQuaternion(quat);
       scl.set(pin.size[0], pin.size[1], pin.size[2]);
       m.compose(pos, quat, scl);
-      const isStaged = pin.nodeId.startsWith('STAGE_');
+      const isStaged = pin.nodeId.startsWith('STAGE_FAN_');
       if (isStaged) {
-        const part: SwappablePartKey = pin.nodeId.startsWith('STAGE_CAP_')
-          ? 'cap_dual'
-          : pin.nodeId.startsWith('STAGE_CON_')
-            ? 'contactor'
-            : 'fan_motor';
-        this.stagedPinEntries.push({ idx, nodeId: pin.nodeId, part, baseMatrix: m.clone() });
+        this.stagedPinEntries.push({ idx, nodeId: pin.nodeId, part: 'fan_motor', baseMatrix: m.clone() });
+        this.terminalInstMesh.setMatrixAt(idx, this.zeroMat4);
+      } else if (pin.nodeId.startsWith('STAGE_')) {
+        // cap_dual & contactor now stage in the grounded New Part Box beside the Tool Bag
         this.terminalInstMesh.setMatrixAt(idx, this.zeroMat4);
       } else {
         this.terminalInstMesh.setMatrixAt(idx, m);
@@ -509,9 +511,14 @@ export class CarrierSplitAcRig {
     this.mountScrewInstMesh.instanceMatrix.needsUpdate = true;
     this.registerInteractive(this.mountScrewInstMesh, { instanceMeta: msMeta });
     this.root.add(this.mountScrewInstMesh);
-    // Register stagingGroup once so lazy-built stagingMesh is always included in SceneManager.raycastPool
+    // Register stagingGroup once so lazy-built fan_motor stagingMesh is always included in SceneManager.raycastPool
     this.interactiveMeshes.push(this.stagingGroup);
     this.root.add(this.stagingGroup);
+    // Unified Carrier AC swap controller (3A fuse, 45/5 µF dual cap, Eaton C25 contactor)
+    for (const m of this.partSwapController.getInteractiveMeshes()) {
+      this.interactiveMeshes.push(m);
+    }
+    this.root.add(this.partSwapController.root);
   }
 
   public getSettledTrayMask(): number {
@@ -1366,31 +1373,6 @@ export class CarrierSplitAcRig {
     });
     fuseGroup.add(fuseBody);
 
-    // Pulsing emerald Ghost Socket shown ONLY when the 3A fuse is pulled out (0 DC while fuse is seated!)
-    this.fuseGhostSocketMat = new THREE.MeshStandardMaterial({
-      color: 0x22c55e,
-      emissive: 0x10b981,
-      emissiveIntensity: 0.9,
-      transparent: true,
-      opacity: 0.58,
-      roughness: 0.25,
-      metalness: 0.05,
-      depthWrite: false
-    });
-    this.fuseGhostSocketMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.028, 0.026, 0.014),
-      this.fuseGhostSocketMat
-    );
-    this.fuseGhostSocketMesh.name = 'FUSE_3A_GHOST_SOCKET';
-    this.fuseGhostSocketMesh.position.set(0, 0.002, 0.004);
-    this.fuseGhostSocketMesh.visible = false;
-    this.registerInteractive(this.fuseGhostSocketMesh, {
-      kind: 'fuse_ghost_socket',
-      part: 'fuse_3a',
-      label: 'Empty 3A Fuse Socket — Click to snap in new 3A fuse'
-    });
-    fuseGroup.add(this.fuseGhostSocketMesh);
-
     this.addTerminalPin(fuseGroup, [-0.02, -0.003, 0.005], 'SEC_R', 'SOCK_TERM_FUSE_IN', '24V R (Transformer Hot)', 0xdc2626, [0.007, 0.009, 0.005]);
     this.addTerminalPin(fuseGroup, [0.02, -0.003, 0.005], 'SEC_FUSE_OUT', 'SOCK_TERM_FUSE_OUT', '24V Fuse Out (to Tstat)', 0xdc2626, [0.007, 0.009, 0.005]);
     addSpadeBoot(0.155, 0.280, 0.331, 0xdc2626, 0, 0, Math.PI / 2, -1);
@@ -1970,8 +1952,7 @@ export class CarrierSplitAcRig {
     );
 
     this.cables.forEach((c, idx) => {
-      const st = statuses[c.wireId] ?? 'seated';
-      const isLiveCable = st === 'detached' || c.isJiggling() || c.isCustomRouted() || c.isHeld();
+      const isLiveCable = c.isDetachedMoving() || c.isJiggling() || c.isHeld();
       c.group.visible = isLiveCable;
 
       if (!isLiveCable) {
@@ -2110,6 +2091,7 @@ export class CarrierSplitAcRig {
     this.lastStagingKey = '';
     this.lastStagedPinKey = '';
     this.lastMountScrewKey = '';
+    this.partSwapController.reset();
     for (const c of this.cables) {
       c.resetSpring();
     }
@@ -2208,17 +2190,16 @@ export class CarrierSplitAcRig {
       out.set(0.285, 0.455, 0.34);
       return true;
     }
-    if (key === 'fuse_3a_atc' || key === 'fuse_ghost_socket') {
-      if (this.fuseGhostSocketMesh && key === 'fuse_ghost_socket') {
-        this.fuseGhostSocketMesh.getWorldPosition(out);
-        return true;
-      }
+    if (key === 'fuse_3a_atc') {
       out.set(0.18, 0.283, 0.33);
+      return true;
+    }
+    if (this.partSwapController.getBeaconWorldPos(key, out)) {
       return true;
     }
     if (key === 'staged_part') {
       if (this.activeStagedPart === 'fan_motor') out.set(-0.46, 0.78, 0.16);
-      else out.set(0.435, 0.51, 0.44);
+      else out.set(-0.13, 0.06, 0.592);
       return true;
     }
     if (key.startsWith('SCREW_') || key.startsWith('SOCK_SCREW_')) {
@@ -2247,6 +2228,7 @@ export class CarrierSplitAcRig {
   public setHighlightConfig(colorHex: string, brightness: number): void {
     this.highlightColorHex = colorHex;
     this.highlightBrightness = THREE.MathUtils.clamp(Number.isFinite(brightness) ? brightness : 1.0, 0.25, 2.0);
+    this.partSwapController.setHighlightConfig(colorHex, this.highlightBrightness);
   }
 
   /**
@@ -2259,6 +2241,54 @@ export class CarrierSplitAcRig {
     outCentroid: THREE.Vector3
   ): number {
     return this.fastenerMounts?.resolveBatchOverlayTargets(keys, outMats, outCentroid) ?? 0;
+  }
+
+  public resolveBatchTerminalOverlayTargets(
+    keys: readonly string[],
+    outMats: THREE.Matrix4[],
+    outCentroid: THREE.Vector3
+  ): number {
+    let count = 0;
+    outCentroid.set(0, 0, 0);
+    for (const k of keys) {
+      if (count >= outMats.length) break;
+      const m = this.terminalInstanceMatrices.get(k);
+      if (!m) continue;
+      outMats[count].copy(m);
+      this._tmpPos.setFromMatrixPosition(m);
+      outCentroid.add(this._tmpPos);
+      count++;
+    }
+    if (count > 0) outCentroid.multiplyScalar(1 / count);
+    return count;
+  }
+
+  public resolveBatchMountScrewOverlayTargets(
+    keys: readonly string[],
+    outMats: THREE.Matrix4[],
+    outCentroid: THREE.Vector3
+  ): number {
+    const keySet = new Set(keys);
+    let count = 0;
+    outCentroid.set(0, 0, 0);
+    const dm = new THREE.Object3D();
+    this.mountScrewDefs.forEach((def, idx) => {
+      if (!keySet.has(def.screwId) || count >= outMats.length) return;
+      this.mountScrewInstMesh.getMatrixAt(idx, outMats[count]);
+      dm.matrix.copy(outMats[count]);
+      dm.matrix.decompose(dm.position, dm.quaternion, dm.scale);
+      if (dm.scale.lengthSq() < 1e-6) {
+        dm.position.set(def.pos[0], def.pos[1], def.pos[2]);
+        dm.rotation.set(def.rotX, 0, 0);
+        dm.scale.setScalar(1.0);
+        dm.updateMatrix();
+        outMats[count].copy(dm.matrix);
+      }
+      outCentroid.add(dm.position);
+      count++;
+    });
+    if (count > 0) outCentroid.multiplyScalar(1 / count);
+    return count;
   }
 
   public resolveOverlayTarget(
@@ -2312,7 +2342,12 @@ export class CarrierSplitAcRig {
     else if (key === 'contactor_c25') candidates = [this.contactorBodyMat, ...this.glbContactorMats];
     else if (key === 'cap_dual_45_5') candidates = [this.capCanMat, ...this.glbCapMats];
     else if (key === 'fuse_3a_atc') candidates = [this.fuseBodyMat, this.glbFuseBladeMat];
-    else if (key === 'fuse_ghost_socket') candidates = [this.fuseGhostSocketMat];
+    else {
+      const swapGlow = this.partSwapController.getActiveEmissiveGlowInfo();
+      if (swapGlow.matCount > 0) {
+        return { targetKey: key, matCount: swapGlow.matCount, emissiveIntensity: swapGlow.emissiveIntensity };
+      }
+    }
 
     let maxIntensity = 0;
     let count = 0;
@@ -2424,7 +2459,7 @@ export class CarrierSplitAcRig {
       this.topGrilleGroup.rotation.z = 0;
     }
     this.fusiteCoverMesh.visible =
-      !snap.workspace.fusiteCoverRemoved && (alwaysFull || snap.workspace.topGrilleRemoved || camDist < 1.85);
+      !snap.workspace.fusiteCoverRemoved && (snap.workspace.topGrilleRemoved || options.xray);
 
     // Mutually cull cover decals & closed/far disconnect interior decals to save draw calls
     if (this.diagInnerMesh) this.diagInnerMesh.visible = bayOpen || this.elecPanelT >= 0.05;
@@ -2514,11 +2549,6 @@ export class CarrierSplitAcRig {
       if (this.glbFuseBladeMat) {
         this.glbFuseBladeMat.emissive.set(this.highlightColorHex);
         this.glbFuseBladeMat.emissiveIntensity = pulseEmissive + 0.15 * this.highlightBrightness;
-      }
-    } else if (this.highlightTargetKey === 'fuse_ghost_socket') {
-      if (this.fuseGhostSocketMat) {
-        this.fuseGhostSocketMat.emissive.set(0x22c55e);
-        this.fuseGhostSocketMat.emissiveIntensity = 1.0 + 0.85 * (0.5 + 0.5 * Math.sin(elapsed * 6.5));
       }
     }
 
@@ -2630,24 +2660,10 @@ export class CarrierSplitAcRig {
       } else {
         this.proceduralFuseBody.visible = !fuseRemoved;
       }
-      // Keep fuseGroup visible while open so the pulsing emerald Ghost Socket & terminal pins remain accessible
+      // Keep fuseGroup visible while open so terminal pins remain accessible
       this.fuseGroup.visible = showBayInterior;
-      if (this.fuseGhostSocketMesh) {
-        const showGhost = showBayInterior && fuseRemoved;
-        this.fuseGhostSocketMesh.visible = showGhost;
-        if (showGhost) {
-          const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6.0);
-          const readyToSnap = pp.fuse_3a.stagedNew;
-          this.fuseGhostSocketMat.opacity = readyToSnap ? 0.54 + pulse * 0.30 : 0.36 + pulse * 0.24;
-          if (this.highlightTargetKey !== 'fuse_ghost_socket') {
-            this.fuseGhostSocketMat.emissive.setHex(0x10b981);
-            this.fuseGhostSocketMat.emissiveIntensity = readyToSnap ? 0.85 + pulse * 0.75 : 0.50 + pulse * 0.45;
-          }
-          this.fuseGhostSocketMesh.userData.label = readyToSnap
-            ? 'Empty 3A Fuse Socket — Click to snap new 3A fuse in'
-            : 'Empty 3A Fuse Socket — Grab new 3A fuse from Tablet [T] → Van Parts';
-        }
-      }
+      // Unified Carrier swap controller drives grounded bag-side New Part Box, salvage mat & green Ghost Sockets
+      this.partSwapController.syncFromSnapshot(snap, showBayInterior, dt, elapsed);
 
       const capRemoved = pp.cap_dual.mountedState === 'removed';
       this.capGroup.visible = showBayInterior && !capRemoved;
@@ -2658,15 +2674,8 @@ export class CarrierSplitAcRig {
       const fanRemoved = pp.fan_motor.mountedState === 'removed';
       this.fanBladePivot.visible = !fanRemoved;
 
-      // Lazy single-mesh 3D Staging Holder (0 DC idle, +1 DC only when cap/contactor/fan is staged!)
-      // NOTE: fuse_3a uses the "Part in Hand" HUD chip + pulsing green Ghost Socket instead of a loose box.
-      const stagedPart: SwappablePartKey | null = pp.cap_dual.stagedNew
-        ? 'cap_dual'
-        : pp.contactor.stagedNew
-          ? 'contactor'
-          : pp.fan_motor.stagedNew
-            ? 'fan_motor'
-            : null;
+      // Legacy staging holder strictly reserved for fan_motor (fuse_3a, cap_dual & contactor stage beside Tool Bag!)
+      const stagedPart: SwappablePartKey | null = pp.fan_motor.stagedNew ? 'fan_motor' : null;
       this.activeStagedPart = stagedPart;
       const stageKey = stagedPart ?? 'none';
       if (stageKey !== this.lastStagingKey) {
@@ -2676,61 +2685,38 @@ export class CarrierSplitAcRig {
           this.stagingMesh.geometry.dispose();
           this.stagingMesh = null;
         }
-        if (stagedPart) {
+        if (stagedPart === 'fan_motor') {
           const parts: VertexColoredPart[] = [];
           const temps: THREE.BufferGeometry[] = [];
           const addS = (g: THREE.BufferGeometry, color: number, x: number, y: number, z: number) => {
             temps.push(g);
             parts.push({ geo: g, color, matrix: new THREE.Matrix4().makeTranslation(x, y, z) });
           };
-          const labels: Record<SwappablePartKey, string> = {
-            fuse_3a: 'Staged New 3A ATC Fuse (Click to snap into holder)',
-            cap_dual: 'Staged New 45/5 µF Cap (Transfer leads or click once old cap removed)',
-            contactor: 'Staged New Eaton C25 Contactor (Transfer leads or click once old removed)',
-            fan_motor: 'Staged New 1/5 HP Fan Motor (Click to mount once old motor removed)'
-          };
-          if (stagedPart === 'fan_motor') {
-            addS(new THREE.BoxGeometry(0.16, 0.016, 0.16), 0x1e293b, -0.46, 0.72, 0.16);
-            addS(new THREE.CylinderGeometry(0.064, 0.064, 0.088, 16), 0x0f172a, -0.46, 0.77, 0.16);
-            addS(new THREE.CylinderGeometry(0.008, 0.008, 0.05, 8), 0xe2e8f0, -0.46, 0.825, 0.16);
-          } else {
-            // Rubber-lined magnetic staging tray perched visibly beside open electrical bay
-            addS(new THREE.BoxGeometry(0.095, 0.014, 0.085), 0x1e293b, 0.435, 0.435, 0.44);
-            addS(new THREE.BoxGeometry(0.095, 0.006, 0.085), 0x0284c7, 0.435, 0.444, 0.44);
-            if (stagedPart === 'cap_dual') {
-              addS(new THREE.CylinderGeometry(0.031, 0.031, 0.106, 18), 0xdbe2ea, 0.435, 0.50, 0.44);
-              addS(new THREE.CylinderGeometry(0.030, 0.031, 0.006, 18), 0x0284c7, 0.435, 0.554, 0.44);
-            } else if (stagedPart === 'contactor') {
-              addS(new THREE.BoxGeometry(0.056, 0.078, 0.036), 0x1e2024, 0.435, 0.51, 0.44);
-              addS(new THREE.BoxGeometry(0.008, 0.084, 0.008), 0xd97706, 0.449, 0.51, 0.456);
-              addS(new THREE.BoxGeometry(0.020, 0.016, 0.012), 0x0f172a, 0.435, 0.51, 0.46);
-            }
-          }
+          addS(new THREE.BoxGeometry(0.16, 0.016, 0.16), 0x1e293b, -0.46, 0.72, 0.16);
+          addS(new THREE.CylinderGeometry(0.064, 0.064, 0.088, 16), 0x0f172a, -0.46, 0.77, 0.16);
+          addS(new THREE.CylinderGeometry(0.008, 0.008, 0.05, 8), 0xe2e8f0, -0.46, 0.825, 0.16);
           const m = new THREE.Mesh(mergeVertexColoredParts(parts), this.stagingMat);
           temps.forEach((g) => g.dispose());
           m.name = 'STAGING_HOLDER_MESH';
           m.userData = {
             kind: 'staged_part',
-            part: stagedPart,
-            label: labels[stagedPart]
+            part: 'fan_motor',
+            label: 'Staged New 1/5 HP Fan Motor (Click to mount once old motor removed)'
           };
           this.stagingMesh = m;
           this.stagingGroup.add(m);
         }
       }
       if (this.stagingMesh) {
-        this.stagingMesh.visible = stagedPart === 'fan_motor' ? snap.workspace.topGrilleRemoved : bayOpen;
+        this.stagingMesh.visible = stagedPart === 'fan_motor' && snap.workspace.topGrilleRemoved;
       }
 
-      // Toggle staged terminal pin instances inside terminalInstMesh
-      const pinKey = `${bayOpen ? 1 : 0}|${snap.workspace.topGrilleRemoved ? 1 : 0}|${pp.cap_dual.stagedNew ? 1 : 0}|${pp.contactor.stagedNew ? 1 : 0}|${pp.fan_motor.stagedNew ? 1 : 0}`;
+      // Toggle staged fan_motor terminal pin instances inside terminalInstMesh
+      const pinKey = `${snap.workspace.topGrilleRemoved ? 1 : 0}|${pp.fan_motor.stagedNew ? 1 : 0}`;
       if (pinKey !== this.lastStagedPinKey && this.terminalInstMesh) {
         this.lastStagedPinKey = pinKey;
         for (const entry of this.stagedPinEntries) {
-          const showPin =
-            entry.part === 'fan_motor'
-              ? pp.fan_motor.stagedNew && snap.workspace.topGrilleRemoved
-              : pp[entry.part].stagedNew && bayOpen;
+          const showPin = pp.fan_motor.stagedNew && snap.workspace.topGrilleRemoved;
           this.terminalInstMesh.setMatrixAt(entry.idx, showPin ? entry.baseMatrix : this.zeroMat4);
         }
         this.terminalInstMesh.instanceMatrix.needsUpdate = true;
@@ -2750,10 +2736,10 @@ export class CarrierSplitAcRig {
           if (!panelOpen) {
             this.mountScrewInstMesh.setMatrixAt(i, this.zeroMat4);
           } else {
-            dm.position.set(def.pos[0], def.pos[1], def.pos[2] + (removed && def.rotX > 0 ? 0.022 : 0));
-            if (removed && def.rotX === 0) dm.position.y += 0.024;
+            dm.position.set(def.pos[0], def.pos[1], def.pos[2] + (removed && def.rotX > 0 ? 0.018 : 0));
+            if (removed && def.rotX === 0) dm.position.y += 0.018;
             dm.rotation.set(def.rotX, 0, 0);
-            dm.scale.setScalar(removed ? 0.48 : 1.0);
+            dm.scale.setScalar(removed ? 0.78 : 1.0);
             dm.updateMatrix();
             this.mountScrewInstMesh.setMatrixAt(i, dm.matrix);
           }
@@ -2802,9 +2788,11 @@ export class CarrierSplitAcRig {
       const wasJiggling = c.isJiggling();
       c.stepSpring(dt);
       if (wasJiggling && !c.isJiggling()) anyJiggleChanged = true;
+      const wasDetachedMoving = c.isDetachedMoving();
       c.step(dt);
+      if (wasDetachedMoving && !c.isDetachedMoving()) anyJiggleChanged = true;
     }
-    const jiggleMask = this.cables.map((c) => (c.isJiggling() || c.isHeld() || c.isCustomRouted() ? '1' : '0')).join('');
+    const jiggleMask = this.cables.map((c) => (c.isDetachedMoving() || c.isJiggling() || c.isHeld() ? '1' : '0')).join('');
     const batchKey = `${options.colorblind ? 1 : 0}|${this.cables.map((c) => statuses[c.wireId]).join(',')}|${jiggleMask}|${endpointKeys.join(';')}`;
     if (anyJiggleChanged || anyEndpointChanged || batchKey !== this.lastWireBatchKey) {
       this.lastWireBatchKey = batchKey;
@@ -2883,6 +2871,7 @@ export class CarrierSplitAcRig {
 
   public setHighlightTarget(key: string | null): void {
     this.highlightTargetKey = key;
+    this.partSwapController.setHighlightTarget(key);
     const clear = (mats: THREE.MeshStandardMaterial[]) => {
       for (const m of mats) {
         m.emissive.setHex(0x000000);
@@ -3720,6 +3709,7 @@ export class CarrierSplitAcRig {
     if (this.seatedWiresMesh) this.seatedWiresMesh.geometry.dispose();
     this.stagingMat.dispose();
     if (this.stagingMesh) this.stagingMesh.geometry.dispose();
+    this.partSwapController.dispose();
     disposeObjectSubtree(this.root, { textures: protectedTex });
   }
 }

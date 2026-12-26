@@ -588,16 +588,16 @@ export function ServiceTabletModal({
               </div>
 
               <div class="card">
-                <h4>Hands-On Electrical &amp; Motor Parts (3D Staging Holder)</h4>
+                <h4>Hands-On Electrical &amp; Motor Parts (New Part Box Beside Tool Bag)</h4>
                 <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px', lineHeight: 1.4 }}>
-                  Small parts like the <b>3A ATC Fuse</b> go straight into your hand (click the glowing empty socket to snap in). Larger parts (capacitor, contactor, fan motor) stage beside the unit — snap a wiring photo <b>[P]</b> first!
+                  Ordered replacements (<b>3A Fuse</b>, <b>45/5 µF Cap</b>, <b>C25 Contactor</b>) spawn in the grounded <b>New Part Box beside your Tool Bag</b>. Snap a Before Wiring Photo <b>[P]</b> on multi-wire parts, unplug wires, pull the old part, then <b>drag or click</b> the new part into the glowing green Ghost Socket!
                 </p>
                 <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))' }}>
                   {(
                     [
-                      { key: 'fuse_3a', action: 'swap_fuse_3a', label: 'Grab New 3A ATC Fuse', activeSuffix: ' • In Hand ✓' },
-                      { key: 'cap_dual', action: 'swap_cap_dual', label: 'Fetch 45/5 µF Cap (Stage)', activeSuffix: ' • Staged ✓' },
-                      { key: 'contactor', action: 'swap_contactor', label: 'Fetch C25 Contactor (Stage)', activeSuffix: ' • Staged ✓' },
+                      { key: 'fuse_3a', action: 'swap_fuse_3a', label: 'Grab New 3A ATC Fuse', activeSuffix: ' • In Box ✓' },
+                      { key: 'cap_dual', action: 'swap_cap_dual', label: 'Grab New 45/5 µF Cap', activeSuffix: ' • In Box ✓' },
+                      { key: 'contactor', action: 'swap_contactor', label: 'Grab New C25 Contactor', activeSuffix: ' • In Box ✓' },
                       { key: 'fan_motor', action: null, label: 'Fetch PSC Fan Motor (Stage)', activeSuffix: ' • Staged ✓' }
                     ] as const
                   ).map((item) => {
@@ -608,6 +608,7 @@ export function ServiceTabletModal({
                     return (
                       <button
                         key={item.key}
+                        data-part-btn={item.key}
                         class={`${staged ? 'active' : installed ? 'success' : ''} ${isTut ? 'tablet-tut-target' : ''}`.trim()}
                         data-tut-target={isTut ? 'true' : undefined}
                         onClick={() => {

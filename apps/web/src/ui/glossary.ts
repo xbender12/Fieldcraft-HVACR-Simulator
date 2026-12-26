@@ -65,6 +65,10 @@ export function getTermsForStep(checkKey: string, isPitco = false): string[] {
       return ['24V Control', 'Contactor', '3A Fuse'];
     case 'fuse_replaced':
       return ['3A Fuse', '24V Control'];
+    case 'cap_swapped':
+      return ['Dual Capacitor', 'µF'];
+    case 'contactor_swapped':
+      return ['Contactor', 'SHUNT', 'Voltage Drop'];
     case 'probed_l1_t1':
       return ['Voltage Drop', 'Contactor'];
     case 'wiring_photo_snapped':

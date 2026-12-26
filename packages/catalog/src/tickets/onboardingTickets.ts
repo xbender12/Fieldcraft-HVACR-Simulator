@@ -125,8 +125,8 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
       },
       {
         id: 'replace_fuse',
-        instruction: 'Swap the blown 3A ATC fuse: pull the blown purple fuse out, grab a new 3A fuse from Van Parts, and snap it into the glowing green socket.',
-        actionHint: '1. Click blown 3A fuse to pull → 2. Tablet [T] → Van Parts → Grab New 3A Fuse → 3. Click glowing socket to snap in',
+        instruction: 'Swap the blown 3A ATC fuse: pull the blown fuse out to the salvage mat beside your bag, order a new 3A fuse from Van Parts, then drag or click it into the glowing green Ghost Socket.',
+        actionHint: '1. Click blown 3A fuse → 2. Tablet [T] → Van Parts → Grab New 3A ATC Fuse (spawns beside bag) → 3. Drag or click into glowing green socket',
         why: 'The 3A fuse sacrifices itself to protect the 40VA 240/24V transformer from burning out. Always verify no short persists before leaving.',
         checkKey: 'fuse_replaced'
       },
@@ -193,10 +193,24 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
         checkKey: 'tested_cap'
       },
       {
-        id: 'repair_both',
-        instruction: 'Stage & physically swap both the Eaton C25 contactor and 45/5 µF dual cap (wire-for-wire or strip-and-swap with your photo), verify run, button up, stow [X], zip bag [B], & sign off.',
-        actionHint: 'Tablet [T] → Van Parts → Stage both → swap leads/screws → Stow All [X] → Sign Off',
-        why: 'Replacing a weak capacitor without fixing a pitted contactor leaves low voltage hitting the compressor — causing a repeat breakdown callback.',
+        id: 'swap_cap',
+        instruction: 'Swap the weak 45/5 µF dual-run capacitor using your [P] Before Photo: unplug C/HERM/FAN wires & strap screw, pull old cap to the salvage mat, grab a new cap beside your bag, drag or click it into the green Ghost Socket, then fasten & reconnect wires.',
+        actionHint: '1. Click glowing cap terminals to unplug → 2. Driver [1] strap screw → 3. Pull old cap → 4. Tablet [T] → Van Parts → Grab New 45/5 µF Cap → 5. Drag/click into green socket → 6. Strap & reconnect',
+        why: 'Always unplug wires and unbolt the strap before pulling a dual capacitor so you don’t bend spades or tear insulation, and match your photo when landing C, HERM (45 µF), and FAN (5 µF).',
+        checkKey: 'cap_swapped'
+      },
+      {
+        id: 'swap_contactor',
+        instruction: 'Swap the pitted Eaton C25 contactor: unplug all line/load & coil wires and 2 mount screws, pull old contactor to the salvage mat, grab a new C25 contactor beside your bag, drag or click it into the green Ghost Socket, then fasten & reconnect wires.',
+        actionHint: '1. Unplug glowing contactor terminals → 2. Driver [1] 2 mount screws → 3. Pull old contactor → 4. Tablet [T] → Van Parts → Grab New C25 Contactor → 5. Drag/click into green socket → 6. Fasten & reconnect',
+        why: 'Replacing a weak capacitor without fixing a pitted contactor leaves low voltage hitting the compressor — causing overheating and a repeat breakdown callback.',
+        checkKey: 'contactor_swapped'
+      },
+      {
+        id: 'verify_closeout',
+        instruction: 'Verify healthy run, reinstall cover & 4 screws, remove LOTO & turn disconnect ON, stow tools [X], zip bag [B], & sign off.',
+        actionHint: 'Reinstall cover & 4 screws → LOTO OFF → Disc IN → Stow All [X] → close bag [B] → Sign Off',
+        why: 'Always verify normal amperage and clean contactor pull-in with zero loose wires or missing screws before leaving the customer’s driveway.',
         checkKey: 'faults_cleared'
       }
     ]
@@ -242,15 +256,15 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
       },
       {
         id: 'replace_core',
-        instruction: 'Replace the leaking suction Schrader core, evacuate to ≤ 500 µm, and run vacuum decay hold.',
-        actionHint: 'Van Parts → Core → click VAC then DKY on rig',
+        instruction: 'Replace the leaking suction Schrader core from Van Parts, evacuate to ≤ 500 µm, and run vacuum decay hold.',
+        actionHint: 'Tablet [T] → Van Parts → Replace Schrader Core → click VAC then DKY on rig',
         why: 'Deep evacuation boils away trapped moisture that forms corrosive hydrofluoric acid with compressor oil. A steady ≤ 500 µm hold proves the system is tight.',
         checkKey: 'core_replaced'
       },
       {
         id: 'charge_liquid',
         instruction: 'Weigh in R-454B as LIQUID ONLY (~104 oz), verify healthy SH 10–14°F / SC 9–13°F split, stow tools [X], zip bag [B], & sign off.',
-        actionHint: 'Click CHG (Liquid) on rig → Stow All [X] → close bag [B] → Sign Off in Tablet',
+        actionHint: 'Click CHG (Liquid) on rig → verify SH/SC → Stow All [X] → close bag [B] → Sign Off in Tablet',
         why: 'R-454B is a zeotropic blend; vapor-charging fractionates the mixture, shifting glide, efficiency, and compressor cooling performance.',
         checkKey: 'faults_cleared'
       }

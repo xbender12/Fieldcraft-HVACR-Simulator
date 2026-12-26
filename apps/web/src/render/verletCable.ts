@@ -63,6 +63,8 @@ export class VerletCable {
   private readonly origEndAnchor: THREE.Vector3;
   private readonly origRestPoints: THREE.Vector3[];
   private detachedEnd = false;
+  private detachedSettled = false;
+  private detachedAgeSec = 0;
   private partialOffset = false;
   private heldHighlight = false;
   private hasCustomEndpoints = false;
@@ -142,9 +144,19 @@ export class VerletCable {
     const nextPartial = status === 'partial';
     if (this.detachedEnd === nextDetached && this.partialOffset === nextPartial) return;
     this.detachedEnd = nextDetached;
+    this.detachedSettled = false;
+    this.detachedAgeSec = 0;
     this.partialOffset = nextPartial;
-    this.impulse(0.018);
+    if (nextDetached) {
+      this.jiggling = false;
+    } else {
+      this.impulse(0.018);
+    }
     this.rebuildGeometry();
+  }
+
+  public isDetachedMoving(): boolean {
+    return this.detachedEnd && !this.detachedSettled;
   }
 
   public isJiggling(): boolean {
@@ -186,6 +198,8 @@ export class VerletCable {
     }
     this.startAnchor.copy(targetStart);
     this.endAnchor.copy(targetEnd);
+    this.detachedSettled = false;
+    this.detachedAgeSec = 0;
     this.hasCustomEndpoints = !isDefault;
     if (isDefault) {
       for (let i = 0; i < this.restPoints.length; i++) {
@@ -213,6 +227,7 @@ export class VerletCable {
   }
 
   public impulse(strength = 0.016, dir?: THREE.Vector3): void {
+    if (this.detachedEnd) return;
     const n = this.springVels.length;
     if (n < 3) return;
     const dx = dir ? dir.x : 0.65;
@@ -231,6 +246,8 @@ export class VerletCable {
 
   public resetSpring(): void {
     this.jiggling = false;
+    this.detachedSettled = false;
+    this.detachedAgeSec = 0;
     for (let i = 0; i < this.springOffsets.length; i++) {
       this.springOffsets[i].set(0, 0, 0);
       this.springVels[i].set(0, 0, 0);
@@ -239,7 +256,11 @@ export class VerletCable {
   }
 
   public stepSpring(dt: number): boolean {
-    if (this.detachedEnd || !this.jiggling) return false;
+    if (this.detachedEnd) {
+      this.jiggling = false;
+      return false;
+    }
+    if (!this.jiggling) return false;
     const k = 175;
     const c = 10.5;
     let maxEnergy = 0;
@@ -269,10 +290,11 @@ export class VerletCable {
   }
 
   public getDistanceSqToPoint(p: THREE.Vector3): number {
+    const pts = this.detachedEnd ? this.points : this.restPoints;
     let best = Infinity;
-    for (let i = 0; i < this.restPoints.length - 1; i++) {
-      const a = this.restPoints[i];
-      const b = this.restPoints[i + 1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
       const abx = b.x - a.x;
       const aby = b.y - a.y;
       const abz = b.z - a.z;
@@ -288,8 +310,9 @@ export class VerletCable {
   }
 
   public step(dt: number): void {
-    if (!this.detachedEnd) return;
+    if (!this.detachedEnd || this.detachedSettled) return;
     const gravity = -1.6 * dt * dt;
+    let maxMove = 0;
     for (let i = 1; i < this.points.length; i++) {
       const cur = this.points[i];
       const prev = this.prevPoints[i];
@@ -325,6 +348,16 @@ export class VerletCable {
         }
       }
       this.points[0].copy(this.startAnchor);
+    }
+    for (let i = 1; i < this.points.length; i++) {
+      const cur = this.points[i];
+      const prev = this.prevPoints[i];
+      const mv = Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y) + Math.abs(cur.z - prev.z);
+      if (mv > maxMove) maxMove = mv;
+    }
+    this.detachedAgeSec += dt;
+    if ((this.detachedAgeSec >= 0.30 && maxMove < 0.0015) || this.detachedAgeSec >= 0.50) {
+      this.detachedSettled = true;
     }
     this.rebuildGeometry();
   }

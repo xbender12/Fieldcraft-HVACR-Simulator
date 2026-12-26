@@ -10,6 +10,7 @@ import {
 } from '@hvac/schema';
 import { getAppliancePlugin } from '@hvac/catalog';
 import { CarrierSplitAcRig } from './appliances/carrierSplitAc.js';
+import type { CarrierSwapPartKey } from './appliances/carrierPartSwapController.js';
 import { PitcoSg14Rig } from './appliances/pitcoSg14.js';
 import {
   createCarrierRenderAdapter,
@@ -110,6 +111,9 @@ export interface SceneCallbacks {
   onOpenVanParts?: () => void;
   onLoupeChange?: (state: LoupeState) => void;
   onHighlightProjection?: (state: HighlightProjectionState) => void;
+  onPartSwapInstall?: (part: CarrierSwapPartKey) => void;
+  onPartSwapSelectChange?: (part: CarrierSwapPartKey | null) => void;
+  onPartSwapCue?: (cue: 'snap' | 'drop' | 'blocked', part: CarrierSwapPartKey) => void;
 }
 
 export interface DebugStats {
@@ -270,6 +274,7 @@ export class SceneManager {
   private loupeDirty = false;
   private loupeTrigger: 'rmb' | 'touch' | 'preview' | null = null;
   private loupeClientPos = { x: 0, y: 0 };
+  private pendingPartDrag: { part: CarrierSwapPartKey; startX: number; startY: number; active: boolean } | null = null;
   private photoCanvas: HTMLCanvasElement | null = null;
   private photoCtx: CanvasRenderingContext2D | null = null;
 
@@ -634,8 +639,57 @@ export class SceneManager {
     this.clearWorkPanKeys();
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
+    this.cancelPartDrag();
     this.deactivateLoupe();
   };
+
+  private getCarrierColliderOpts() {
+    return {
+      elecPanelRemoved: Boolean(this.latestSnapshot?.workspace.elecPanelRemoved),
+      bagPlaced: Boolean(this.latestSnapshot?.workspace.bagPlaced),
+      disconnectDoorOpen: Boolean(this.latestSnapshot?.workspace.disconnectDoorOpen)
+    };
+  }
+
+  private cancelPartDrag(): void {
+    if (!this.pendingPartDrag) return;
+    const wasActive = this.pendingPartDrag.active;
+    this.pendingPartDrag = null;
+    if (wasActive) {
+      this.rig?.partSwapController.cancelDrag();
+    }
+    this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work' && !this.loupeActive;
+    if (this.sceneMode === 'play' && this.controlMode === 'work') {
+      this.renderer.domElement.style.cursor = 'grab';
+    }
+  }
+
+  public triggerClickSnapPart(part: CarrierSwapPartKey): boolean {
+    if (!this.rig || this.activeApplianceKind !== 'carrier_24sca536') return false;
+    const ok = this.rig.partSwapController.triggerClickSnap(
+      part,
+      (p) => this.callbacks.onPartSwapInstall?.(p),
+      (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
+    );
+    if (ok) this.callbacks.onPartSwapSelectChange?.(null);
+    return ok;
+  }
+
+  public focusPartSwapView(): void {
+    this.controlMode = 'work';
+    this.fpsCtrl.clearKeys();
+    this.clearWorkPanKeys();
+    this.exitPointerLockSafe();
+    this.controls.enabled = true;
+    this.currentAim = null;
+    this.lastAimKey = '';
+    this.activeWorkZone = 'electrical';
+    this.camPosGoal.set(0.06, 0.62, 1.88);
+    this.camTargetGoal.set(0.04, 0.23, 0.42);
+    this.transitioningCam = true;
+    this.renderer.domElement.style.cursor = 'grab';
+    this.emitControlState();
+  }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
@@ -1008,6 +1062,14 @@ export class SceneManager {
       return ws.bagPlaced && ws.bagOpen;
     }
 
+    if (kind === 'staged_new_part' || kind === 'old_removed_part') {
+      return ws.bagPlaced;
+    }
+
+    if (kind === 'part_ghost_socket') {
+      return ws.elecPanelRemoved;
+    }
+
     if (this.activeApplianceKind === 'pitco_sg14' && snap.fryer) {
       if (!snap.fryer.doorOpen) {
         if (
@@ -1233,7 +1295,8 @@ export class SceneManager {
     if (kind === 'staged_part' || kind === 'mount_screw') {
       return String(data.part ?? '') === 'fan_motor' ? 'top_fan' : 'electrical';
     }
-    if (kind === 'fuse_ghost_socket') return 'electrical';
+    if (kind === 'fuse_ghost_socket' || kind === 'part_ghost_socket') return 'electrical';
+    if (kind === 'staged_new_part' || kind === 'old_removed_part') return 'bag';
     if (kind === 'part') {
       const pid = String(data.partId ?? '');
       if (pid === 'comp_zp36') return 'compressor';
@@ -1421,7 +1484,28 @@ export class SceneManager {
         return;
       }
       this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
-      this.updatePointer(ev);
+      if (this.pendingPartDrag && this.rig) {
+      const moveDist = Math.hypot(
+        ev.clientX - this.pendingPartDrag.startX,
+        ev.clientY - this.pendingPartDrag.startY
+      );
+      if (!this.pendingPartDrag.active && moveDist > 5) {
+        this.pendingPartDrag.active = true;
+        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
+        this.callbacks.onPartSwapSelectChange?.(null);
+        this.callbacks.onHoverObject(null);
+        this.renderer.domElement.style.cursor = 'grabbing';
+      }
+      if (this.pendingPartDrag.active) {
+        this.updatePointer(ev);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
+        return;
+      }
+      return;
+    }
+
+    this.updatePointer(ev);
       this.loupeDirty = true;
       const hit = this.getHit();
       this.callbacks.onLoupeChange?.({
@@ -1430,6 +1514,27 @@ export class SceneManager {
         y: ev.clientY,
         label: hit ? String(hit.data.label || hit.data.kind) : null
       });
+      return;
+    }
+
+    if (this.pendingPartDrag && this.rig) {
+      const moveDist = Math.hypot(
+        ev.clientX - this.pendingPartDrag.startX,
+        ev.clientY - this.pendingPartDrag.startY
+      );
+      if (!this.pendingPartDrag.active && moveDist > 5) {
+        this.pendingPartDrag.active = true;
+        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
+        this.callbacks.onPartSwapSelectChange?.(null);
+        this.callbacks.onHoverObject(null);
+        this.renderer.domElement.style.cursor = 'grabbing';
+      }
+      if (this.pendingPartDrag.active) {
+        this.updatePointer(ev);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
+        return;
+      }
       return;
     }
 
@@ -1497,6 +1602,22 @@ export class SceneManager {
         return;
       }
       if (ev.button === 0) {
+        if (this.activeApplianceKind === 'carrier_24sca536' && this.rig && this.movementInputEnabled) {
+          this.updatePointer(ev);
+          const downHit = this.getHit();
+          if (downHit?.data.kind === 'staged_new_part' && typeof downHit.data.part === 'string') {
+            this.pendingPartDrag = {
+              part: downHit.data.part as CarrierSwapPartKey,
+              startX: ev.clientX,
+              startY: ev.clientY,
+              active: false
+            };
+            this.transitioningCam = false;
+            this.controls.enabled = false;
+            this.hasPreClickSnapshot = false;
+            return;
+          }
+        }
         this.preClickCamPos.copy(this.camera.position);
         this.preClickTarget.copy(this.controls.target);
         this.hasPreClickSnapshot = true;
@@ -1514,12 +1635,33 @@ export class SceneManager {
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
     this.walkLockConsumedClick = false;
+    this.cancelPartDrag();
     this.deactivateLoupe();
   };
 
   private handlePointerUp = (ev: PointerEvent): void => {
     this.isDraggingLook = false;
     this.clearLoupeTimer();
+    if (this.pendingPartDrag && this.rig) {
+      const drag = this.pendingPartDrag;
+      this.pendingPartDrag = null;
+      this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work' && !this.loupeActive;
+      this.renderer.domElement.style.cursor = 'grab';
+      if (drag.active) {
+        this.rig.partSwapController.endDrag(
+          this.getCarrierColliderOpts(),
+          (p) => this.callbacks.onPartSwapInstall?.(p),
+          (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
+        );
+      } else {
+        const curSel = this.rig.partSwapController.getSelectedPart();
+        const nextSel = curSel === drag.part ? null : drag.part;
+        this.rig.partSwapController.setSelectedPart(nextSel);
+        this.callbacks.onPartSwapSelectChange?.(nextSel);
+      }
+      this.hasPreClickSnapshot = false;
+      return;
+    }
     if (performance.now() < this.ignoreWorldClickUntil) {
       this.hasPreClickSnapshot = false;
       this.walkLockConsumedClick = false;
@@ -1537,7 +1679,28 @@ export class SceneManager {
       if (trigger === 'rmb' || ev.button === 2) {
         return;
       }
-      this.updatePointer(ev);
+      if (this.pendingPartDrag && this.rig) {
+      const moveDist = Math.hypot(
+        ev.clientX - this.pendingPartDrag.startX,
+        ev.clientY - this.pendingPartDrag.startY
+      );
+      if (!this.pendingPartDrag.active && moveDist > 5) {
+        this.pendingPartDrag.active = true;
+        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
+        this.callbacks.onPartSwapSelectChange?.(null);
+        this.callbacks.onHoverObject(null);
+        this.renderer.domElement.style.cursor = 'grabbing';
+      }
+      if (this.pendingPartDrag.active) {
+        this.updatePointer(ev);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
+        return;
+      }
+      return;
+    }
+
+    this.updatePointer(ev);
       const hit = this.getHit();
       if (hit) {
         this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
@@ -1569,6 +1732,27 @@ export class SceneManager {
     const savedValid = this.hasPreClickSnapshot;
     this.hasPreClickSnapshot = false;
     if (dist > 5) return; // Dragged to orbit camera
+    if (this.pendingPartDrag && this.rig) {
+      const moveDist = Math.hypot(
+        ev.clientX - this.pendingPartDrag.startX,
+        ev.clientY - this.pendingPartDrag.startY
+      );
+      if (!this.pendingPartDrag.active && moveDist > 5) {
+        this.pendingPartDrag.active = true;
+        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
+        this.callbacks.onPartSwapSelectChange?.(null);
+        this.callbacks.onHoverObject(null);
+        this.renderer.domElement.style.cursor = 'grabbing';
+      }
+      if (this.pendingPartDrag.active) {
+        this.updatePointer(ev);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
+        return;
+      }
+      return;
+    }
+
     this.updatePointer(ev);
     const hit = this.getHit();
     if (hit) {
@@ -1582,7 +1766,7 @@ export class SceneManager {
       }
       this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
       const hk = String(hit.data.kind ?? '');
-      if (hk === 'bag_ring' || hk === 'screw' || hk === 'screw_hole' || hk === 'tray_screw' || hk === 'panel' || hk === 'bag_tool' || hk === 'loto_hasp' || hk === 'fuse_ghost_socket') {
+      if (hk === 'bag_ring' || hk === 'screw' || hk === 'screw_hole' || hk === 'tray_screw' || hk === 'panel' || hk === 'bag_tool' || hk === 'loto_hasp' || hk === 'fuse_ghost_socket' || hk === 'part_ghost_socket') {
         this.callbacks.onHoverObject(null);
       }
     }
@@ -1647,6 +1831,20 @@ export class SceneManager {
   };
 
   private handleGlobalPointerRelease = (ev: PointerEvent): void => {
+    if (this.pendingPartDrag && (ev.button === 0 || ev.type === 'pointercancel')) {
+      if (this.pendingPartDrag.active && ev.type === 'pointerup' && this.rig) {
+        this.pendingPartDrag = null;
+        this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work' && !this.loupeActive;
+        this.renderer.domElement.style.cursor = 'grab';
+        this.rig.partSwapController.endDrag(
+          this.getCarrierColliderOpts(),
+          (p) => this.callbacks.onPartSwapInstall?.(p),
+          (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
+        );
+      } else {
+        this.cancelPartDrag();
+      }
+    }
     if (this.loupeActive && (this.loupeTrigger !== 'rmb' || ev.button === 2 || ev.type === 'pointercancel')) {
       this.deactivateLoupe();
     } else if (ev.type === 'pointercancel') {
@@ -1714,6 +1912,9 @@ export class SceneManager {
       manifold: false
     };
     this.lastHoveredWireId = null;
+    this.latestSnapshot = null;
+    this.cancelPartDrag();
+    this.callbacks.onPartSwapSelectChange?.(null);
     this.callbacks.onHoverObject(null);
     this.setHighlightTarget({ kind: 'none', targetId: null, label: null });
     this.meterActor?.reset();
@@ -1845,6 +2046,8 @@ export class SceneManager {
     }
 
     if (isMenu) {
+      this.cancelPartDrag();
+      this.callbacks.onPartSwapSelectChange?.(null);
       this.deactivateLoupe();
       this.exitPointerLockSafe();
       this.controls.enabled = false;
@@ -2183,6 +2386,8 @@ export class SceneManager {
           analogBodyVisible: false,
           digitalBodyVisible: false
         },
+      getPartSwapState: () => this.rig?.partSwapController.getDebugState() ?? null,
+      focusPartSwapView: () => this.focusPartSwapView(),
       getToolDeployState: () => ({
         meterDeployed: this.toolDeploy.meter,
         manifoldDeployed: this.toolDeploy.manifold,
@@ -2420,6 +2625,25 @@ export class SceneManager {
             if (count > 0) {
               this.partOverlay?.setBatchTargets('cylinder', this.batchOverlayMats, count, 1.48);
               this.beaconVec.y += 0.04;
+              hasProjPos = true;
+            } else {
+              this.partOverlay?.hide();
+            }
+          } else if (tids.every((id) => id === 'CAP_STRAP_1' || id === 'CON_MOUNT_1' || id === 'CON_MOUNT_2')) {
+            isBatchFasteners = true;
+            const count = this.rig.resolveBatchMountScrewOverlayTargets(tids, this.batchOverlayMats, this.beaconVec);
+            if (count > 0) {
+              this.partOverlay?.setBatchTargets('cylinder', this.batchOverlayMats, count, 1.65);
+              this.beaconVec.y += 0.035;
+              hasProjPos = true;
+            } else {
+              this.partOverlay?.hide();
+            }
+          } else if (tids.length > 1 && tids.every((id) => this.rig?.terminalAnchors.has(id))) {
+            const count = this.rig.resolveBatchTerminalOverlayTargets(tids, this.batchOverlayMats, this.beaconVec);
+            if (count > 0) {
+              this.partOverlay?.setBatchTargets('box', this.batchOverlayMats, count, 1.42);
+              this.beaconVec.y += 0.045;
               hasProjPos = true;
             } else {
               this.partOverlay?.hide();

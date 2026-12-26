@@ -42,6 +42,11 @@ import {
   LoupeState,
   SceneManager
 } from './render/sceneManager.js';
+import {
+  CARRIER_SWAP_SPECS,
+  type CarrierSwapPartKey
+} from './render/appliances/carrierPartSwapController.js';
+import { WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
 import { METER_MODE_ORDER } from './render/meterActor.js';
 import {
   formatGuidedHoverTooltip,
@@ -115,6 +120,9 @@ export function App() {
   const shockTimerRef = useRef<number | null>(null);
   const lastHandledStrikeIdRef = useRef<string | null>(null);
   const [loupeState, setLoupeState] = useState<LoupeState>({ active: false, x: 0, y: 0, label: null });
+  const [selectedSwapPart, setSelectedSwapPart] = useState<CarrierSwapPartKey | null>(null);
+  const selectedSwapPartRef = useRef<CarrierSwapPartKey | null>(null);
+  selectedSwapPartRef.current = selectedSwapPart;
   const loupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const [showSchematic, setShowSchematic] = useState(false);
   const modalStateRef = useRef({ showPatchNotes: false, showSchematic: false, showTablet: false, showSettings: false, hasInvoice: false });
@@ -367,6 +375,7 @@ export function App() {
     tapProbeTargetRef.current = 'red';
     setMeterDeployed(false);
     setManifoldDeployed(false);
+    setSelectedSwapPart(null);
     setTapProbeTarget('red');
     sceneRef.current?.stowAllTools();
     send({ type: 'STOW_TOOL' });
@@ -635,6 +644,23 @@ export function App() {
         onHoverObject: (info) => setHoverInfo(info),
         onLoupeChange: (st) => setLoupeState(st),
         onHighlightProjection: (st) => setHighlightProj(st),
+        onPartSwapInstall: (part) => {
+          send({ type: 'INSTALL_STAGED_PART', part });
+          audioRef.current?.playCue('switch_on');
+          setSelectedSwapPart(null);
+        },
+        onPartSwapSelectChange: (part) => {
+          setSelectedSwapPart(part);
+        },
+        onPartSwapCue: (cue, part) => {
+          if (cue === 'snap') {
+            audioRef.current?.playCue('switch_on');
+          } else if (cue === 'drop') {
+            audioRef.current?.playCue('bag_place');
+          } else if (cue === 'blocked') {
+            flashToast(`Pull the old ${CARRIER_SWAP_SPECS[part].shortName} out first before installing the new one.`);
+          }
+        },
         onControlModeChange: (st) => {
           if (prevPointerLockedRef.current && !st.pointerLocked) {
             lastPointerLockExitMsRef.current = performance.now();
@@ -820,25 +846,96 @@ export function App() {
               send({ type: 'ADD_REFRIGERANT', oz: 8, asLiquid: !(shiftKey || button === 2) });
             }
           } else if (data.kind === 'terminal' && typeof data.nodeId === 'string') {
+            const nid = data.nodeId;
             if (cur.workspace.heldWireId) {
               send({
                 type: 'LAND_WIRE',
                 wireId: cur.workspace.heldWireId,
-                targetNodeId: data.nodeId,
+                targetNodeId: nid,
                 end: cur.workspace.heldWireEnd ?? undefined
               });
             } else {
+              // Carrier AC Wires-First teardown/reconnect helper on cap_dual & contactor terminals
+              const isCarrier = getApplianceKind(cur.applianceId) === 'carrier_24sca536';
+              const swapObj = settingsRef.current.guidedHints
+                ? getActiveObjective(cur, tapProbeTargetRef.current, selectedSwapPartRef.current)
+                : null;
+              const isCapNode = nid === 'CAP_C' || nid === 'CAP_HERM' || nid === 'CAP_FAN';
+              const isConNode =
+                nid === 'L1' || nid === 'L2' || nid === 'T1' || nid === 'T2' ||
+                nid === 'COIL_A' || nid === 'COIL_B' || nid === 'SEC_C';
+              const ownerPart: CarrierSwapPartKey | null = isCapNode
+                ? 'cap_dual'
+                : isConNode
+                  ? 'contactor'
+                  : null;
+              const ownerState = ownerPart ? cur.workspace.physicalParts?.[ownerPart] : null;
+              const inProbeStep = Boolean(swapObj?.targetNodes);
+              const allowWireClick =
+                isCarrier &&
+                cur.workspace.elecPanelRemoved &&
+                ownerState !== null &&
+                !inProbeStep &&
+                (!meterDeployedRef.current || !cur.electrical.disconnectClosed);
+
+              if (allowWireClick && ownerState) {
+                const wireIds =
+                  ownerPart === 'cap_dual'
+                    ? ['W_T1_CAPC', 'W_CAPC_FANR', 'W_HERM_COMPS', 'W_FAN_FANS']
+                    : ['W_DISC_L1', 'W_DISC_L2', 'W_T1_COMPC', 'W_T1_FANC', 'W_T2_COMPR', 'W_T1_CAPC', 'W_LPS_COIL', 'W_COIL_C'];
+                const targetMatch = nid === 'SEC_C' ? 'COIL_B' : nid;
+
+                if (ownerState.mountedState === 'new_installed') {
+                  const missingWire = wireIds.find((wid) => {
+                    const spec = WIRE_ENDPOINT_SPECS[wid];
+                    const ws = cur.electrical.wires[wid];
+                    if (!spec || !ws || ws.status !== 'detached') return false;
+                    return spec.fromDefault === targetMatch || spec.toDefault === targetMatch;
+                  });
+                  if (missingWire) {
+                    const spec = WIRE_ENDPOINT_SPECS[missingWire];
+                    const end = spec.fromDefault === targetMatch ? 'from' : 'to';
+                    send({ type: 'LAND_WIRE', wireId: missingWire, targetNodeId: targetMatch, end });
+                    audioRef.current?.playCue('switch_on');
+                    return;
+                  }
+                } else if (ownerState.mountedState === 'original') {
+                  const attachedWire = wireIds.find((wid) => {
+                    const spec = WIRE_ENDPOINT_SPECS[wid];
+                    const ws = cur.electrical.wires[wid];
+                    if (!spec || !ws || ws.status === 'detached') return false;
+                    const fNode = ws.fromNodeId ?? spec.fromDefault;
+                    const tNode = ws.toNodeId ?? spec.toDefault;
+                    return fNode === targetMatch || tNode === targetMatch;
+                  });
+                  if (attachedWire) {
+                    const spec = WIRE_ENDPOINT_SPECS[attachedWire];
+                    const ws = cur.electrical.wires[attachedWire];
+                    const fNode = ws?.fromNodeId ?? spec.fromDefault;
+                    const end = fNode === targetMatch ? 'from' : 'to';
+                    send({ type: 'DETACH_WIRE', wireId: attachedWire, end, hold: false });
+                    audioRef.current?.playCue('switch_off');
+                    return;
+                  }
+                }
+              }
+
               const explicitLead = shiftKey || button === 2 ? 'black' : undefined;
-              handlePlaceProbe(data.nodeId, explicitLead);
+              handlePlaceProbe(nid, explicitLead);
             }
           } else if (data.kind === 'staged_part' && typeof data.part === 'string') {
             send({ type: 'INSTALL_STAGED_PART', part: data.part as SwappablePartKey });
-          } else if (data.kind === 'fuse_ghost_socket') {
-            if (cur.workspace.physicalParts?.fuse_3a?.stagedNew) {
-              send({ type: 'INSTALL_STAGED_PART', part: 'fuse_3a' });
-              audioRef.current?.playCue('switch_on');
+          } else if (data.kind === 'part_ghost_socket' || data.kind === 'fuse_ghost_socket') {
+            const pk = (typeof data.part === 'string' ? data.part : 'fuse_3a') as CarrierSwapPartKey;
+            const spec = CARRIER_SWAP_SPECS[pk];
+            if (cur.workspace.physicalParts?.[pk]?.stagedNew) {
+              const started = sceneRef.current?.triggerClickSnapPart(pk);
+              if (!started) {
+                send({ type: 'INSTALL_STAGED_PART', part: pk });
+                audioRef.current?.playCue('switch_on');
+              }
             } else {
-              flashToast('Grab a new 3A ATC fuse from Tablet [T] → Van Parts first, then click the glowing socket to snap it in.');
+              flashToast(`Order a new ${spec.shortName} from Tablet [T] → Van Parts first (spawns beside your Tool Bag).`);
             }
           } else if (data.kind === 'mount_screw' && typeof data.part === 'string' && typeof data.screwId === 'string') {
             if (!cur.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
@@ -1219,6 +1316,7 @@ export function App() {
     setHoverInfo(null);
     setMeterDeployed(false);
     setManifoldDeployed(false);
+    setSelectedSwapPart(null);
     setTapProbeTarget('red');
     setXray(false);
     setFlir(false);
@@ -1303,6 +1401,7 @@ export function App() {
     setHoverInfo(null);
     setMeterDeployed(false);
     setManifoldDeployed(false);
+    setSelectedSwapPart(null);
     setTapProbeTarget('red');
     setXray(false);
     setFlir(false);
@@ -1571,6 +1670,7 @@ export function App() {
                     fadingScaffolds={settings.fadingScaffolds}
                     schematicOpen={coachModalOpen}
                     tapProbeTarget={tapProbeTarget}
+                    selectedSwapPart={selectedSwapPart}
                     onMinimizedChange={setCoachMinimized}
                     onToggleGuidedHints={() => updateSettings({ guidedHints: !settings.guidedHints })}
                     onHighlightChange={(spec) => {
@@ -1794,22 +1894,30 @@ export function App() {
         </div>
       )}
 
-      {/* PART IN HAND HUD CHIP (3A ATC Fuse — replaces loose 3D staging box) */}
+      {/* PART IN HAND HUD CHIP (unified for 3A Fuse, 45/5 µF Cap & Eaton C25 Contactor) */}
       {screen === 'play' &&
-        snapshot?.workspace.physicalParts?.fuse_3a?.stagedNew &&
         !showTablet &&
         !showSchematic &&
         !showSettings &&
-        !invoice && (
-          <div class="part-in-hand-pill" role="status" data-testid="part-in-hand-chip">
-            <span class="part-in-hand-dot" aria-hidden="true" />
-            <span>
-              {snapshot.workspace.physicalParts.fuse_3a.mountedState === 'removed'
-                ? 'Holding: New 3A Fuse — Click glowing socket to install'
-                : 'Holding: New 3A Fuse — Click blown 3A fuse to pull it out first'}
-            </span>
-          </div>
-        )}
+        !invoice && (() => {
+          const activeKey: CarrierSwapPartKey | null =
+            selectedSwapPart ??
+            (snapshot?.workspace.physicalParts?.fuse_3a?.stagedNew ? 'fuse_3a' : null);
+          if (!activeKey) return null;
+          const pp = snapshot?.workspace.physicalParts?.[activeKey];
+          if (!pp?.stagedNew) return null;
+          const spec = CARRIER_SWAP_SPECS[activeKey];
+          return (
+            <div class="part-in-hand-pill" role="status" data-testid="part-in-hand-chip">
+              <span class="part-in-hand-dot" aria-hidden="true" />
+              <span>
+                {pp.mountedState === 'removed'
+                  ? `Holding: ${spec.displayName} — Drag or click glowing green socket to install`
+                  : `Staged beside bag: ${spec.displayName} — Unplug wires & pull old ${spec.shortName} first`}
+              </span>
+            </div>
+          );
+        })()}
 
       {/* HELD WIRE INDICATOR */}
       {screen === 'play' && snapshot?.workspace.heldWireId && !showTablet && !showSchematic && !showSettings && (
@@ -2077,7 +2185,11 @@ export function App() {
           onDeletePhoto={(id) => setSessionPhotos((prev) => prev.filter((p) => p.id !== id))}
           onStagePart={(part) => {
             send({ type: 'STAGE_PART', part });
-            focusCam(part === 'fan_motor' ? 'top_fan' : 'electrical');
+            if (part === 'fan_motor') {
+              focusCam('top_fan');
+            } else {
+              sceneRef.current?.focusPartSwapView();
+            }
           }}
           onSend={send}
           onLoadTicket={handleLoadTicket}

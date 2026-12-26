@@ -2,6 +2,36 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.3] - 2026-12-26
+
+### Added
+- **Unified Carrier AC Part Swap Controller & Bag-Side Staging (`apps/web/src/render/appliances/carrierPartSwapController.ts`, `carrierSplitAc.ts`, `sceneManager.ts`, `App.tsx`)**:
+  - Added grounded **New Part Box** (`[-0.13, 0.008, 0.592]`, `0.165 × 0.032 × 0.092 m`) and visually distinct amber **Old Parts Salvage Mat** (`[-0.33, 0.008, 0.592]`, `0.165 × 0.005 × 0.092 m`) seated strictly inside `bag_drop_zone` beside the placed Tool Bag (merged into one 1-DC `CARRIER_SWAP_TRAYS_MERGED` mesh, `0 DC` idle). Removed legacy electrical-bay staging for `fuse_3a`, `cap_dual`, and `contactor` (retained beside-unit staging strictly for `fan_motor`).
+  - Built one shared **Pull → Ghost Socket → Drag-or-Click-Snap** swap controller across all 3 Carrier AC electrical parts (`fuse_3a`, `cap_dual`, `contactor`): animated pull-out arc (`0.55 s`) onto the salvage mat with charred/oxidized/soot-pitted visual differentiation, pulsing emerald Ghost Sockets (`0 DC` seated), Hold Left-Click drag (pausing `OrbitControls`), 2-pass Minkowski AABB collision clamping against the ground (`y >= groundY + halfHeight`) and solid cabinet/bay/wall/cover/bag colliders, magnetic snap-in (`0.20–0.26 s`, `switch_on` SFX), kinematic gravity drop (`g = -9.8`, `24%` micro-bounce) back to the New Part Box on mid-air release, and Click-then-Click fallback with `.part-in-hand-pill`.
+  - Added `focusPartSwapView()` (`[0.06, 0.62, 1.88] → [0.04, 0.23, 0.42]`), batch terminal & mount-screw `PartHighlightOverlay` targets, and `window.__SIM_DEBUG__.getPartSwapState` / `focusPartSwapView`.
+- **Unit & E2E Coverage (`carrierPartSwapController.test.ts`, `vertical-slice.spec.ts`)**:
+  - Added `carrierPartSwapController.test.ts` (3/3 PASS) covering ground/collider clamping, pull-out → Ghost Socket → click-snap, gravity drop, and clean reset.
+  - Added **`Test 23 — v0.11.3 Carrier AC Unified Part Swap`** covering box-beside-bag staging, drag collision clamping, gravity drop, socket snap across fuse/cap/contactor, `<= 45 DC`, and clean ticket-switch resets.
+
+### Changed
+- **Carrier AC Tutorials (`OB-02`–`OB-04`) (`onboardingTickets.ts`, `tutorialGuidance.ts`, `TutorialCoach.tsx`, `glossary.ts`, `ServiceTabletModal.tsx`)**:
+  - Unified `resolveCarrierPartSwapGuidance` coaching **Before Wiring Photo (`[P]`) + Wires First → Pull failed part to reveal green Ghost Socket → Grab new part from bag-side box & drag/click into Ghost Socket → Reconnect wires & verify** across `OB-02` (`fuse_3a`) and `OB-03` (split into dedicated `cap_swapped` + `contactor_swapped` + `faults_cleared` steps). Preserved `OB-04`'s refrigerant/Schrader/R-454B curriculum while tightening wording/hints.
+  - Updated Van Parts buttons to `Grab New 3A ATC Fuse`, `Grab New 45/5 µF Cap`, and `Grab New C25 Contactor`; added `hold?: boolean` on `DETACH_WIRE` (`packages/schema/src/index.ts`, `simEngine.ts`) and self-loop guard on `LAND_WIRE`.
+  - Did **not** modify Pitco SG14 or its tutorials/tests.
+
+### Fixed
+- **Detached `VerletCable` Spring Flag Draw-Call Leak (`apps/web/src/render/verletCable.ts`)**:
+  - Fixed `setState('detached')` unconditionally calling `impulse(0.018)` (setting `jiggling = true`) while `stepSpring()` early-returned on `this.detachedEnd`, which left settled detached wires permanently unbatched (`+2 DC` per wire). Cleared `jiggling = false` on detach, guarded `impulse()` while detached, and cleared `jiggling` inside `stepSpring()` — reclaiming **`-8 DC`** during capacitor swaps (`46 → 38 DC`) and keeping contactor swaps at **`38 DC`** even with 8 detached wires.
+- **Cross-Ticket Stale Snapshot Race (`carrierPartSwapController.ts`, `sceneManager.ts`)**:
+  - Caught by `Test 23`: clearing `latestSnapshot = null` in `resetWorkspaceForNewTicket()` and pruning `settledOldSet` / `pullAnims` whenever `state.mountedState === 'original'` guarantees zero salvage-mat or old-part bleed when switching between tickets (e.g., `OB-03 → OB-02`).
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **10/10** Vitest files, **99/99** tests PASS (`4.31s`).
+- `npm run build`: clean Vite production build (`471.38 kB` gzipped JS, `13.04 kB` gzipped CSS, `245.50 kB` worker).
+- Targeted Carrier AC Playwright E2E (`Test 1, 3, 11, 13, 14, 15, 17, 22, 23`): **9/9 PASS** (`1.8m`, `Test 23` `9.3s`).
+- Live Chromium `dist/` inspection (`6` screenshots across `1280×800` & `390×844`): `OB-02` **`41 DC`**, `OB-03` cap swap **`38 DC`**, bag close-up **`33 DC`**, mid-drag cap **`38 DC`**, contactor Ghost Socket **`38 DC`**, mobile `390×844` **`31 DC`** (`overflow: false`), **`0` GLB fallbacks**, **`0` console errors**, **`0` page errors**.
+
 ## [0.11.2] - 2026-12-26
 
 ### Added

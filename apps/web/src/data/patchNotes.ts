@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.2';
+export const APP_VERSION = '0.11.3';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.3',
+    date: '2026-12-26',
+    badge: 'CARRIER AC SWAP UX',
+    title: 'Unified Carrier AC Part Swap: Bag-Side Staging, Drag Collision & Ghost Sockets',
+    summary:
+      'Focuses exclusively on the Carrier 24SCA536 AC unit and OB-02–OB-04 tutorials: orders replacement parts (3A fuse, 45/5 µF capacitor, Eaton C25 contactor) into a grounded New Part Box beside the Tool Bag, animates removed old parts onto an amber-bordered salvage mat, adds collider-clamped drag-and-drop with gravity drop and green Ghost Socket snapping (plus click fallback), and teaches the exact multi-step swap flow.',
+    highlights: [
+      { tag: '3D', text: 'Grounded New Part Box and distinct charcoal/amber Old Parts Salvage Mat sit flush on the Rubber Work Mat beside the Tool Bag (inside bag_drop_zone, never inside the control panel). Removed old parts animate out and arc onto the salvage mat while pulsing green Ghost Sockets mark exact mounting spots.' },
+      { tag: 'NEW', text: 'One shared CarrierPartSwapController powers the 3A ATC fuse, 45/5 µF dual-run capacitor, and Eaton C25 contactor: hold Left-Click to drag with ground & solid-collider sliding (cabinet, bay backplate, leaning cover, bag, wall), release near the matching green Ghost Socket to snap in with click SFX, or release anywhere else for a kinematic gravity drop back to the New Part Box (zero floating). Click-then-click fallback supported for quick clicks and mobile.' },
+      { tag: 'EDU', text: 'Upgraded OB-02 (3A fuse) and split OB-03 into dedicated cap_swapped & contactor_swapped steps with batch wire-terminal highlights, mount-screw batching, Wires-First click-to-unplug/reconnect, Before Wiring Photo [P] guidance, and crisp OB-04 closeout copy.' },
+      { tag: 'PERF', text: 'Maintains <= 45 draw calls, zero THREE.Clock usage, zero per-frame allocations, and clean workspace resets across all Carrier AC tickets.' }
+    ]
+  },
   {
     version: '0.11.2',
     date: '2026-12-26',

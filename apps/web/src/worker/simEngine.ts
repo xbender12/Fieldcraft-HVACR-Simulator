@@ -1068,6 +1068,41 @@ function checkOnboardingMilestones(s: WorkerState): void {
   }
   if (s.fuseReplaced) s.completedSteps.add('fuse_replaced');
   if (s.capDischargedBeforeTest) s.completedSteps.add('cap_discharged');
+  if (!isPitcoState(s)) {
+    const capWireIds = ['W_T1_CAPC', 'W_CAPC_FANR', 'W_HERM_COMPS', 'W_FAN_FANS'];
+    const contactorWireIds = [
+      'W_DISC_L1',
+      'W_DISC_L2',
+      'W_T1_COMPC',
+      'W_T1_FANC',
+      'W_T2_COMPR',
+      'W_T1_CAPC',
+      'W_LPS_COIL',
+      'W_COIL_C'
+    ];
+    const miswiredSet = new Set(computeMiswiredWireIds(s));
+    const countDetached = (ids: readonly string[]) =>
+      ids.filter((id) => s.elec.wireStates[id]?.status === 'detached').length;
+    const anyMiswired = (ids: readonly string[]) => ids.some((id) => miswiredSet.has(id));
+    if (
+      s.capReplaced &&
+      s.physicalParts.cap_dual.mountedState === 'new_installed' &&
+      s.physicalParts.cap_dual.mountingScrewsRemoved.length === 0 &&
+      countDetached(capWireIds) === 0 &&
+      !anyMiswired(capWireIds)
+    ) {
+      s.completedSteps.add('cap_swapped');
+    }
+    if (
+      s.contactorReplaced &&
+      s.physicalParts.contactor.mountedState === 'new_installed' &&
+      s.physicalParts.contactor.mountingScrewsRemoved.length === 0 &&
+      countDetached(contactorWireIds) === 0 &&
+      !anyMiswired(contactorWireIds)
+    ) {
+      s.completedSteps.add('contactor_swapped');
+    }
+  }
   if (s.thermoState.manifoldConnected.suction && s.thermoState.manifoldConnected.liquid) {
     s.completedSteps.add('manifold_connected');
   }
@@ -1881,21 +1916,24 @@ function createSimEngineImpl(
     case 'STAGE_PART': {
       const pp = state.physicalParts[cmd.part];
       pp.stagedNew = true;
-      if (cmd.part === 'fuse_3a') {
+      if (cmd.part !== 'fan_motor' && !state.bagPlaced) {
+        state.bagPlaced = true;
+      }
+      const names: Record<SwappablePartKey, string> = {
+        fuse_3a: '3A ATC Control Fuse',
+        cap_dual: '45/5 µF Dual-Run Capacitor',
+        contactor: 'Eaton C25CNB130T Contactor',
+        fan_motor: '1/5 HP PSC Condenser Fan Motor'
+      };
+      if (cmd.part === 'fan_motor') {
+        pushMsg(state, `Fetched fresh ${names[cmd.part]} into 3D Staging Holder beside top shroud.`);
+      } else {
         pushMsg(
           state,
           pp.mountedState === 'removed'
-            ? 'Holding: New 3A Fuse — Click the glowing green socket to snap it in.'
-            : 'Holding: New 3A Fuse — Click the blown 3A fuse to pull it out first.'
+            ? `Ordered new ${names[cmd.part]} into the New Part Box beside your Tool Bag — drag or click it into the glowing green socket.`
+            : `Ordered new ${names[cmd.part]} into the New Part Box beside your Tool Bag — unplug wires & pull old part first.`
         );
-      } else {
-        const names: Record<SwappablePartKey, string> = {
-          fuse_3a: '3A ATC Control Fuse',
-          cap_dual: '45/5 µF Dual-Run Capacitor',
-          contactor: 'Eaton C25CNB130T Contactor',
-          fan_motor: '1/5 HP PSC Condenser Fan Motor'
-        };
-        pushMsg(state, `Fetched fresh ${names[cmd.part]} into 3D Staging Holder beside unit.`);
       }
       break;
     }
@@ -1961,9 +1999,15 @@ function createSimEngineImpl(
         fromNodeId: end === 'from' ? null : (existing.fromNodeId ?? spec.fromDefault),
         toNodeId: end === 'to' ? null : (existing.toNodeId ?? spec.toDefault)
       };
-      state.heldWireId = cmd.wireId;
-      state.heldWireEnd = end;
-      pushMsg(state, `Pulled ${spec.label} free — click any compatible terminal (or staged part) to land it.`);
+      if (cmd.hold === false) {
+        state.heldWireId = null;
+        state.heldWireEnd = null;
+        pushMsg(state, `Unplugged ${spec.label} (dangling free).`);
+      } else {
+        state.heldWireId = cmd.wireId;
+        state.heldWireEnd = end;
+        pushMsg(state, `Pulled ${spec.label} free — click any compatible terminal (or staged part) to land it.`);
+      }
       break;
     }
 
@@ -2075,6 +2119,10 @@ function createSimEngineImpl(
       }
       const nextFrom = end === 'from' ? cmd.targetNodeId : (existing.fromNodeId ?? spec.fromDefault);
       const nextTo = end === 'to' ? cmd.targetNodeId : (existing.toNodeId ?? spec.toDefault);
+      if (nextFrom && nextTo && nextFrom === nextTo) {
+        pushMsg(state, `Choose the opposite terminal — ${spec.label} is already anchored on ${cmd.targetNodeId}.`);
+        break;
+      }
       state.elec.wireStates[cmd.wireId] = {
         status: nextFrom && nextTo ? 'seated' : 'detached',
         partialResistanceOhm: 0,
@@ -2186,8 +2234,16 @@ function createSimEngineImpl(
         pushMsg(
           state,
           pp.stagedNew
-            ? 'Pulled blown 3A fuse — click the glowing green socket to snap your new 3A fuse in!'
-            : 'Pulled blown 3A fuse — empty socket ready! Grab a new 3A fuse from Tablet [T] → Van Parts.'
+            ? 'Pulled blown 3A fuse to salvage mat beside your bag — drag or click the new 3A fuse into the glowing green socket!'
+            : 'Pulled blown 3A fuse to salvage mat beside your bag — empty socket ready! Order a new 3A fuse from Tablet [T] → Van Parts.'
+        );
+      } else if (cmd.part === 'cap_dual' || cmd.part === 'contactor') {
+        const label = cmd.part === 'cap_dual' ? '45/5 µF dual cap' : 'Eaton C25 contactor';
+        pushMsg(
+          state,
+          pp.stagedNew
+            ? `Pulled old ${label} to salvage mat beside your bag — drag or click the new part into the glowing green socket!`
+            : `Pulled old ${label} to salvage mat beside your bag — order a replacement from Tablet [T] → Van Parts.`
         );
       } else {
         pushMsg(state, `Removed old ${cmd.part} — click staged fresh replacement to install!`);

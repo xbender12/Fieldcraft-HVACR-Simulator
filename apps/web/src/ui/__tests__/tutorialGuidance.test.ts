@@ -199,7 +199,7 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
   it('guides OB-02 3A fuse swap through Pull -> Grab New Fuse -> Glowing Ghost Socket', () => {
     expect(resolveTargetCamPreset('fuse_ghost_socket')).toBe('electrical');
     expect(getMicroTargetLabel('fuse_3a_atc', null)).toBe('Click to pull blown 3A fuse');
-    expect(getMicroTargetLabel('fuse_ghost_socket', null)).toBe('3A Fuse Socket — Click to Snap In');
+    expect(getMicroTargetLabel('fuse_ghost_socket', null)).toBe('3A Fuse Socket — Drag or Click to Snap In');
 
     const ob2 = makeInitialSnap(ONBOARDING_TICKETS[1]);
     const baseDone = ['elec_panel_removed', 'schematic_opened', 'probed_coil'];
@@ -222,7 +222,7 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
     expect(obj1?.highlightTargetId).toBe('fuse_3a_atc');
     expect(obj1?.microLabel).toBe('Click to pull blown 3A fuse');
 
-    // Step 2: blown fuse removed -> grab new 3A fuse from Van Parts
+    // Step 2: blown fuse removed -> order new 3A fuse from Van Parts
     const step2: SimSnapshot = {
       ...step1,
       workspace: {
@@ -241,7 +241,7 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
       label: 'Grab New 3A ATC Fuse'
     });
 
-    // Step 3: new fuse in hand -> click glowing green ghost socket to snap in
+    // Step 3a: new fuse in New Part Box beside bag -> highlights new_part_fuse_3a (drag or click!)
     const step3: SimSnapshot = {
       ...step1,
       workspace: {
@@ -252,11 +252,114 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
         }
       }
     };
-    const obj3 = getActiveObjective(step3, 'red');
-    expect(obj3?.highlightTargetId).toBe('fuse_ghost_socket');
-    expect(obj3?.microLabel).toBe('3A Fuse Socket — Click to Snap In');
-    expect(obj3?.targetCamPreset).toBe('electrical');
-    expect(obj3?.substepCallout).toContain('Holding: New 3A Fuse');
+    const obj3a = getActiveObjective(step3, 'red', null);
+    expect(obj3a?.highlightTargetId).toBe('new_part_fuse_3a');
+    expect(obj3a?.targetCamPreset).toBe('bag');
+    expect(obj3a?.substepCallout).toContain('Drag the new 3A fuse');
+
+    // Step 3b: new fuse selected -> highlights pulsing green ghost socket to snap in
+    const obj3b = getActiveObjective(step3, 'red', 'fuse_3a');
+    expect(obj3b?.highlightTargetId).toBe('fuse_ghost_socket');
+    expect(obj3b?.microLabel).toBe('3A fuse Ghost Socket — Click to Snap In');
+    expect(obj3b?.targetCamPreset).toBe('electrical');
+    expect(obj3b?.substepCallout).toContain('glowing green Ghost Socket');
+  });
+
+  it('guides OB-03 cap_swapped & contactor_swapped through Wires -> Screws -> Pull -> Order -> Bag Box -> Ghost Socket -> Reconnect', () => {
+    const ob3 = makeInitialSnap(ONBOARDING_TICKETS[2]);
+    const capDone = ['elec_panel_removed', 'probed_l1_t1', 'wiring_photo_snapped', 'cap_discharged', 'tested_cap'];
+
+    // 1. Cap swap starts by unplugging remaining attached cap wire terminals
+    const capStep1: SimSnapshot = {
+      ...ob3,
+      completedOnboardingSteps: capDone,
+      workspace: { ...ob3.workspace, bagPlaced: true, elecPanelRemoved: true }
+    };
+    const c1 = getActiveObjective(capStep1, 'red');
+    expect(c1?.checkKey).toBe('cap_swapped');
+    expect(c1?.highlightTargetIds.length).toBeGreaterThanOrEqual(2);
+    expect(c1?.microLabel).toContain('Unplug 45/5 µF cap wires');
+
+    // 2. Wires detached -> highlights CAP_STRAP_1 mounting screw
+    const detachedCapWires = { ...capStep1.electrical.wires };
+    for (const wid of ['W_T1_CAPC', 'W_CAPC_FANR', 'W_HERM_COMPS', 'W_FAN_FANS']) {
+      detachedCapWires[wid] = { ...detachedCapWires[wid], status: 'detached', toNodeId: null };
+    }
+    const capStep2: SimSnapshot = {
+      ...capStep1,
+      electrical: { ...capStep1.electrical, wires: detachedCapWires }
+    };
+    expect(getActiveObjective(capStep2, 'red')?.highlightTargetIds).toEqual(['CAP_STRAP_1']);
+
+    // 3. Screw removed -> pull old cap
+    const capStep3: SimSnapshot = {
+      ...capStep2,
+      workspace: {
+        ...capStep2.workspace,
+        physicalParts: {
+          ...capStep2.workspace.physicalParts,
+          cap_dual: { ...capStep2.workspace.physicalParts.cap_dual, mountingScrewsRemoved: ['CAP_STRAP_1'] }
+        }
+      }
+    };
+    expect(getActiveObjective(capStep3, 'red')?.highlightTargetId).toBe('cap_dual_45_5');
+
+    // 4. Old cap removed & new cap staged in New Part Box -> highlights new_part_cap_dual, then cap_ghost_socket when selected
+    const capStep4: SimSnapshot = {
+      ...capStep3,
+      workspace: {
+        ...capStep3.workspace,
+        physicalParts: {
+          ...capStep3.workspace.physicalParts,
+          cap_dual: {
+            ...capStep3.workspace.physicalParts.cap_dual,
+            mountedState: 'removed',
+            stagedNew: true
+          }
+        }
+      }
+    };
+    expect(getActiveObjective(capStep4, 'red', null)?.highlightTargetId).toBe('new_part_cap_dual');
+    expect(getActiveObjective(capStep4, 'red', 'cap_dual')?.highlightTargetId).toBe('cap_ghost_socket');
+
+    // 5. New cap installed -> fasten strap screw, then reconnect wires
+    const capStep5: SimSnapshot = {
+      ...capStep4,
+      workspace: {
+        ...capStep4.workspace,
+        physicalParts: {
+          ...capStep4.workspace.physicalParts,
+          cap_dual: {
+            ...capStep4.workspace.physicalParts.cap_dual,
+            mountedState: 'new_installed',
+            stagedNew: false,
+            mountingScrewsRemoved: ['CAP_STRAP_1']
+          }
+        }
+      }
+    };
+    expect(getActiveObjective(capStep5, 'red')?.highlightTargetIds).toEqual(['CAP_STRAP_1']);
+
+    const capStep6: SimSnapshot = {
+      ...capStep5,
+      workspace: {
+        ...capStep5.workspace,
+        physicalParts: {
+          ...capStep5.workspace.physicalParts,
+          cap_dual: { ...capStep5.workspace.physicalParts.cap_dual, mountingScrewsRemoved: [] }
+        }
+      }
+    };
+    expect(getActiveObjective(capStep6, 'red')?.microLabel).toContain('Reconnect 45/5 µF cap wires');
+
+    // 6. Contactor step resolves wires -> mount screws -> old contactor -> new box -> ghost socket
+    const conStep1: SimSnapshot = {
+      ...ob3,
+      completedOnboardingSteps: [...capDone, 'cap_swapped'],
+      workspace: { ...ob3.workspace, bagPlaced: true, elecPanelRemoved: true }
+    };
+    expect(getActiveObjective(conStep1, 'red')?.checkKey).toBe('contactor_swapped');
+    expect(getActiveObjective(conStep1, 'red')?.microLabel).toContain('Unplug C25 contactor wires');
   });
 
   it('maps every Carrier AC and Pitco SG14 fault ID to a valid Tablet Parts target', () => {

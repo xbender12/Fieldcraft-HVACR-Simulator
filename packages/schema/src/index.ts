@@ -908,7 +908,7 @@ export type SimCommand =
   | { type: 'TOGGLE_THERMOSTAT_Y'; callY: boolean }
   | { type: 'SET_WIRE_STATE'; wireId: string; status: 'seated' | 'partial' | 'detached' }
   | { type: 'STAGE_PART'; part: SwappablePartKey }
-  | { type: 'DETACH_WIRE'; wireId: string; end?: 'from' | 'to' }
+  | { type: 'DETACH_WIRE'; wireId: string; end?: 'from' | 'to'; hold?: boolean }
   | { type: 'SELECT_WIRE'; wireId: string | null; end?: 'from' | 'to' }
   | { type: 'LAND_WIRE'; wireId: string; targetNodeId: string; end?: 'from' | 'to' }
   | { type: 'TOGGLE_MOUNT_SCREW'; part: SwappablePartKey; screwId: string }

@@ -3,6 +3,7 @@ import { CameraPresetKey, getApplianceKind, SimSnapshot } from '@hvac/schema';
 import { getTermsForStep, TRADE_GLOSSARY } from './glossary.js';
 import { getActiveObjective, getGeneralWrongRangeWarning, hasAnyToolDeployed, translateLiveReading } from './tutorialGuidance.js';
 import type { HighlightTargetSpec } from '../render/sceneManager.js';
+import type { CarrierSwapPartKey } from '../render/appliances/carrierPartSwapController.js';
 
 interface Props {
   snapshot: SimSnapshot;
@@ -11,6 +12,7 @@ interface Props {
   fadingScaffolds: boolean;
   schematicOpen?: boolean;
   tapProbeTarget: 'red' | 'black';
+  selectedSwapPart?: CarrierSwapPartKey | null;
   onMinimizedChange?: (minimized: boolean) => void;
   onToggleGuidedHints: () => void;
   onHighlightChange: (spec: HighlightTargetSpec) => void;
@@ -182,6 +184,8 @@ function getCameraPresetForStep(checkKey: string, snap: SimSnapshot): CameraPres
     case 'elec_panel_removed':
     case 'panel_reinstalled':
     case 'fuse_replaced':
+    case 'cap_swapped':
+    case 'contactor_swapped':
       return 'electrical';
     case 'schematic_opened':
     case 'wiring_photo_snapped':
@@ -239,6 +243,7 @@ export function TutorialCoach({
   fadingScaffolds,
   schematicOpen = false,
   tapProbeTarget,
+  selectedSwapPart = null,
   onMinimizedChange,
   onToggleGuidedHints,
   onHighlightChange,
@@ -300,7 +305,7 @@ export function TutorialCoach({
     !allDone;
 
   // Shared dynamic per-substep objective (LOTO door -> handle -> hasp, exact probe pins, wrong meter mode)
-  const activeObj = getActiveObjective(snapshot, tapProbeTarget);
+  const activeObj = getActiveObjective(snapshot, tapProbeTarget, selectedSwapPart);
   const wrongRangeWarning = guidedHints
     ? activeObj?.wrongModeWarning ?? getGeneralWrongRangeWarning(snapshot)
     : null;

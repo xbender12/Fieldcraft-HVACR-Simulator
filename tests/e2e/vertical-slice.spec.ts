@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environments, Controls, Fuse Swap & Roadmap E2E Suite', () => {
+test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap, Pitco SG14, Environments & Roadmap E2E Suite', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.2 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.2');
+    // Assert v0.11.3 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.3');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.2');
+    expect(appVersion).toBe('0.11.3');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2178,7 +2178,7 @@ test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environment
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.2');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.3');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2568,7 +2568,7 @@ test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environment
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' }).click();
-    await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A Fuse — Click glowing socket to install');
+    await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A ATC Fuse — Drag or click glowing green socket to install');
     await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'fuse_3a' }, 40);
     await expect(page.getByTestId('part-in-hand-chip')).toBeHidden();
     await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: false }, 30);
@@ -2614,7 +2614,7 @@ test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environment
     // Physical staging swap for Dual Cap via Tablet -> Van Parts real click
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
-    await page.locator('.tablet-body button', { hasText: 'Fetch 45/5 µF Cap (Stage)' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Grab New 45/5 µF Cap' }).click();
     await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_FAN_FANS' }, 20);
     await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_CAPC', end: 'to' }, 20);
     await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_CAPC_FANR' }, 20);
@@ -2630,7 +2630,7 @@ test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environment
     // Physical staging swap for Contactor via Tablet -> Van Parts real click
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
-    await page.locator('.tablet-body button', { hasText: 'Fetch C25 Contactor (Stage)' }).click();
+    await page.locator('.tablet-body button', { hasText: 'Grab New C25 Contactor' }).click();
     for (const [wid, end] of [
       ['W_DISC_L1', 'to'],
       ['W_DISC_L2', 'to'],
@@ -3915,7 +3915,7 @@ test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environment
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' }).click();
-    await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A Fuse — Click glowing socket to install');
+    await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A ATC Fuse — Drag or click glowing green socket to install');
     await expect(page.locator('.tutorial-coach')).toContainText('Step 3');
 
     // Step 3: click the glowing green Ghost Socket in 3D via projected coordinates
@@ -3959,6 +3959,207 @@ test.describe('FieldCraft 3D v0.11.2 — Vertical Slice, Pitco SG14, Environment
     expect(stats?.glbFallbackCount ?? 99).toBe(0);
 
     expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 23 — v0.11.3 Carrier AC Unified Part Swap (Box Beside Bag, Drag Collision, Gravity Drop & Socket Snap)', async ({ page }) => {
+    test.setTimeout(90_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    const waitFrames = async (count = 5) => {
+      await page.evaluate(
+        (n) =>
+          new Promise<void>((resolve) => {
+            let i = 0;
+            const step = () => {
+              i += 1;
+              if (i >= n) resolve();
+              else requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+        count
+      );
+    };
+
+    const waitCameraSettle = async () => {
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const started = performance.now();
+            let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            let stable = 0;
+            const step = () => {
+              const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+              if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0008) {
+                stable += 1;
+              } else {
+                stable = 0;
+              }
+              prev = cur;
+              if (stable >= 4 && performance.now() - started > 280) return resolve();
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          })
+      );
+    };
+
+    type SwapDbg = {
+      newBoxVisible: boolean;
+      oldMatVisible: boolean;
+      stagedParts: string[];
+      removedParts: string[];
+      settledOldParts: string[];
+      selectedPart: string | null;
+      draggingPart: string | null;
+      dragWorldPos: [number, number, number] | null;
+      inSnapRange: boolean;
+      animatingSnapPart: string | null;
+      animatingDropPart: string | null;
+      ghostSocketsVisible: string[];
+    };
+    const getSwapState = () =>
+      page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => SwapDbg | null })?.getPartSwapState?.() ?? null);
+    const focusSwap = () =>
+      page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { focusPartSwapView?: () => void })?.focusPartSwapView?.());
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.locator('.menu-btn.primary').click();
+    await waitForPlayReady(page);
+
+    // Load OB-03 (dual cap + contactor) and prep electrical bay
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-03'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-03');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 15);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 15);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 10);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 15);
+    await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 15);
+    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true }, 15);
+    await focusSwap();
+    await waitCameraSettle();
+
+    // 1. Order Dual Cap -> grounded New Part Box appears beside Tool Bag (never inside control panel)
+    await sendAndStep(page, { type: 'STAGE_PART', part: 'cap_dual' }, 15);
+    await waitFrames(6);
+    const stBox = await getSwapState();
+    expect(stBox?.newBoxVisible).toBe(true);
+    expect(stBox?.stagedParts).toContain('cap_dual');
+
+    // Detach cap wires, remove strap screw, pull old cap -> animates to salvage mat + reveals cap ghost socket
+    for (const [wid, end] of [
+      ['W_T1_CAPC', 'to'],
+      ['W_CAPC_FANR', 'to'],
+      ['W_HERM_COMPS', 'to'],
+      ['W_FAN_FANS', 'to']
+    ] as const) {
+      await sendAndStep(page, { type: 'DETACH_WIRE', wireId: wid, end, hold: false }, 10);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 10);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'cap_dual' }, 20);
+    await page.waitForFunction(
+      () => (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => SwapDbg | null })?.getPartSwapState?.()?.settledOldParts?.includes('cap_dual'),
+      undefined,
+      { timeout: 5_000 }
+    );
+    const stPulled = await getSwapState();
+    expect(stPulled?.oldMatVisible).toBe(true);
+    expect(stPulled?.ghostSocketsVisible).toContain('cap_dual');
+
+    // Verify draw call budget stays <= 45 with New Part Box + Old Salvage Mat + Ghost Socket visible
+    const swapDc = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.drawCalls ?? 999);
+    expect(swapDc, 'Bag-side New Part Box + Old Mat + Ghost Socket must stay <= 45 DC').toBeLessThanOrEqual(45);
+
+    // 2. Real pointer drag on New 45/5 uF Cap -> drag mid-air & check ground clamp -> release -> gravity drop!
+    const capBoxPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_cap_dual') ?? null);
+    expect(capBoxPt?.visible).toBe(true);
+    await page.mouse.move(capBoxPt!.x, capBoxPt!.y);
+    await page.mouse.down({ button: 'left' });
+    await page.mouse.move(capBoxPt!.x + 30, capBoxPt!.y + 180, { steps: 6 });
+    await waitFrames(3);
+    const dragLow = await getSwapState();
+    expect(dragLow?.draggingPart).toBe('cap_dual');
+    expect(dragLow?.dragWorldPos).not.toBeNull();
+    expect(dragLow!.dragWorldPos![1], 'Dragged cap must never clip below ground').toBeGreaterThanOrEqual(0.02);
+
+    // Release mid-air away from socket -> triggers gravity drop back onto New Part Box
+    await page.mouse.up({ button: 'left' });
+    await waitFrames(3);
+    const dropCheck = await getSwapState();
+    expect(dropCheck?.draggingPart).toBeNull();
+    await page.waitForFunction(
+      () => (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => SwapDbg | null })?.getPartSwapState?.()?.animatingDropPart === null,
+      undefined,
+      { timeout: 5_000 }
+    );
+
+    // 3. Real pointer drag from New Part Box into green Cap Ghost Socket -> snaps smoothly & installs!
+    const capStart = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_cap_dual') ?? null);
+    const capGhost = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('cap_ghost_socket') ?? null);
+    expect(capStart?.visible && capGhost?.visible).toBe(true);
+    await page.mouse.move(capStart!.x, capStart!.y);
+    await page.mouse.down({ button: 'left' });
+    await page.mouse.move(capGhost!.x, capGhost!.y, { steps: 10 });
+    await waitFrames(3);
+    const nearSock = await getSwapState();
+    expect(nearSock?.inSnapRange).toBe(true);
+    await page.mouse.up({ button: 'left' });
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.cap_dual?.mountedState === 'new_installed',
+      undefined,
+      { timeout: 5_000 }
+    );
+
+    // 4. Contactor swap via Click-Fallback (click New Contactor -> click green Ghost Socket!)
+    await sendAndStep(page, { type: 'STAGE_PART', part: 'contactor' }, 15);
+    for (const [wid, end] of [
+      ['W_DISC_L1', 'to'],
+      ['W_DISC_L2', 'to'],
+      ['W_T1_COMPC', 'to'],
+      ['W_T1_FANC', 'to'],
+      ['W_T2_COMPR', 'to'],
+      ['W_T1_CAPC', 'from'],
+      ['W_LPS_COIL', 'to'],
+      ['W_COIL_C', 'to']
+    ] as const) {
+      await sendAndStep(page, { type: 'DETACH_WIRE', wireId: wid, end, hold: false }, 10);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_1' }, 10);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_2' }, 10);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'contactor' }, 20);
+    await waitFrames(6);
+    const conBoxPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_contactor') ?? null);
+    const conGhostPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('contactor_ghost_socket') ?? null);
+    expect(conBoxPt?.visible && conGhostPt?.visible).toBe(true);
+    await page.mouse.click(conBoxPt!.x, conBoxPt!.y);
+    await waitFrames(3);
+    expect((await getSwapState())?.selectedPart).toBe('contactor');
+    await page.mouse.click(conGhostPt!.x, conGhostPt!.y);
+    await page.waitForFunction(
+      () => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.contactor?.mountedState === 'new_installed',
+      undefined,
+      { timeout: 5_000 }
+    );
+
+    // 5. Clean workspace reset on ticket switch (no box, salvage mat, or ghost sockets bleed into OB-02!)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-02');
+    await waitFrames(6);
+    const resetSwap = await getSwapState();
+    expect(resetSwap?.newBoxVisible).toBe(false);
+    expect(resetSwap?.oldMatVisible).toBe(false);
+    expect(resetSwap?.settledOldParts).toEqual([]);
+    expect(resetSwap?.ghostSocketsVisible).toEqual([]);
+
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
