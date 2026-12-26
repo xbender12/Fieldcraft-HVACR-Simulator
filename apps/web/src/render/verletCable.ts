@@ -34,6 +34,109 @@ export function getWireHex(color: WireColor, colorblindMode: boolean): string {
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
+export type WireCollider =
+  | { kind: 'cylinder'; id: string; cx: number; cz: number; radius: number; minY: number; maxY: number }
+  | { kind: 'aabb'; id: string; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
+  | { kind: 'bounds'; id: string; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
+
+export interface VerletCableOptions {
+  /** World-space position of the grommet/conduit entry where the pigtail stays pinned when detached. */
+  pinAnchorWorldPos?: THREE.Vector3;
+  /** Outward peel direction away from the terminal boss when detached (defaults to +Z). */
+  outwardDir?: THREE.Vector3;
+}
+
+/**
+ * Pure collision resolver keeping Verlet wire nodes & loose spade tips outside solid
+ * cabinet walls, capacitor canisters, contactors, and fuse holders.
+ * Zero allocations — mutates `pt` in place.
+ */
+export function resolvePointAgainstWireColliders(
+  pt: THREE.Vector3,
+  wireRadius: number,
+  colliders: readonly WireCollider[],
+  preferredDir?: THREE.Vector3
+): boolean {
+  let moved = false;
+  const r = Math.max(0.001, wireRadius);
+
+  for (let i = 0; i < colliders.length; i++) {
+    const col = colliders[i];
+    if (col.kind === 'bounds') {
+      const minX = col.minX + r;
+      const maxX = col.maxX - r;
+      const minY = col.minY + r;
+      const maxY = col.maxY - r;
+      const minZ = col.minZ + r;
+      const maxZ = col.maxZ - r;
+      if (pt.x < minX) { pt.x = minX; moved = true; }
+      else if (pt.x > maxX) { pt.x = maxX; moved = true; }
+      if (pt.y < minY) { pt.y = minY; moved = true; }
+      else if (pt.y > maxY) { pt.y = maxY; moved = true; }
+      if (pt.z < minZ) { pt.z = minZ; moved = true; }
+      else if (pt.z > maxZ) { pt.z = maxZ; moved = true; }
+    } else if (col.kind === 'cylinder') {
+      if (pt.y >= col.minY - r && pt.y <= col.maxY + r) {
+        const dx = pt.x - col.cx;
+        const dz = pt.z - col.cz;
+        const distSq = dx * dx + dz * dz;
+        const minR = col.radius + r + 0.002;
+        if (distSq < minR * minR) {
+          let nx = 0;
+          let nz = 1;
+          if (distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            nx = dx / dist;
+            nz = dz / dist;
+          } else if (preferredDir && (Math.abs(preferredDir.x) > 1e-4 || Math.abs(preferredDir.z) > 1e-4)) {
+            const plen = Math.hypot(preferredDir.x, preferredDir.z) || 1;
+            nx = preferredDir.x / plen;
+            nz = preferredDir.z / plen;
+          }
+          pt.x = col.cx + nx * minR;
+          pt.z = col.cz + nz * minR;
+          moved = true;
+        }
+      }
+    } else {
+      const minX = col.minX - r;
+      const maxX = col.maxX + r;
+      const minY = col.minY - r;
+      const maxY = col.maxY + r;
+      const minZ = col.minZ - r;
+      const maxZ = col.maxZ + r;
+      if (
+        pt.x > minX && pt.x < maxX &&
+        pt.y > minY && pt.y < maxY &&
+        pt.z > minZ && pt.z < maxZ
+      ) {
+        const pushNegX = pt.x - minX;
+        const pushPosX = maxX - pt.x;
+        const pushNegY = pt.y - minY;
+        const pushPosY = maxY - pt.y;
+        const pushPosZ = maxZ - pt.z;
+
+        // Prefer pushing out front (+Z) or sides over burying behind (-Z) against the backplate
+        let best = pushPosZ;
+        let axis: 'nx' | 'px' | 'ny' | 'py' | 'pz' = 'pz';
+        if (pushPosX < best) { best = pushPosX; axis = 'px'; }
+        if (pushNegX < best) { best = pushNegX; axis = 'nx'; }
+        if (pushPosY < best) { best = pushPosY; axis = 'py'; }
+        if (pushNegY < best) { best = pushNegY; axis = 'ny'; }
+
+        if (axis === 'nx') pt.x = minX;
+        else if (axis === 'px') pt.x = maxX;
+        else if (axis === 'ny') pt.y = minY;
+        else if (axis === 'py') pt.y = maxY;
+        else pt.z = maxZ;
+        moved = true;
+      }
+    }
+  }
+
+  return moved;
+}
+
 /**
  * Multi-waypoint Verlet elastic wire/harness builder using CatmullRomCurve3 + 6-segment TubeGeometry.
  * - Supports arbitrary waypoint routing around chassis corners and through rubber grommets.
@@ -63,21 +166,28 @@ export class VerletCable {
   private readonly origEndAnchor: THREE.Vector3;
   private readonly origRestPoints: THREE.Vector3[];
   private detachedEnd = false;
+  private detachedSide: 'start' | 'end' = 'end';
   private detachedSettled = false;
   private detachedAgeSec = 0;
   private partialOffset = false;
   private heldHighlight = false;
   private hasCustomEndpoints = false;
+  private readonly grommetPinIndex: number;
+  private readonly outwardDir: THREE.Vector3;
 
   constructor(
     wireId: string,
     waypoints: THREE.Vector3[],
     wireColor: WireColor,
-    radius = 0.0045
+    radius = 0.0045,
+    opts?: VerletCableOptions
   ) {
     this.wireId = wireId;
     this.wireColor = wireColor;
     this.radius = radius;
+    this.outwardDir = opts?.outwardDir
+      ? opts.outwardDir.clone().normalize()
+      : new THREE.Vector3(0, 0, 1);
 
     const safePts = waypoints.length >= 2
       ? waypoints.map((p) => p.clone())
@@ -97,6 +207,20 @@ export class VerletCable {
     this.springOffsets = this.points.map(() => new THREE.Vector3());
     this.springVels = this.points.map(() => new THREE.Vector3());
     this._tmpPts = this.points.map((p) => p.clone());
+
+    let pinIdx = 0;
+    if (opts?.pinAnchorWorldPos) {
+      let bestDistSq = Infinity;
+      const maxPin = Math.max(0, this.restPoints.length - 3);
+      for (let i = 0; i <= maxPin; i++) {
+        const dSq = this.restPoints[i].distanceToSquared(opts.pinAnchorWorldPos);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          pinIdx = i;
+        }
+      }
+    }
+    this.grommetPinIndex = pinIdx;
 
     let totalLen = 0;
     for (let i = 0; i < this.points.length - 1; i++) {
@@ -139,20 +263,66 @@ export class VerletCable {
     this.material.color.set(getWireHex(this.wireColor, cb));
   }
 
-  public setState(status: 'seated' | 'partial' | 'detached'): void {
+  public setState(status: 'seated' | 'partial' | 'detached', detachedSide: 'start' | 'end' = 'end'): void {
     const nextDetached = status === 'detached';
     const nextPartial = status === 'partial';
-    if (this.detachedEnd === nextDetached && this.partialOffset === nextPartial) return;
+    if (
+      this.detachedEnd === nextDetached &&
+      this.partialOffset === nextPartial &&
+      (!nextDetached || this.detachedSide === detachedSide)
+    ) {
+      return;
+    }
     this.detachedEnd = nextDetached;
+    this.detachedSide = detachedSide;
     this.detachedSettled = false;
     this.detachedAgeSec = 0;
     this.partialOffset = nextPartial;
     if (nextDetached) {
       this.jiggling = false;
+      const n = this.points.length;
+      for (let i = 0; i < n; i++) {
+        this.points[i].copy(this.restPoints[i]);
+        this.prevPoints[i].copy(this.restPoints[i]);
+      }
+      if (detachedSide === 'end') {
+        const pin = this.grommetPinIndex;
+        const span = Math.max(1, n - 1 - pin);
+        for (let i = pin + 1; i < n; i++) {
+          const t = (i - pin) / span;
+          this.points[i].x += this.outwardDir.x * 0.022 * t;
+          this.points[i].y += (0.008 + this.outwardDir.y * 0.012) * t;
+          this.points[i].z += this.outwardDir.z * 0.022 * t;
+          this.prevPoints[i].copy(this.points[i]);
+        }
+      } else {
+        const pin = n - 1;
+        const span = Math.max(1, pin);
+        for (let i = 0; i < pin; i++) {
+          const t = (pin - i) / span;
+          this.points[i].x += this.outwardDir.x * 0.022 * t;
+          this.points[i].y += (0.008 + this.outwardDir.y * 0.012) * t;
+          this.points[i].z += this.outwardDir.z * 0.022 * t;
+          this.prevPoints[i].copy(this.points[i]);
+        }
+      }
     } else {
       this.impulse(0.018);
     }
     this.rebuildGeometry();
+  }
+
+  public getWorldPoints(): Array<[number, number, number]> {
+    const src = this.detachedEnd ? this.points : this.restPoints;
+    return src.map((p) => [
+      Number(p.x.toFixed(4)),
+      Number(p.y.toFixed(4)),
+      Number(p.z.toFixed(4))
+    ]);
+  }
+
+  public isDetached(): boolean {
+    return this.detachedEnd;
   }
 
   public isDetachedMoving(): boolean {
@@ -309,24 +479,44 @@ export class VerletCable {
     return best;
   }
 
-  public step(dt: number): void {
+  public step(dt: number, colliders?: readonly WireCollider[]): void {
     if (!this.detachedEnd || this.detachedSettled) return;
-    const gravity = -1.6 * dt * dt;
-    let maxMove = 0;
-    for (let i = 1; i < this.points.length; i++) {
+    const gravity = -2.6 * dt * dt;
+    const n = this.points.length;
+    const simFromStart = this.detachedSide === 'start';
+    const pinIdx = simFromStart ? n - 1 : this.grommetPinIndex;
+    const startSim = simFromStart ? 0 : pinIdx + 1;
+    const endSim = simFromStart ? n - 2 : n - 1;
+
+    for (let i = startSim; i <= endSim; i++) {
       const cur = this.points[i];
       const prev = this.prevPoints[i];
-      const vx = (cur.x - prev.x) * 0.92;
-      const vy = (cur.y - prev.y) * 0.92;
-      const vz = (cur.z - prev.z) * 0.92;
+      const vx = (cur.x - prev.x) * 0.88;
+      const vy = (cur.y - prev.y) * 0.88;
+      const vz = (cur.z - prev.z) * 0.88;
       prev.copy(cur);
       cur.x += vx;
       cur.y += vy + gravity;
       cur.z += vz;
     }
-    this.points[0].copy(this.startAnchor);
-    for (let iter = 0; iter < 3; iter++) {
-      for (let i = 0; i < this.points.length - 1; i++) {
+
+    const applyPins = () => {
+      if (simFromStart) {
+        this.points[n - 1].copy(this.endAnchor);
+      } else {
+        for (let i = 0; i <= pinIdx; i++) {
+          this.points[i].copy(this.restPoints[i]);
+        }
+        this.points[0].copy(this.startAnchor);
+      }
+    };
+
+    const segStart = simFromStart ? 0 : pinIdx;
+    const segEnd = n - 2;
+    applyPins();
+
+    for (let iter = 0; iter < 5; iter++) {
+      for (let i = segStart; i <= segEnd; i++) {
         const a = this.points[i];
         const b = this.points[i + 1];
         const dx = b.x - a.x;
@@ -334,11 +524,17 @@ export class VerletCable {
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dy, dz) || 0.0001;
         const diff = (dist - this.restLen) / dist;
-        if (i === 0) {
+        const aPinned = simFromStart ? i === pinIdx : i <= pinIdx;
+        const bPinned = simFromStart ? i + 1 === pinIdx : i + 1 <= pinIdx;
+        if (aPinned && !bPinned) {
           b.x -= dx * diff;
           b.y -= dy * diff;
           b.z -= dz * diff;
-        } else {
+        } else if (!aPinned && bPinned) {
+          a.x += dx * diff;
+          a.y += dy * diff;
+          a.z += dz * diff;
+        } else if (!aPinned && !bPinned) {
           a.x += dx * diff * 0.5;
           a.y += dy * diff * 0.5;
           a.z += dz * diff * 0.5;
@@ -347,16 +543,30 @@ export class VerletCable {
           b.z -= dz * diff * 0.5;
         }
       }
-      this.points[0].copy(this.startAnchor);
+      if (colliders && colliders.length > 0) {
+        for (let i = startSim; i <= endSim; i++) {
+          resolvePointAgainstWireColliders(this.points[i], this.radius, colliders, this.outwardDir);
+        }
+      }
+      applyPins();
     }
-    for (let i = 1; i < this.points.length; i++) {
+
+    if (colliders && colliders.length > 0) {
+      for (let i = startSim; i <= endSim; i++) {
+        resolvePointAgainstWireColliders(this.points[i], this.radius, colliders, this.outwardDir);
+      }
+      applyPins();
+    }
+
+    let maxMove = 0;
+    for (let i = startSim; i <= endSim; i++) {
       const cur = this.points[i];
       const prev = this.prevPoints[i];
       const mv = Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y) + Math.abs(cur.z - prev.z);
       if (mv > maxMove) maxMove = mv;
     }
     this.detachedAgeSec += dt;
-    if ((this.detachedAgeSec >= 0.30 && maxMove < 0.0015) || this.detachedAgeSec >= 0.50) {
+    if ((this.detachedAgeSec >= 0.35 && maxMove < 0.0012) || this.detachedAgeSec >= 0.78) {
       this.detachedSettled = true;
     }
     this.rebuildGeometry();

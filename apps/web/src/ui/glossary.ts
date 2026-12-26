@@ -57,6 +57,8 @@ export function getTermsForStep(checkKey: string, isPitco = false): string[] {
       return ['Contactor', 'Dual Capacitor', 'SHUNT'];
     case 'disc_off_loto':
       return ['LOTO', 'SHUNT'];
+    case 'verify_dead_0v':
+      return ['LOTO', 'Live-Dead-Live', 'SHUNT'];
     case 'live_dead_live':
       return ['Live-Dead-Live', 'LOTO', 'Voltage Drop'];
     case 'schematic_opened':

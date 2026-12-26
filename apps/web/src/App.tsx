@@ -39,7 +39,6 @@ import {
   HighlightProjectionState,
   HighlightTargetSpec,
   HoverTargetInfo,
-  LoupeState,
   SceneManager
 } from './render/sceneManager.js';
 import {
@@ -119,11 +118,9 @@ export function App() {
   const [activeShockOverlay, setActiveShockOverlay] = useState<{ key: string; strike: SafetyStrikeEvent } | null>(null);
   const shockTimerRef = useRef<number | null>(null);
   const lastHandledStrikeIdRef = useRef<string | null>(null);
-  const [loupeState, setLoupeState] = useState<LoupeState>({ active: false, x: 0, y: 0, label: null });
   const [selectedSwapPart, setSelectedSwapPart] = useState<CarrierSwapPartKey | null>(null);
   const selectedSwapPartRef = useRef<CarrierSwapPartKey | null>(null);
   selectedSwapPartRef.current = selectedSwapPart;
-  const loupeCanvasRef = useRef<HTMLCanvasElement>(null);
   const [showSchematic, setShowSchematic] = useState(false);
   const modalStateRef = useRef({ showPatchNotes: false, showSchematic: false, showTablet: false, showSettings: false, hasInvoice: false });
   const [coachMinimized, setCoachMinimized] = useState(false);
@@ -642,7 +639,6 @@ export function App() {
     if (mountRef.current) {
       const manager = new SceneManager(mountRef.current, {
         onHoverObject: (info) => setHoverInfo(info),
-        onLoupeChange: (st) => setLoupeState(st),
         onHighlightProjection: (st) => setHighlightProj(st),
         onPartSwapInstall: (part) => {
           send({ type: 'INSTALL_STAGED_PART', part });
@@ -871,11 +867,37 @@ export function App() {
                   : null;
               const ownerState = ownerPart ? cur.workspace.physicalParts?.[ownerPart] : null;
               const inProbeStep = Boolean(swapObj?.targetNodes);
+              const meterHeld = Boolean(cur.workspace.activeToolId?.startsWith('meter_'));
+              const allowDischargeClick =
+                isCarrier &&
+                cur.workspace.elecPanelRemoved &&
+                isCapNode &&
+                !cur.electrical.disconnectClosed &&
+                (!cur.electrical.capDischargeLegs.hermDischarged ||
+                  !cur.electrical.capDischargeLegs.fanDischarged ||
+                  cur.electrical.capStoredVolts > 1) &&
+                Boolean(cur.workspace.activeToolId?.startsWith('driver_'));
+
+              if (allowDischargeClick) {
+                if (nid === 'CAP_HERM' || (nid === 'CAP_C' && !cur.electrical.capDischargeLegs.hermDischarged)) {
+                  send({ type: 'DISCHARGE_CAPACITOR', useBleedResistor: true, leg: 'herm' });
+                  audioRef.current?.playCue('switch_on');
+                  setHoverInfo(null);
+                  return;
+                }
+                if (nid === 'CAP_FAN' || (nid === 'CAP_C' && !cur.electrical.capDischargeLegs.fanDischarged)) {
+                  send({ type: 'DISCHARGE_CAPACITOR', useBleedResistor: true, leg: 'fan' });
+                  audioRef.current?.playCue('switch_on');
+                  setHoverInfo(null);
+                  return;
+                }
+              }
+
               const allowWireClick =
                 isCarrier &&
                 cur.workspace.elecPanelRemoved &&
                 ownerState !== null &&
-                !inProbeStep &&
+                (!inProbeStep || !meterHeld) &&
                 (!meterDeployedRef.current || !cur.electrical.disconnectClosed);
 
               if (allowWireClick && ownerState) {
@@ -897,6 +919,7 @@ export function App() {
                     const end = spec.fromDefault === targetMatch ? 'from' : 'to';
                     send({ type: 'LAND_WIRE', wireId: missingWire, targetNodeId: targetMatch, end });
                     audioRef.current?.playCue('switch_on');
+                    setHoverInfo(null);
                     return;
                   }
                 } else if (ownerState.mountedState === 'original') {
@@ -915,6 +938,7 @@ export function App() {
                     const end = fNode === targetMatch ? 'from' : 'to';
                     send({ type: 'DETACH_WIRE', wireId: attachedWire, end, hold: false });
                     audioRef.current?.playCue('switch_off');
+                    setHoverInfo(null);
                     return;
                   }
                 }
@@ -958,7 +982,28 @@ export function App() {
             } else if (ws?.status === 'detached') {
               send({ type: 'SELECT_WIRE', wireId: data.wireId });
             } else {
-              send({ type: 'DETACH_WIRE', wireId: data.wireId });
+              const isCarrier = getApplianceKind(cur.applianceId) === 'carrier_24sca536';
+              const spec = WIRE_ENDPOINT_SPECS[data.wireId];
+              if (isCarrier && spec && !cur.electrical.disconnectClosed) {
+                const capOrig = cur.workspace.physicalParts?.cap_dual?.mountedState === 'original';
+                const conOrig = cur.workspace.physicalParts?.contactor?.mountedState === 'original';
+                const detachEnd: 'from' | 'to' =
+                  data.wireId === 'W_T1_CAPC'
+                    ? capOrig
+                      ? 'to'
+                      : conOrig
+                        ? 'from'
+                        : 'to'
+                    : spec.movableEnd === 'from'
+                      ? 'from'
+                      : 'to';
+                send({ type: 'DETACH_WIRE', wireId: data.wireId, end: detachEnd, hold: false });
+                audioRef.current?.playCue('switch_off');
+                setHoverInfo(null);
+              } else {
+                send({ type: 'DETACH_WIRE', wireId: data.wireId });
+                setHoverInfo(null);
+              }
             }
           } else if (data.kind === 'service_port') {
             if (cur.workspace.activeToolId === 'leak_big_blu') {
@@ -1017,7 +1062,6 @@ export function App() {
       });
       manager.setStepSimHook((dtMs) => sim.send({ type: 'STEP_SIM', dtMs }));
       manager.setAudioTelemetryGetter(() => audio.getActiveAmbientLoopCount());
-      manager.attachLoupeCanvas(loupeCanvasRef.current);
       manager.setSceneMode('menu');
       audio.setHapticFallback((amp, dur) => manager.triggerMicroImpulse(amp, dur));
       sceneRef.current = manager;
@@ -1759,7 +1803,7 @@ export function App() {
 
                 {controlState.mode === 'work' && !showTablet && !showSchematic && !showSettings && !invoice && (
                   <div class="mode-hint-pill work-hint">
-                    PRECISION WORK • Drag Orbit • MMB / Shift+Drag Pan • Hold Right-Click Magnify • WASD • [Q / Tab] Walk
+                    PRECISION WORK • Left-Drag Orbit • Right-Drag Pan • Scroll Zoom • WASD • [Q / Tab] Walk
                   </div>
                 )}
 
@@ -1888,7 +1932,7 @@ export function App() {
         )}
 
       {/* HOVER TOOLTIP */}
-      {screen === 'play' && hoverInfo && !loupeState.active && (
+      {screen === 'play' && hoverInfo && (
         <div class="hover-pill" style={{ left: `${hoverInfo.x}px`, top: `${hoverInfo.y}px` }}>
           {formatGuidedHoverTooltip(hoverInfo, tapProbeTarget, settings.guidedHints, snapshot?.workspace.heldWireId)}
         </div>
@@ -2038,21 +2082,6 @@ export function App() {
           </div>
         </div>
       )}
-
-      {/* 3× MAGNIFYING LOUPE (Hold Right-Click on desktop, long-press on touch; zero GPU cost when idle) */}
-      <div
-        class={`loupe-ring ${screen === 'play' && loupeState.active ? 'active' : ''}`.trim()}
-        style={{
-          left: `${Math.max(72, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1280) - 72, loupeState.x))}px`,
-          top: `${Math.max(72, Math.min((typeof window !== 'undefined' ? window.innerHeight : 800) - 72, loupeState.y - 72))}px`
-        }}
-        aria-hidden={!loupeState.active}
-      >
-        <canvas ref={loupeCanvasRef} width={256} height={256} class="loupe-canvas" />
-        <div class="loupe-crosshair" />
-        <span class="loupe-badge">3×</span>
-        {loupeState.label && <div class="loupe-label">{loupeState.label}</div>}
-      </div>
 
       {/* BLACK BOX 3-SECOND FAILURE REPLAY MODAL */}
       {snapshot?.pendingBlackBox && (

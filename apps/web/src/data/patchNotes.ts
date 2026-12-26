@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.3';
+export const APP_VERSION = '0.11.4';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.4',
+    date: '2026-12-26',
+    badge: 'CAMERA, WIRES & SAFETY',
+    title: 'Standard Camera Controls, Smooth Capacitor Wire Pulling & Solid Wire Draping',
+    summary:
+      'Removes the 3× magnifying loupe to restore natural Left-Drag orbit / Right-Drag pan / Scroll zoom camera controls, eliminates OB-03 capacitor spade wire-pulling glitches, adds solid cylinder/AABB wire collision physics so pulled leads drape cleanly beside the capacitor without clipping, and adds a mandatory 0V check + dual-leg capacitor discharge step (C ↔ HERM, C ↔ FAN) before wire removal in OB-03.',
+    highlights: [
+      { tag: 'FIX', text: 'Removed the 3× magnifying loupe (desktop Hold-RMB logic, overlay, render target, touch trigger, and HUD/Settings/Roadmap hints) and restored standard OrbitControls bindings: Left-Drag / MMB orbit, Right-Drag pan, Scroll zoom.' },
+      { tag: 'FIX', text: 'Fixed OB-03 capacitor wire pulling on C, HERM, and FAN spades: enlarged terminal hitboxes, prioritized terminals/mount screws over the capacitor canister body, added top-deck terminal resolution, cleared hover tooltips on detach, and made clicking seated wires detach smoothly on the first click without accidentally picking up a floating wire.' },
+      { tag: '3D', text: 'Fixed all 7 reversed Verlet cable routes, pinned chassis/grommet nodes cleanly, added outward peel + gravity draping, and enforced solid cylinder/AABB collision against the dual-run capacitor canister, contactor, fuse holder, and bay backplate so detached leads hang cleanly outside and below the capacitor.' },
+      { tag: 'EDU', text: 'Updated OB-03 to verify 0 VAC across L1 ↔ L2 (verify_dead_0v) and require discharging BOTH capacitor legs (C ↔ HERM, then C ↔ FAN) with the insulated driver [1] (or Meter [BLD]) with a pinned safety explanation before unplugging wires or removing the capacitor.' }
+    ]
+  },
   {
     version: '0.11.3',
     date: '2026-12-26',

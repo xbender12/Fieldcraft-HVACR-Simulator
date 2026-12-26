@@ -428,9 +428,8 @@ export function SettingsModal({
                   <h4>Quick Keybind Reference</h4>
                   <div class="keybind-list">
                     <div><kbd>WASD</kbd><span>Walk movement / Work camera pan</span></div>
-                    <div><kbd>Left-Drag</kbd><span>Look (Walk) / Orbit (Work)</span></div>
-                    <div><kbd>MMB / Shift+Drag</kbd><span>Pan camera (Work Mode)</span></div>
-                    <div><kbd>Hold Right-Click</kbd><span>3× Magnify loupe (Work Mode)</span></div>
+                    <div><kbd>Left-Drag / MMB</kbd><span>Look (Walk) / Orbit (Work)</span></div>
+                    <div><kbd>Right-Drag</kbd><span>Pan camera (Work Mode)</span></div>
                     <div><kbd>Scroll</kbd><span>Unrestricted zoom (0.05 m – 30 m)</span></div>
                     <div><kbd>C / Shift</kbd><span>Crouch / Sprint in Walk Mode</span></div>
                     <div><kbd>Q / Tab / E</kbd><span>Walk Mode / Enter Work Mode</span></div>

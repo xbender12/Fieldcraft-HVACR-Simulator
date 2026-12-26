@@ -265,9 +265,61 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
     expect(obj3b?.substepCallout).toContain('glowing green Ghost Socket');
   });
 
-  it('guides OB-03 cap_swapped & contactor_swapped through Wires -> Screws -> Pull -> Order -> Bag Box -> Ghost Socket -> Reconnect', () => {
+  it('guides OB-03 verify_dead_0v -> mandatory cap_discharged (C↔HERM then C↔FAN) before wire pull & cap_swapped', () => {
     const ob3 = makeInitialSnap(ONBOARDING_TICKETS[2]);
-    const capDone = ['elec_panel_removed', 'probed_l1_t1', 'wiring_photo_snapped', 'cap_discharged', 'tested_cap'];
+    expect(ob3.ticket.onboardingSteps?.map((s) => s.checkKey)).toEqual([
+      'elec_panel_removed',
+      'probed_l1_t1',
+      'wiring_photo_snapped',
+      'verify_dead_0v',
+      'cap_discharged',
+      'tested_cap',
+      'cap_swapped',
+      'contactor_swapped',
+      'faults_cleared'
+    ]);
+
+    // Step 4: verify 0V dead after LOTO
+    const deadStep: SimSnapshot = {
+      ...ob3,
+      completedOnboardingSteps: ['elec_panel_removed', 'probed_l1_t1', 'wiring_photo_snapped'],
+      workspace: { ...ob3.workspace, bagPlaced: true, elecPanelRemoved: true, disconnectDoorOpen: true },
+      electrical: { ...ob3.electrical, disconnectClosed: false, lotoInstalled: true }
+    };
+    const deadObj = getActiveObjective(deadStep, 'red');
+    expect(deadObj?.checkKey).toBe('verify_dead_0v');
+    expect(deadObj?.substepCallout).toContain('0V dead');
+
+    // Step 5a: mandatory cap discharge — prompts Driver [1] first, then C↔HERM, then C↔FAN
+    const dischNeedTool: SimSnapshot = {
+      ...deadStep,
+      completedOnboardingSteps: [...deadStep.completedOnboardingSteps, 'verify_dead_0v'],
+      electrical: { ...deadStep.electrical, verifiedPowerOff0v: true, capStoredVolts: 310 }
+    };
+    const d1 = getActiveObjective(dischNeedTool, 'red');
+    expect(d1?.checkKey).toBe('cap_discharged');
+    expect(d1?.requiredDockTool).toBe('driver');
+    expect(d1?.highlightTargetIds).toEqual(['CAP_C', 'CAP_HERM']);
+
+    const dischHerm: SimSnapshot = {
+      ...dischNeedTool,
+      workspace: { ...dischNeedTool.workspace, activeToolId: 'driver_manual_5_16' }
+    };
+    expect(getActiveObjective(dischHerm, 'red')?.microLabel).toContain('C ↔ HERM');
+
+    const dischFan: SimSnapshot = {
+      ...dischHerm,
+      electrical: {
+        ...dischHerm.electrical,
+        capDischargeLegs: { hermDischarged: true, fanDischarged: false },
+        capStoredVolts: 140
+      }
+    };
+    expect(getActiveObjective(dischFan, 'red')?.highlightTargetIds).toEqual(['CAP_C', 'CAP_FAN']);
+    expect(getActiveObjective(dischFan, 'red')?.microLabel).toContain('C ↔ FAN');
+
+    // After discharge -> cap_swapped guides Wires -> Screws -> Pull -> Order -> Bag Box -> Ghost Socket -> Reconnect
+    const capDone = ['elec_panel_removed', 'probed_l1_t1', 'wiring_photo_snapped', 'verify_dead_0v', 'cap_discharged', 'tested_cap'];
 
     // 1. Cap swap starts by unplugging remaining attached cap wire terminals
     const capStep1: SimSnapshot = {

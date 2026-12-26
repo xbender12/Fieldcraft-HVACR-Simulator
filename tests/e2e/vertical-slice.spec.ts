@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap, Pitco SG14, Environments & Roadmap E2E Suite', () => {
+test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 Discharge/Wire Physics & Pitco SG14 E2E Suite', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.3 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.3');
+    // Assert v0.11.4 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.4');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.3');
+    expect(appVersion).toBe('0.11.4');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2178,7 +2178,7 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.3');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.4');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2602,10 +2602,12 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
       )
       .toBe(true);
 
-    // LOTO + discharge + isolate HERM + uF check
+    // LOTO -> verify 0V across L1<->L2 -> discharge -> isolate HERM + uF check
     await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 20);
     await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 30);
     await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 20);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 15);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 40);
     await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true }, 30);
     await sendAndStep(page, { type: 'SET_WIRE_STATE', wireId: 'W_HERM_COMPS', status: 'detached' }, 30);
     await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'CAP_UF' }, 20);
@@ -3763,7 +3765,7 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
     expect(pageErrors).toEqual([]);
   });
 
-  test('Test 22 — v0.11.2 Hold-RMB Magnify, OB-02 Ghost-Socket Fuse Swap, Flush Yard & Roadmap Tab', async ({ page }) => {
+  test('Test 22 — v0.11.4 Standard Camera Controls (No Magnifier), OB-02 Ghost-Socket Fuse Swap, Flush Yard & Roadmap Tab', async ({ page }) => {
     test.setTimeout(90_000);
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
     const failedRequests: string[] = [];
@@ -3823,7 +3825,7 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
     await page.keyboard.press('Escape');
     await expect(page.locator('.pn-modal')).toBeHidden();
 
-    // 2. Start OB-02 and verify Hold-RMB 3× Magnify engages, blocks contextmenu/pan, and releases cleanly
+    // 2. Start OB-02 and verify Magnifier is completely removed & standard OrbitControls work (Left-Drag orbit, Right-Drag pan, Scroll zoom)
     await page.locator('.menu-btn.primary').click();
     await waitForPlayReady(page);
     await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
@@ -3851,6 +3853,13 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
         })
     );
 
+    // Magnifying loupe UI & debug hook must be completely removed
+    await expect(page.locator('.loupe-ring')).toHaveCount(0);
+    await expect(page.locator('.mode-hint-pill.work-hint')).not.toContainText(/Magnify/i);
+    await expect(page.locator('.mode-hint-pill.work-hint')).toContainText('Right-Drag Pan');
+    const hasLoupeHook = await page.evaluate(() => typeof (window.__SIM_DEBUG__ as unknown as { getLoupeState?: unknown })?.getLoupeState !== 'undefined');
+    expect(hasLoupeHook).toBe(false);
+
     const targetBefore = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
     const canvas = page.locator('canvas').first();
     const box = await canvas.boundingBox();
@@ -3858,33 +3867,32 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
     const cx = box!.x + box!.width * 0.55;
     const cy = box!.y + box!.height * 0.5;
 
+    // Right-Drag MUST pan cameraTarget cleanly (no loupe, no context menu)
     await page.mouse.move(cx, cy);
     await page.mouse.down({ button: 'right' });
+    await page.mouse.move(cx + 80, cy - 45, { steps: 6 });
     await waitForFrames(4);
-    const loupeOn = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getLoupeState?: () => { active: boolean; trigger?: string | null } })?.getLoupeState?.());
-    expect(loupeOn?.active).toBe(true);
-    expect(loupeOn?.trigger).toBe('rmb');
-    await expect(page.locator('.loupe-ring.active')).toBeVisible();
-
-    // Moving while holding RMB must magnify without panning cameraTarget
-    await page.mouse.move(cx + 40, cy - 20);
-    await waitForFrames(3);
-    const targetDuring = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
-    expect(Math.hypot(targetDuring[0] - targetBefore[0], targetDuring[1] - targetBefore[1], targetDuring[2] - targetBefore[2])).toBeLessThan(0.01);
-
+    await expect(page.locator('.loupe-ring')).toHaveCount(0);
+    const targetAfterPan = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
+    const panDist = Math.hypot(
+      targetAfterPan[0] - targetBefore[0],
+      targetAfterPan[1] - targetBefore[1],
+      targetAfterPan[2] - targetBefore[2]
+    );
+    expect(panDist, 'Right-Drag must pan OrbitControls cameraTarget').toBeGreaterThan(0.02);
     await page.mouse.up({ button: 'right' });
-    await waitForFrames(3);
-    const loupeOff = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getLoupeState?: () => { active: boolean } })?.getLoupeState?.());
-    expect(loupeOff?.active).toBe(false);
 
-    // Window blur safety release while holding RMB
-    await page.mouse.down({ button: 'right' });
+    // Scroll wheel zoom must move camera cleanly without error
+    await page.mouse.wheel(0, -180);
+    await waitForFrames(4);
+
+    // Left-Drag orbits cleanly without triggering error
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button: 'left' });
+    await page.mouse.move(cx - 75, cy + 25, { steps: 6 });
+    await waitForFrames(3);
+    await page.mouse.up({ button: 'left' });
     await waitForFrames(2);
-    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-    await waitForFrames(2);
-    const loupeAfterBlur = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getLoupeState?: () => { active: boolean } })?.getLoupeState?.());
-    expect(loupeAfterBlur?.active).toBe(false);
-    await page.mouse.up({ button: 'right' });
 
     // 3. Verify OB-02 3-step Fuse Swap: Pull Blown -> Ghost Socket -> Grab New Fuse (Part in Hand) -> Click Ghost Socket to Snap In
     await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
@@ -4041,29 +4049,110 @@ test.describe('FieldCraft 3D v0.11.3 — Vertical Slice, Carrier AC Unified Swap
       await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 10);
     }
     await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 20);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 15);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'T1' }, 40);
+    await page.getByRole('button', { name: 'Photo [P]' }).click();
     await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'disconnect_door', removed: true }, 15);
     await sendAndStep(page, { type: 'TOGGLE_DISCONNECT', closed: false }, 20);
     await sendAndStep(page, { type: 'TOGGLE_LOTO', installed: true }, 15);
-    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true }, 15);
-    await focusSwap();
+    // Verify 0V dead across L1<->L2 first -> mandatory cap_discharged step MUST appear before wire removal!
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 40);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps?.includes('verify_dead_0v')))
+      .toBe(true);
+    // Answer OB-03 hypothesis check if open so coach reveals mandatory discharge safety banner
+    const ob3Hyp = page.locator('.tutorial-coach button', { hasText: 'Badly pitted' });
+    if (await ob3Hyp.isVisible().catch(() => false)) {
+      await ob3Hyp.click();
+      await page.locator('.tutorial-coach button', { hasText: 'Got It' }).click();
+    }
+    await expect(page.locator('.tutorial-coach')).toContainText('SAFETY FIRST — WHY DISCHARGE THE CAPACITOR');
+    await expect(page.locator('.tutorial-coach')).toContainText('C ↔ HERM');
+    // Cannot bypass discharge via [ISO] while capacitor holds lethal charge
+    await sendAndStep(page, { type: 'SET_WIRE_STATE', wireId: 'W_HERM_COMPS', status: 'detached' }, 15);
+    expect(await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_HERM_COMPS?.status)).toBe('seated');
+
+    // Equip insulated driver [1] and discharge BOTH legs (C↔HERM then C↔FAN)
+    await page.evaluate(() => window.__SIM_DEBUG__?.setCameraPreset?.('electrical'));
     await waitCameraSettle();
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 10);
+    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true, leg: 'herm' }, 10);
+    expect(await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps?.includes('cap_discharged'))).toBe(false);
+    await expect(page.locator('.tutorial-coach')).toContainText('C ↔ FAN');
+    await sendAndStep(page, { type: 'DISCHARGE_CAPACITOR', useBleedResistor: true, leg: 'fan' }, 10);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps?.includes('cap_discharged')))
+      .toBe(true);
 
     // 1. Order Dual Cap -> grounded New Part Box appears beside Tool Bag (never inside control panel)
+    await focusSwap();
+    await waitCameraSettle();
     await sendAndStep(page, { type: 'STAGE_PART', part: 'cap_dual' }, 15);
     await waitFrames(6);
     const stBox = await getSwapState();
     expect(stBox?.newBoxVisible).toBe(true);
     expect(stBox?.stagedParts).toContain('cap_dual');
 
-    // Detach cap wires, remove strap screw, pull old cap -> animates to salvage mat + reveals cap ghost socket
-    for (const [wid, end] of [
-      ['W_T1_CAPC', 'to'],
-      ['W_CAPC_FANR', 'to'],
-      ['W_HERM_COMPS', 'to'],
-      ['W_FAN_FANS', 'to']
-    ] as const) {
-      await sendAndStep(page, { type: 'DETACH_WIRE', wireId: wid, end, hold: false }, 10);
+    // Real 3D terminal clicks cleanly unplug all 4 cap wires on the first click without hitting cap body or holding a wire!
+    const capHermPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('CAP_HERM') ?? null);
+    const capFanPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('CAP_FAN') ?? null);
+    const capCPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('CAP_C') ?? null);
+    expect(capHermPt?.visible && capFanPt?.visible && capCPt?.visible).toBe(true);
+    await page.mouse.click(capHermPt!.x, capHermPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_HERM_COMPS?.status))
+      .toBe('detached');
+    await page.mouse.click(capFanPt!.x, capFanPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_FAN_FANS?.status))
+      .toBe('detached');
+    await page.mouse.click(capCPt!.x, capCPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_T1_CAPC?.status))
+      .toBe('detached');
+    await page.mouse.click(capCPt!.x, capCPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_CAPC_FANR?.status))
+      .toBe('detached');
+    const capWiresAfter = await page.evaluate(() => {
+      const ws = window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires ?? {};
+      return {
+        herm: ws.W_HERM_COMPS?.status,
+        fan: ws.W_FAN_FANS?.status,
+        shunt: ws.W_T1_CAPC?.status,
+        fanR: ws.W_CAPC_FANR?.status,
+        held: window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.heldWireId ?? null
+      };
+    });
+    expect(capWiresAfter).toEqual({
+      herm: 'detached',
+      fan: 'detached',
+      shunt: 'detached',
+      fanR: 'detached',
+      held: null
+    });
+
+    // Wait for detached wires to drape & settle, then assert ZERO penetration into the capacitor cylinder or bay backplate!
+    await page.waitForTimeout(900);
+    await waitFrames(6);
+    const draped = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { getDetachedWirePositions?: () => Record<string, Array<[number, number, number]>> })?.getDetachedWirePositions?.() ?? {}
+    );
+    for (const wid of ['W_HERM_COMPS', 'W_FAN_FANS', 'W_T1_CAPC', 'W_CAPC_FANR']) {
+      const pts = draped[wid] ?? [];
+      expect(pts.length, `${wid} must report detached world points`).toBeGreaterThanOrEqual(4);
+      for (const [x, y, z] of pts) {
+        if (z > 0.305 && y >= 0.396 && y <= 0.520 && x >= 0.20) {
+          const dist = Math.hypot(x - 0.285, z - 0.340);
+          expect(dist, `${wid} point (${x},${y},${z}) penetrated capacitor cylinder`).toBeGreaterThanOrEqual(0.036);
+        }
+        if (wid === 'W_T1_CAPC') {
+          expect(z, `${wid} point (${x},${y},${z}) clipped behind bay backplate`).toBeGreaterThanOrEqual(0.312);
+        }
+      }
     }
+
+    // Remove strap screw, pull old cap -> animates to salvage mat + reveals cap ghost socket
     await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 10);
     await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'cap_dual' }, 20);
     await page.waitForFunction(

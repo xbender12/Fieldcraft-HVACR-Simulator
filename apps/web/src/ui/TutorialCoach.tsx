@@ -194,6 +194,7 @@ function getCameraPresetForStep(checkKey: string, snap: SimSnapshot): CameraPres
     case 'lab_disc_off':
       return 'disconnect';
     case 'live_dead_live':
+    case 'verify_dead_0v':
     case 'probed_coil':
     case 'probed_l1_t1':
     case 'cap_discharged':
@@ -562,6 +563,17 @@ export function TutorialCoach({
 
                 {current.actionHint && (scaffoldLevel >= 2 || isLab) && (
                   <div class="tutorial-hint">{current.actionHint}</div>
+                )}
+
+                {current.checkKey === 'cap_discharged' && (
+                  <div class="tutorial-translator" role="status">
+                    <div class="tutorial-explain-head">
+                      <span class="tutorial-translator-label">SAFETY FIRST — WHY DISCHARGE THE CAPACITOR</span>
+                    </div>
+                    <p class="tutorial-why-text">
+                      Even after pulling the 60A disconnect and confirming 0 VAC across L1 ↔ L2, a dual-run capacitor still holds a lethal 300–440 VDC charge. Bridge <b>C ↔ HERM</b> and <b>C ↔ FAN</b> with the insulated discharge tool [1] (or press <b>[BLD]</b> on the Meter) before unplugging any wire or touching the can!
+                    </p>
+                  </div>
                 )}
 
                 {pinnedExplain && (

@@ -605,6 +605,11 @@ interface WorkerState {
   meterFuseBlown: boolean;
   capStoredVolts: number;
   capDischargedBeforeTest: boolean;
+  capDischargeLegs: {
+    hermDischarged: boolean;
+    fanDischarged: boolean;
+  };
+  verifiedPowerOff0v: boolean;
   ownedToolIds: string[];
   equippedByCat: Partial<Record<ToolCategory, string>>;
   bagPlaced: boolean;
@@ -716,6 +721,7 @@ function triggerSafetyStrike(
   s.contactorArcFlashTimerSec = 0.35;
   if (cause === 'charged_capacitor_contact') {
     s.capStoredVolts = 0;
+    s.capDischargeLegs = { hermDischarged: true, fanDischarged: true };
   }
   const detail =
     cause === 'live_240v_contact'
@@ -974,6 +980,8 @@ function createWorkerState(
     meterFuseBlown: false,
     capStoredVolts: 0,
     capDischargedBeforeTest: false,
+    capDischargeLegs: { hermDischarged: false, fanDischarged: false },
+    verifiedPowerOff0v: false,
     ownedToolIds: defaultOwned,
     equippedByCat: defaultEquipped,
     bagPlaced: false,
@@ -1067,7 +1075,12 @@ function checkOnboardingMilestones(s: WorkerState): void {
     s.completedSteps.add('returned_to_service');
   }
   if (s.fuseReplaced) s.completedSteps.add('fuse_replaced');
-  if (s.capDischargedBeforeTest) s.completedSteps.add('cap_discharged');
+  if (s.verifiedPowerOff0v && !s.elec.disconnectClosed && s.lotoInstalled) {
+    s.completedSteps.add('verify_dead_0v');
+  }
+  if (s.capDischargedBeforeTest && s.capStoredVolts <= 1) {
+    s.completedSteps.add('cap_discharged');
+  }
   if (!isPitcoState(s)) {
     const capWireIds = ['W_T1_CAPC', 'W_CAPC_FANR', 'W_HERM_COMPS', 'W_FAN_FANS'];
     const contactorWireIds = [
@@ -1197,6 +1210,9 @@ function recomputeCarrier(s: WorkerState, dtSec: number, immediateThermo = false
   // Capacitor stored residual charge dynamics
   if (mna.contactorClosed && s.elec.disconnectClosed && !s.elec.capRemoved && s.elec.capHermUf > 0.1) {
     s.capStoredVolts = 310;
+    s.capDischargedBeforeTest = false;
+    s.capDischargeLegs = { hermDischarged: false, fanDischarged: false };
+    s.verifiedPowerOff0v = false;
   } else if (s.capStoredVolts > 0 && !s.elec.capRemoved && s.elec.capHermUf > 0.1) {
     // Very slow natural bleed-off
     s.capStoredVolts = Math.max(0, s.capStoredVolts - 1.5 * dtSec);
@@ -1311,8 +1327,12 @@ function recomputeCarrier(s: WorkerState, dtSec: number, immediateThermo = false
       } else if (s.liveDeadLive.testedKnownLiveBefore) {
         s.liveDeadLive.testedKnownLiveAfter = true;
         s.liveDeadLive.verified = true;
+        s.verifiedPowerOff0v = true;
         pushMsg(s, 'NFPA 70E Live-Dead-Live VERIFIED ✓');
       }
+    }
+    if ((pair === 'L1|L2' || pair === 'T1|T2') && v < 1.5 && !s.elec.disconnectClosed && s.lotoInstalled) {
+      s.verifiedPowerOff0v = true;
     }
     if ((pair === 'L1|L2' || pair === 'T1|T2') && v < 1.5 && s.liveDeadLive.testedKnownLiveBefore) {
       s.liveDeadLive.testedTargetDead = true;
@@ -1388,6 +1408,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
         capFanUf: 0,
         capHermVolts: 0,
         capStoredVolts: 0,
+        capDischargeLegs: { hermDischarged: true, fanDischarged: true },
+        verifiedPowerOff0v: false,
         capBulgeFactor: 0,
         capSmokeActive: false,
         compPhaseShiftDeg: 0,
@@ -1543,6 +1565,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
       capFanUf: s.elec.capFanUf,
       capHermVolts: mna.capHermVolts,
       capStoredVolts: s.capStoredVolts,
+      capDischargeLegs: { ...s.capDischargeLegs },
+      verifiedPowerOff0v: s.verifiedPowerOff0v,
       capBulgeFactor: s.capBulgeFactor,
       capSmokeActive: s.capSmokeActive,
       compPhaseShiftDeg: mna.compPhaseShiftDeg,
@@ -1895,6 +1919,18 @@ function createSimEngineImpl(
       const spec = WIRE_ENDPOINT_SPECS[cmd.wireId];
       if (!spec) {
         pushMsg(state, `Wire ${cmd.wireId} is fixed inside the chassis loom.`);
+        break;
+      }
+      if (
+        cmd.status === 'detached' &&
+        cmd.wireId === 'W_HERM_COMPS' &&
+        !state.ticket.isMistakeLab &&
+        state.capStoredVolts > 20
+      ) {
+        pushMsg(
+          state,
+          'Discharge the capacitor first (bridge C ↔ HERM and C ↔ FAN with Driver [1], or press [BLD] on Meter) before isolating wires!'
+        );
         break;
       }
       state.elec.wireStates[cmd.wireId] = {
@@ -2278,6 +2314,7 @@ function createSimEngineImpl(
       } else if (cmd.part === 'cap_dual') {
         const transferred = remapStagedWireNodes(state, 'STAGE_CAP_');
         state.capStoredVolts = 0;
+        state.capDischargeLegs = { hermDischarged: true, fanDischarged: true };
         const hadOpenCap = state.activeFaultIds.has('ac_open_cap_bulged');
         if (state.activeFaultIds.has('ac_weak_cap_18') || hadOpenCap || state.activeFaultIds.has('ac_open_fan_cap')) {
           state.activeFaultIds.delete('ac_weak_cap_18');
@@ -2349,9 +2386,33 @@ function createSimEngineImpl(
 
     case 'DISCHARGE_CAPACITOR':
       if (cmd.useBleedResistor) {
-        state.capStoredVolts = 0;
-        state.capDischargedBeforeTest = true;
-        pushMsg(state, 'Capacitor safely discharged through 20 kΩ / 5 W bleed resistor.');
+        const leg = cmd.leg ?? 'all';
+        if (leg === 'herm') {
+          state.capDischargeLegs.hermDischarged = true;
+          if (state.capDischargeLegs.fanDischarged) {
+            state.capStoredVolts = 0;
+            state.capDischargedBeforeTest = true;
+            pushMsg(state, 'Bridged C ↔ HERM & C ↔ FAN — Dual capacitor safely discharged to 0 V!');
+          } else {
+            state.capStoredVolts = Math.min(state.capStoredVolts, 140);
+            pushMsg(state, 'Bridged C ↔ HERM through insulated discharge tool (HERM drained). Now bridge C ↔ FAN!');
+          }
+        } else if (leg === 'fan') {
+          state.capDischargeLegs.fanDischarged = true;
+          if (state.capDischargeLegs.hermDischarged) {
+            state.capStoredVolts = 0;
+            state.capDischargedBeforeTest = true;
+            pushMsg(state, 'Bridged C ↔ FAN & C ↔ HERM — Dual capacitor safely discharged to 0 V!');
+          } else {
+            state.capStoredVolts = Math.min(state.capStoredVolts, 190);
+            pushMsg(state, 'Bridged C ↔ FAN through insulated discharge tool (FAN drained). Now bridge C ↔ HERM!');
+          }
+        } else {
+          state.capDischargeLegs = { hermDischarged: true, fanDischarged: true };
+          state.capStoredVolts = 0;
+          state.capDischargedBeforeTest = true;
+          pushMsg(state, 'Capacitor safely discharged through 20 kΩ / 5 W bleed resistor.');
+        }
       }
       break;
 

@@ -179,10 +179,17 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
         checkKey: 'wiring_photo_snapped'
       },
       {
-        id: 'loto_discharge',
-        instruction: 'Open disconnect door, pull ON/OFF block OUT, snap on red LOTO padlock, and bleed the dual cap safely with [BLD].',
-        actionHint: 'Disc OFF + LOTO → click [BLD] on 3D Meter',
-        why: 'Run capacitors store over 300 VDC even after power is cut. Bleeding safely through a 20 kΩ resistor prevents arc-flash burns and protects your meter.',
+        id: 'loto_verify_dead',
+        instruction: 'Open disconnect door, pull ON/OFF block OUT, snap on red LOTO padlock, and verify 0 VAC across L1 ↔ L2.',
+        actionHint: 'Disc OFF + LOTO → Meter [2] (VAC) → probe L1 ↔ L2 (0.0 V)',
+        why: 'Always prove power is genuinely dead (0 VAC) with your meter before touching any terminal or capacitor inside the cabinet.',
+        checkKey: 'verify_dead_0v'
+      },
+      {
+        id: 'discharge_cap',
+        instruction: 'MANDATORY SAFETY: Discharge the dual-run capacitor before unplugging any wire! Equip Insulated Driver [1] and bridge C ↔ HERM, then C ↔ FAN (or press [BLD] on Meter).',
+        actionHint: 'Equip [1] Driver → click glowing C/HERM, then C/FAN (or Meter [BLD])',
+        why: 'Dual-run capacitors store a lethal 300–440 VDC charge even after the 60A disconnect is pulled and L1 ↔ L2 reads 0V. Draining both legs (HERM & FAN to C) prevents electric shock, arc flash, and ruined meters.',
         checkKey: 'cap_discharged'
       },
       {

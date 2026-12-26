@@ -65,13 +65,6 @@ export interface ControlStateInfo {
   aimTarget: AimTargetInfo | null;
 }
 
-export interface LoupeState {
-  active: boolean;
-  x: number;
-  y: number;
-  label: string | null;
-}
-
 export interface HighlightProjectionState {
   active: boolean;
   kind: 'none' | 'macro' | 'micro';
@@ -109,7 +102,6 @@ export interface SceneCallbacks {
   onControlModeChange?: (state: ControlStateInfo) => void;
   onFootstep?: (surface: 'grass' | 'concrete', crouched: boolean) => void;
   onOpenVanParts?: () => void;
-  onLoupeChange?: (state: LoupeState) => void;
   onHighlightProjection?: (state: HighlightProjectionState) => void;
   onPartSwapInstall?: (part: CarrierSwapPartKey) => void;
   onPartSwapSelectChange?: (part: CarrierSwapPartKey | null) => void;
@@ -261,19 +253,6 @@ export class SceneManager {
   private visualOptions = { xray: false, flir: false, colorblind: false };
   private stepSimHook?: (dtMs: number) => void;
 
-  // Touch-first 3× Magnifying Loupe (reusable 256×256 WebGLRenderTarget, ZERO GPU cost when idle!)
-  private loupeRT: THREE.WebGLRenderTarget | null = null;
-  private loupeCamera = new THREE.PerspectiveCamera(14.5, 1, 0.015, 90);
-  private loupePixels: Uint8Array | null = null;
-  private loupeCanvas: HTMLCanvasElement | null = null;
-  private loupeCtx: CanvasRenderingContext2D | null = null;
-  private loupeImageData: ImageData | null = null;
-  private readonly loupeRayTarget = new THREE.Vector3();
-  private loupeHoldTimer: number | null = null;
-  private loupeActive = false;
-  private loupeDirty = false;
-  private loupeTrigger: 'rmb' | 'touch' | 'preview' | null = null;
-  private loupeClientPos = { x: 0, y: 0 };
   private pendingPartDrag: { part: CarrierSwapPartKey; startX: number; startY: number; active: boolean } | null = null;
   private photoCanvas: HTMLCanvasElement | null = null;
   private photoCtx: CanvasRenderingContext2D | null = null;
@@ -609,12 +588,10 @@ export class SceneManager {
 
   private applyOrbitMouseConfig(ctrl: OrbitControls): void {
     ctrl.enablePan = true;
-    // Unbind RMB so holding Right Mouse Button strictly engages the 3× magnifier loupe.
-    // MMB pans directly, and LEFT: ROTATE supports Shift + Left-Drag panning in OrbitControls.
     ctrl.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: null as unknown as THREE.MOUSE
+      MIDDLE: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN
     };
     ctrl.rotateSpeed = 0.85 * this.mouseSensitivity;
     ctrl.enableZoom = true;
@@ -640,7 +617,6 @@ export class SceneManager {
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
     this.cancelPartDrag();
-    this.deactivateLoupe();
   };
 
   private getCarrierColliderOpts() {
@@ -658,7 +634,7 @@ export class SceneManager {
     if (wasActive) {
       this.rig?.partSwapController.cancelDrag();
     }
-    this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work' && !this.loupeActive;
+    this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
     if (this.sceneMode === 'play' && this.controlMode === 'work') {
       this.renderer.domElement.style.cursor = 'grab';
     }
@@ -781,7 +757,6 @@ export class SceneManager {
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
     this.walkLockConsumedClick = false;
-    this.clearLoupeTimer();
   }
 
   public setMeterDialAlert(active: boolean): void {
@@ -948,9 +923,6 @@ export class SceneManager {
   private handleContextLost = (ev: Event): void => {
     if (ev.target && ev.target !== this.renderer.domElement) return;
     ev.preventDefault();
-    this.deactivateLoupe();
-    this.loupeRT?.dispose();
-    this.loupeRT = null;
     if (this.contextLost) return;
     this.contextLost = true;
     if (this.contextLossTimer !== null) {
@@ -1168,7 +1140,7 @@ export class SceneManager {
     if (this.sceneMode === 'menu' || this.raycastPool.length === 0) return null;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(this.raycastPool, true);
-    let firstValid: { data: Record<string, unknown>; dist: number } | null = null;
+    let firstValid: { data: Record<string, unknown>; dist: number; point: THREE.Vector3 } | null = null;
     let firstSolidDist: number | null = null;
     let sawClosedBagTool = false;
 
@@ -1248,6 +1220,7 @@ export class SceneManager {
 
       const kind = String(data.kind ?? '');
       const isFastenerTarget = kind === 'screw' || kind === 'screw_hole' || kind === 'tray_screw';
+      const isSmallBayTarget = kind === 'terminal' || kind === 'mount_screw';
       if (firstSolidDist !== null) {
         if (isFastenerTarget && h.distance <= firstSolidDist + 0.03) {
           return { data };
@@ -1257,16 +1230,43 @@ export class SceneManager {
       }
 
       if (!firstValid) {
-        firstValid = { data, dist: h.distance };
+        firstValid = { data, dist: h.distance, point: h.point };
         if (isFastenerTarget) return { data };
       } else if (isFastenerTarget && h.distance <= firstValid.dist + 0.045) {
         // Never allow the reinstalled panel hitbox to swallow clicks aimed at empty screw holes or seated screws
         return { data };
+      } else if (
+        isSmallBayTarget &&
+        (firstValid.data.kind === 'part' || firstValid.data.kind === 'wire_batch' || firstValid.data.kind === 'wire') &&
+        h.distance <= firstValid.dist + 0.045
+      ) {
+        // Prefer small terminals / mount screws over broad component body or wire batch hitboxes
+        firstValid = { data, dist: h.distance, point: h.point };
       } else if (h.distance > firstValid.dist + 0.045) {
         break;
       }
     }
-    if (firstValid) return { data: firstValid.data };
+    if (firstValid) {
+      if (
+        firstValid.data.kind === 'part' &&
+        firstValid.data.partId === 'cap_dual_45_5' &&
+        this.activeApplianceKind === 'carrier_24sca536' &&
+        this.rig
+      ) {
+        const capTerm = this.rig.resolveCapTopTerminal(firstValid.point);
+        if (capTerm) {
+          return {
+            data: {
+              kind: 'terminal',
+              nodeId: capTerm.nodeId,
+              socketName: capTerm.socketName,
+              label: capTerm.label
+            }
+          };
+        }
+      }
+      return { data: firstValid.data };
+    }
     if (sawClosedBagTool) {
       return { data: { kind: 'tool_bag', label: 'Tool Bag (Click to open/close)' } };
     }
@@ -1338,123 +1338,6 @@ export class SceneManager {
     }
   }
 
-  public attachLoupeCanvas(canvas: HTMLCanvasElement | null): void {
-    this.loupeCanvas = canvas;
-    if (!canvas) {
-      this.loupeCtx = null;
-      this.loupeImageData = null;
-      return;
-    }
-    const ctx = canvas.getContext('2d');
-    this.loupeCtx = ctx;
-    this.loupeImageData = ctx ? ctx.createImageData(256, 256) : null;
-  }
-
-  private isLoupeEligible(): boolean {
-    if (this.sceneMode !== 'play' || this.controlMode !== 'work' || !this.movementInputEnabled) {
-      return false;
-    }
-    const toolId = this.latestSnapshot?.workspace.activeToolId ?? '';
-    return (
-      this.toolDeploy.meter ||
-      toolId.startsWith('meter_') ||
-      toolId.startsWith('driver_') ||
-      toolId.startsWith('pliers_') ||
-      toolId.startsWith('wrench_')
-    );
-  }
-
-  private clearLoupeTimer(): void {
-    if (this.loupeHoldTimer !== null) {
-      window.clearTimeout(this.loupeHoldTimer);
-      this.loupeHoldTimer = null;
-    }
-  }
-
-  private activateLoupe(
-    clientX?: number,
-    clientY?: number,
-    trigger: 'rmb' | 'touch' | 'preview' = 'preview'
-  ): void {
-    this.clearLoupeTimer();
-    if (typeof clientX === 'number' && typeof clientY === 'number') {
-      this.loupeClientPos = { x: clientX, y: clientY };
-    }
-    this.loupeTrigger = trigger;
-    this.loupeActive = true;
-    this.loupeDirty = true;
-    this.transitioningCam = false;
-    this.controls.enabled = false;
-    this.callbacks.onHoverObject(null);
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      this.pointer.x = ((this.loupeClientPos.x - rect.left) / rect.width) * 2 - 1;
-      this.pointer.y = -((this.loupeClientPos.y - rect.top) / rect.height) * 2 + 1;
-    }
-    const hit = this.getHit();
-    this.callbacks.onLoupeChange?.({
-      active: true,
-      x: this.loupeClientPos.x,
-      y: this.loupeClientPos.y,
-      label: hit ? String(hit.data.label || hit.data.kind) : null
-    });
-  }
-
-  private deactivateLoupe(): void {
-    this.clearLoupeTimer();
-    this.loupeTrigger = null;
-    if (!this.loupeActive) return;
-    this.loupeActive = false;
-    this.loupeDirty = false;
-    this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
-    this.callbacks.onLoupeChange?.({ active: false, x: 0, y: 0, label: null });
-  }
-
-  private renderLoupeIfNeeded(): void {
-    if (!this.loupeActive || !this.loupeDirty || !this.loupeCtx || !this.loupeImageData) {
-      return;
-    }
-    if (!this.loupeRT) {
-      this.loupeRT = new THREE.WebGLRenderTarget(256, 256, {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        depthBuffer: true
-      });
-    }
-    if (!this.loupePixels) {
-      this.loupePixels = new Uint8Array(256 * 256 * 4);
-    }
-
-    const fov3x = THREE.MathUtils.radToDeg(
-      2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5) / 3)
-    );
-    this.loupeCamera.fov = fov3x;
-    this.loupeCamera.aspect = 1;
-    this.loupeCamera.updateProjectionMatrix();
-
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    this.loupeCamera.position.copy(this.camera.position);
-    this.loupeRayTarget
-      .copy(this.raycaster.ray.origin)
-      .addScaledVector(this.raycaster.ray.direction, 2.0);
-    this.loupeCamera.lookAt(this.loupeRayTarget);
-
-    this.renderer.setRenderTarget(this.loupeRT);
-    this.renderer.render(this.scene, this.loupeCamera);
-    this.renderer.readRenderTargetPixels(this.loupeRT, 0, 0, 256, 256, this.loupePixels);
-    this.renderer.setRenderTarget(null);
-
-    const src = this.loupePixels;
-    const dst = this.loupeImageData.data;
-    const rowBytes = 256 * 4;
-    for (let y = 0; y < 256; y++) {
-      const srcOff = (255 - y) * rowBytes;
-      dst.set(src.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
-    }
-    this.loupeCtx.putImageData(this.loupeImageData, 0, 0);
-    this.loupeDirty = false;
-  }
-
   private handlePointerMove = (ev: PointerEvent): void => {
     if (this.sceneMode !== 'play') return;
     if (this.controlMode === 'walk') {
@@ -1468,52 +1351,6 @@ export class SceneManager {
         this.dragLastPos = { x: ev.clientX, y: ev.clientY };
         this.fpsCtrl.applyMouseDelta(dx, dy);
       }
-      return;
-    }
-
-    if (this.loupeHoldTimer !== null && !this.loupeActive) {
-      const moveDist = Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y);
-      if (moveDist > 8) {
-        this.clearLoupeTimer();
-      }
-    }
-
-    if (this.loupeActive) {
-      if (this.loupeTrigger === 'rmb' && ev.pointerType === 'mouse' && (ev.buttons & 2) === 0) {
-        this.deactivateLoupe();
-        return;
-      }
-      this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
-      if (this.pendingPartDrag && this.rig) {
-      const moveDist = Math.hypot(
-        ev.clientX - this.pendingPartDrag.startX,
-        ev.clientY - this.pendingPartDrag.startY
-      );
-      if (!this.pendingPartDrag.active && moveDist > 5) {
-        this.pendingPartDrag.active = true;
-        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
-        this.callbacks.onPartSwapSelectChange?.(null);
-        this.callbacks.onHoverObject(null);
-        this.renderer.domElement.style.cursor = 'grabbing';
-      }
-      if (this.pendingPartDrag.active) {
-        this.updatePointer(ev);
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
-        return;
-      }
-      return;
-    }
-
-    this.updatePointer(ev);
-      this.loupeDirty = true;
-      const hit = this.getHit();
-      this.callbacks.onLoupeChange?.({
-        active: true,
-        x: ev.clientX,
-        y: ev.clientY,
-        label: hit ? String(hit.data.label || hit.data.kind) : null
-      });
       return;
     }
 
@@ -1589,15 +1426,10 @@ export class SceneManager {
     }
     if (this.sceneMode === 'play' && this.controlMode === 'work') {
       if (ev.button === 2) {
-        ev.preventDefault();
-        if (this.movementInputEnabled) {
-          this.hasPreClickSnapshot = false;
-          this.activateLoupe(ev.clientX, ev.clientY, 'rmb');
-        }
+        this.hasPreClickSnapshot = false;
         return;
       }
       if (ev.button === 1) {
-        // Prevent Windows middle-click autoscroll icon while panning with MMB
         ev.preventDefault();
         return;
       }
@@ -1621,12 +1453,6 @@ export class SceneManager {
         this.preClickCamPos.copy(this.camera.position);
         this.preClickTarget.copy(this.controls.target);
         this.hasPreClickSnapshot = true;
-        // Keep touch/pen long-press magnification intact; desktop uses Hold Right-Click
-        if ((ev.pointerType === 'touch' || ev.pointerType === 'pen') && this.isLoupeEligible()) {
-          this.loupeClientPos = { x: ev.clientX, y: ev.clientY };
-          this.clearLoupeTimer();
-          this.loupeHoldTimer = window.setTimeout(() => this.activateLoupe(undefined, undefined, 'touch'), 185);
-        }
       }
     }
   };
@@ -1636,16 +1462,14 @@ export class SceneManager {
     this.hasPreClickSnapshot = false;
     this.walkLockConsumedClick = false;
     this.cancelPartDrag();
-    this.deactivateLoupe();
   };
 
   private handlePointerUp = (ev: PointerEvent): void => {
     this.isDraggingLook = false;
-    this.clearLoupeTimer();
     if (this.pendingPartDrag && this.rig) {
       const drag = this.pendingPartDrag;
       this.pendingPartDrag = null;
-      this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work' && !this.loupeActive;
+      this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
       this.renderer.domElement.style.cursor = 'grab';
       if (drag.active) {
         this.rig.partSwapController.endDrag(
@@ -1672,42 +1496,6 @@ export class SceneManager {
       return;
     }
 
-    if (this.loupeActive) {
-      const trigger = this.loupeTrigger;
-      this.hasPreClickSnapshot = false;
-      this.deactivateLoupe();
-      if (trigger === 'rmb' || ev.button === 2) {
-        return;
-      }
-      if (this.pendingPartDrag && this.rig) {
-      const moveDist = Math.hypot(
-        ev.clientX - this.pendingPartDrag.startX,
-        ev.clientY - this.pendingPartDrag.startY
-      );
-      if (!this.pendingPartDrag.active && moveDist > 5) {
-        this.pendingPartDrag.active = true;
-        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
-        this.callbacks.onPartSwapSelectChange?.(null);
-        this.callbacks.onHoverObject(null);
-        this.renderer.domElement.style.cursor = 'grabbing';
-      }
-      if (this.pendingPartDrag.active) {
-        this.updatePointer(ev);
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
-        return;
-      }
-      return;
-    }
-
-    this.updatePointer(ev);
-      const hit = this.getHit();
-      if (hit) {
-        this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
-      }
-      return;
-    }
-
     if (this.controlMode === 'walk') {
       this.hasPreClickSnapshot = false;
       if (this.walkLockConsumedClick || !this.pointerLocked) {
@@ -1728,30 +1516,10 @@ export class SceneManager {
     }
 
     const dist = Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y);
-    const shouldRestorePreClick = ev.button === 0 && dist <= 5 && this.hasPreClickSnapshot;
+    const shouldRestorePreClick = ev.button === 0 && dist <= 7 && this.hasPreClickSnapshot;
     const savedValid = this.hasPreClickSnapshot;
     this.hasPreClickSnapshot = false;
-    if (dist > 5) return; // Dragged to orbit camera
-    if (this.pendingPartDrag && this.rig) {
-      const moveDist = Math.hypot(
-        ev.clientX - this.pendingPartDrag.startX,
-        ev.clientY - this.pendingPartDrag.startY
-      );
-      if (!this.pendingPartDrag.active && moveDist > 5) {
-        this.pendingPartDrag.active = true;
-        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
-        this.callbacks.onPartSwapSelectChange?.(null);
-        this.callbacks.onHoverObject(null);
-        this.renderer.domElement.style.cursor = 'grabbing';
-      }
-      if (this.pendingPartDrag.active) {
-        this.updatePointer(ev);
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
-        return;
-      }
-      return;
-    }
+    if (dist > 7) return; // Dragged to orbit camera
 
     this.updatePointer(ev);
     const hit = this.getHit();
@@ -1834,7 +1602,7 @@ export class SceneManager {
     if (this.pendingPartDrag && (ev.button === 0 || ev.type === 'pointercancel')) {
       if (this.pendingPartDrag.active && ev.type === 'pointerup' && this.rig) {
         this.pendingPartDrag = null;
-        this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work' && !this.loupeActive;
+        this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
         this.renderer.domElement.style.cursor = 'grab';
         this.rig.partSwapController.endDrag(
           this.getCarrierColliderOpts(),
@@ -1844,11 +1612,6 @@ export class SceneManager {
       } else {
         this.cancelPartDrag();
       }
-    }
-    if (this.loupeActive && (this.loupeTrigger !== 'rmb' || ev.button === 2 || ev.type === 'pointercancel')) {
-      this.deactivateLoupe();
-    } else if (ev.type === 'pointercancel') {
-      this.clearLoupeTimer();
     }
   };
 
@@ -2048,7 +1811,6 @@ export class SceneManager {
     if (isMenu) {
       this.cancelPartDrag();
       this.callbacks.onPartSwapSelectChange?.(null);
-      this.deactivateLoupe();
       this.exitPointerLockSafe();
       this.controls.enabled = false;
       this.currentAim = null;
@@ -2128,7 +1890,6 @@ export class SceneManager {
   public setMovementInputEnabled(enabled: boolean): void {
     this.movementInputEnabled = enabled;
     if (!enabled) {
-      this.deactivateLoupe();
       this.fpsCtrl.clearKeys();
       this.clearWorkPanKeys();
       this.exitPointerLockSafe();
@@ -2161,7 +1922,6 @@ export class SceneManager {
   }
 
   public enterWalkMode(): void {
-    this.deactivateLoupe();
     this.clearWorkPanKeys();
     this.hasPreClickSnapshot = false;
     this.controlMode = 'walk';
@@ -2327,11 +2087,6 @@ export class SceneManager {
         this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         return this.getHit()?.data ?? null;
       },
-      getLoupeState: () => ({
-        active: this.loupeActive,
-        hasRenderTarget: !!this.loupeRT,
-        trigger: this.loupeTrigger
-      }),
       getGlbHeroStatus: () =>
         this.rig?.getGlbHeroStatus() ?? {
           loadedCount: 0,
@@ -2388,6 +2143,7 @@ export class SceneManager {
         },
       getPartSwapState: () => this.rig?.partSwapController.getDebugState() ?? null,
       focusPartSwapView: () => this.focusPartSwapView(),
+      getDetachedWirePositions: () => this.rig?.getDetachedWirePositions() ?? {},
       getToolDeployState: () => ({
         meterDeployed: this.toolDeploy.meter,
         manifoldDeployed: this.toolDeploy.manifold,
@@ -2409,15 +2165,6 @@ export class SceneManager {
         const info = { url: asset.url, socketCount: asset.sockets.size };
         asset.dispose();
         return info;
-      },
-      setLoupePreview: (active: boolean, clientX?: number, clientY?: number) => {
-        if (active) {
-          const cx = typeof clientX === 'number' ? clientX : Math.round(window.innerWidth * 0.5);
-          const cy = typeof clientY === 'number' ? clientY : Math.round(window.innerHeight * 0.55);
-          this.activateLoupe(cx, cy);
-        } else {
-          this.deactivateLoupe();
-        }
       },
       captureViewportSnapshot: () => this.captureViewportSnapshot()
     };
@@ -2737,7 +2484,6 @@ export class SceneManager {
         }
       }
 
-      this.renderLoupeIfNeeded();
       this.renderer.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -2749,13 +2495,6 @@ export class SceneManager {
       window.clearTimeout(this.contextLossTimer);
       this.contextLossTimer = null;
     }
-    this.clearLoupeTimer();
-    this.loupeRT?.dispose();
-    this.loupeRT = null;
-    this.loupePixels = null;
-    this.loupeImageData = null;
-    this.loupeCanvas = null;
-    this.loupeCtx = null;
     this.photoCanvas = null;
     this.photoCtx = null;
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);

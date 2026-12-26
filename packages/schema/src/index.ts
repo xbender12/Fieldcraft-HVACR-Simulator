@@ -767,6 +767,11 @@ export interface ElectricalSnapshot {
   capFanUf: number;
   capHermVolts: number;
   capStoredVolts: number;
+  capDischargeLegs: {
+    hermDischarged: boolean;
+    fanDischarged: boolean;
+  };
+  verifiedPowerOff0v: boolean;
   capBulgeFactor: number;
   capSmokeActive: boolean;
   compPhaseShiftDeg: number;
@@ -919,7 +924,7 @@ export type SimCommand =
   | { type: 'CLAMP_WIRE'; wireId: string | null }
   | { type: 'PROBE_TO_PROBE_CHECK' }
   | { type: 'REPLACE_METER_FUSE' }
-  | { type: 'DISCHARGE_CAPACITOR'; useBleedResistor: boolean }
+  | { type: 'DISCHARGE_CAPACITOR'; useBleedResistor: boolean; leg?: 'herm' | 'fan' | 'all' }
   | { type: 'TEST_CAP_INSULATED_SHORT' }
   | { type: 'TOGGLE_JUMPER'; nodeA: string; nodeB: string }
   | { type: 'CLEAR_JUMPERS' }

@@ -55,7 +55,7 @@ export const ROADMAP_CATEGORIES: readonly RoadmapCategory[] = [
       { name: 'Complex AC/DC MNA Solver', detail: '1P+shunt live legs, C-S-R windings, ghost V vs LoZ, live-Ω fuse pop & paired-wire clamp cancel.', status: 'live' },
       { name: '9-Node Millivolt & Oil Vat Kernels', detail: 'OC vs loaded mV drops, corroded spades, ±5°F cycling & 450°F PP10084 hi-limit lockout.', status: 'live' },
       { name: 'Antoine PT & 2026 Compliance', detail: '6 refrigerants (Bubble/Dew glide), altitude shifts, FLIR Ironbow & EPA/UL/SNAP rules.', status: 'live' },
-      { name: '3D Multimeter, Manifold & Ladder', detail: 'Hold-RMB 3× magnifier, rotary dial, mV DC mode, analog/digital gauges & live 2D schematics.', status: 'live' },
+      { name: '3D Multimeter, Manifold & Ladder', detail: 'Rotary dial, mV DC mode, analog/digital gauges & live 2D schematics.', status: 'live' },
       { name: 'Hands-On Part Swaps & Ghost Sockets', detail: 'Click-to-pull blown fuse → green ghost socket snap-in, plus physical cap/contactor/fan swaps.', status: 'live' },
       { name: 'Brazing & Sealed-System Workflow', detail: 'Nitrogen purge, oxy-acetylene brazing & TXV/filter-drier replacement physics.', status: 'planned' }
     ]

@@ -416,12 +416,18 @@ export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroS
       return [
         { label: 'Click "Photo [P]" on bottom bar (Before Wiring Photo)', done: snap.completedOnboardingSteps.includes('wiring_photo_snapped') }
       ];
+    case 'verify_dead_0v':
+      return [
+        { label: 'Open 60A disconnect box door', done: ws.disconnectDoorOpen || !e.disconnectClosed },
+        { label: 'Pull ON/OFF block OUT', done: !e.disconnectClosed },
+        { label: 'Snap on red LOTO padlock', done: e.lotoInstalled },
+        { label: 'Probe L1 ↔ L2 in VAC mode to verify 0.0 V', done: Boolean(e.verifiedPowerOff0v) }
+      ];
     case 'cap_discharged':
       return [
-        { label: 'Open 60A disconnect door', done: ws.disconnectDoorOpen || !e.disconnectClosed },
-        { label: 'Pull 60A disconnect OFF', done: !e.disconnectClosed },
-        { label: 'Apply red LOTO padlock', done: e.lotoInstalled },
-        { label: 'Press [BLD] on 3D/Mini Meter to bleed cap', done: snap.completedOnboardingSteps.includes('cap_discharged') }
+        { label: 'Equip Insulated Driver / Discharge Tool [1] (or Meter [BLD])', done: Boolean(ws.activeToolId?.startsWith('driver_') || e.capDischargeLegs.hermDischarged || e.capDischargeLegs.fanDischarged) },
+        { label: 'Bridge C ↔ HERM to drain compressor cap leg', done: Boolean(e.capDischargeLegs.hermDischarged) },
+        { label: 'Bridge C ↔ FAN to drain fan cap leg (0 V safe)', done: Boolean(e.capDischargeLegs.fanDischarged) }
       ];
     case 'tested_cap':
       return [
@@ -972,7 +978,7 @@ export function getActiveObjective(
       requiredDockTool = 'photo';
       substepCallout = 'Click "Photo [P]" on the bottom bar (or press [P]) to capture your Before Wiring Photo';
       break;
-    case 'cap_discharged': {
+    case 'verify_dead_0v': {
       if (e.disconnectClosed || !e.lotoInstalled) {
         const sub = getLotoSubstep(snap, true);
         beaconKey = sub.beaconKey;
@@ -980,8 +986,46 @@ export function getActiveObjective(
         substepCallout = sub.callout;
       } else {
         if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
+        requiredMeterModes = ['VAC_600', 'VAC_200', 'VAC_LOZ'];
+        recommendedMeterMode = 'VAC_600';
+        targetNodes = ['L1', 'L2'];
+        if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
+          beaconKey = 'bag_tool_meter';
+          batchMicroLabel = '3D Multimeter — Grab';
+          substepCallout = 'Click the glowing 3D Multimeter inside your open bag (or press 2)';
+        } else {
+          const p = resolveProbeTarget(targetNodes, snap, tapProbeTarget);
+          beaconKey = p.beaconKey;
+          beaconStyle = p.beaconStyle;
+          nextNodeId = p.nextNodeId;
+          nextNodeLead = p.nextNodeLead;
+          substepCallout = `Verify 0V dead before touching capacitor: ${p.callout}`;
+        }
+      }
+      break;
+    }
+    case 'cap_discharged': {
+      if (e.disconnectClosed || !e.lotoInstalled) {
+        const sub = getLotoSubstep(snap, true);
+        beaconKey = sub.beaconKey;
+        beaconStyle = sub.beaconStyle;
+        substepCallout = sub.callout;
+      } else if (!ws.activeToolId?.startsWith('driver_')) {
+        requiredDockTool = 'driver';
+        beaconKey = 'CAP_C';
+        batchTargetIds = ['CAP_C', 'CAP_HERM'];
+        batchMicroLabel = 'Bridge C ↔ HERM — Equip Driver [1]';
+        substepCallout = 'Equip Insulated Driver / Discharge Tool [1] (or click [BLD] on Meter) to discharge C ↔ HERM then C ↔ FAN';
+      } else if (!e.capDischargeLegs.hermDischarged) {
         beaconKey = 'CAP_HERM';
-        substepCallout = 'Press [BLD] on the 3D Meter or Mini-Meter to bleed the capacitor safely';
+        batchTargetIds = ['CAP_C', 'CAP_HERM'];
+        batchMicroLabel = 'Bridge C ↔ HERM — Click to Discharge';
+        substepCallout = '1/2: Click glowing C or HERM terminal with Insulated Driver [1] to bridge & discharge C ↔ HERM';
+      } else {
+        beaconKey = 'CAP_FAN';
+        batchTargetIds = ['CAP_C', 'CAP_FAN'];
+        batchMicroLabel = 'Bridge C ↔ FAN — Click to Discharge';
+        substepCallout = '2/2: Click glowing C or FAN terminal with Insulated Driver [1] to bridge & discharge C ↔ FAN';
       }
       break;
     }

@@ -2,6 +2,36 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.4] - 2026-12-26
+
+### Removed
+- **3× Magnifying Loupe Removed & Standard Camera Controls Restored (`sceneManager.ts`, `App.tsx`, `styles.css`, `SettingsModal.tsx`, `roadmapData.ts`)**:
+  - Completely removed `LoupeState`, `onLoupeChange`, the `256×256` `WebGLRenderTarget` loupe pipeline, Hold-RMB desktop zoom, touch/pen long-press magnify timer, `.loupe-ring` overlay/CSS, `getLoupeState` / `setLoupePreview` debug hooks, and all Magnify references from the Work Mode HUD hint, Settings keybinds, and Roadmap card.
+  - Restored `OrbitControls` to standard pre-magnify bindings: **`LEFT: ROTATE`**, **`MIDDLE: ROTATE`**, **`RIGHT: PAN`** (`contextmenu` suppressed), `Scroll` zoom, and `7 px` click-vs-orbit tolerance.
+
+### Added
+- **Mandatory `OB-03` 0V Verification & Dual-Leg Capacitor Discharge Step (`packages/schema/src/index.ts`, `simEngine.ts`, `onboardingTickets.ts`, `tutorialGuidance.ts`, `TutorialCoach.tsx`, `glossary.ts`, `App.tsx`)**:
+  - Added `verify_dead_0v` (`L1 ↔ L2` `0.0 VAC` check after LOTO) and dual-leg `capDischargeLegs` (`hermDischarged`, `fanDischarged`) plus `DISCHARGE_CAPACITOR.leg?: 'herm' | 'fan' | 'all'`.
+  - Updated `OB-03` (now 9 steps) so **after** confirming `0 VAC` and **before** isolating/unplugging any wire, `TutorialCoach` displays a persistent **`SAFETY FIRST — WHY DISCHARGE THE CAPACITOR`** card and guides bridging **`C ↔ HERM`**, then **`C ↔ FAN`** with Insulated Driver `[1]` (or Meter `[BLD]`).
+  - Blocked `SET_WIRE_STATE` from detaching `W_HERM_COMPS` while `capStoredVolts > 20` on non-Mistake-Lab tickets, and separated `allowDischargeClick` from `allowWireClick` so clicking capacitor terminals with Driver `[1]` discharges first and then cleanly unplugs wires.
+- **Solid Wire Collision Physics & Tests (`verletCable.ts`, `verletCable.test.ts`)**:
+  - Exported `WireCollider` (`bounds` / `cylinder` / `aabb`) and zero-allocation `resolvePointAgainstWireColliders()`. Added `pinAnchorWorldPos`, `outwardDir`, `detachedSide` (`'start' | 'end'`), stronger gravity (`-2.6 * dt²`), `5` relaxation iterations, and `getWorldPoints()`.
+  - Added `apps/web/src/render/verletCable.test.ts` (2/2 PASS) verifying cylinder/AABB/bounds push-out and zero penetration across all 4 detached Carrier capacitor leads.
+
+### Fixed
+- **Reversed Carrier Wire Routes, Solid Capacitor Collisions & Bare Spade Sync (`carrierSplitAc.ts`, `sceneManager.ts`)**:
+  - Aligned all 7 reversed wire routes (`W_T1_COMPC`, `W_T2_COMPR`, `W_HERM_COMPS`, `W_CAPC_FANR`, `W_FAN_FANS`, `W_T1_FANC`, `W_COIL_C`) to match `WIRE_ENDPOINT_SPECS` `fromDefault → toDefault`, pinned bulkhead grommet entries, and enforced solid collisions against the electrical-bay bounds, dual-run capacitor cylinder (`r = 0.0365 m`), contactor AABB, and fuse holder AABB so detached leads hang cleanly downward and outward outside the capacitor.
+  - Gated static spade boots inside `rebuildBatchedWires()` on wire-seated/part-present state so unplugging exposes bare brass spades (`+0 DC`). Exposed `window.__SIM_DEBUG__.getDetachedWirePositions()`.
+- **`OB-03` Capacitor Wire Pulling Precision (`carrierSplitAc.ts`, `sceneManager.ts`, `App.tsx`)**:
+  - Enlarged `CAP_C` / `CAP_HERM` / `CAP_FAN` hitboxes (`[0.011, 0.020, 0.011]`), kept `terminalInstMesh` visible whenever `bayOpen`, prioritized `terminal` / `mount_screw` hits over broad `part` / `wire_batch` bodies, added `resolveCapTopTerminal()` fallback for top-deck clicks (`y >= 0.508`), cleared hover tooltips on detach, and made clicking seated Carrier wires with power off detach smoothly (`hold: false`) on the first click without entering accidental `heldWireId` mode.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **11/11** Vitest files, **101/101** tests PASS (`4.80s`).
+- `npm run build`: clean Vite production build (`473.14 kB` gzipped JS, `12.78 kB` gzipped CSS, `247.77 kB` worker).
+- Targeted Playwright E2E (`Test 1, 3, 4, 14, 15, 17, 22, 23`): **8/8 PASS** (`1.6m`), verifying removed loupe, working Right-Drag pan / Left-Drag orbit / Scroll zoom (`Test 22`), `OB-03` mandatory `verify_dead_0v` → dual-leg discharge, real-click 4-wire capacitor unplug, and mathematical zero-clipping (`Test 23`).
+- Live Chromium `dist/` inspection (`4` screenshots): RMB Pan **`33 DC`** (`panDelta: 0.059`, `loupeCount: 0`), `OB-03` Discharge Step **`34 DC`** (`capV: 254.8 V`), Draped Cap Wires **`40 DC`** (`minCapDist: 0.0409 m > 0.0365 m`, all 4 bare brass spades exposed), Mobile `390×844` **`28 DC`** (`overflow: false`), **`0` GLB fallbacks**, **`0` console errors**, **`0` page errors**.
+
 ## [0.11.3] - 2026-12-26
 
 ### Added

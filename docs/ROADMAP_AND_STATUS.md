@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.3`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.11.4`) from what is **planned next**.
+
+## Implemented & Verified (`v0.11.4` — Standard Camera Controls, Cap Wire Pulling/Draping & Mandatory OB-03 Discharge)
+
+- [x] **Standard Camera Controls, Wire Collisions & `OB-03` Discharge (`v0.11.4`)**: Removed the 3× magnifying loupe completely and restored standard `OrbitControls` (`LEFT`/`MIDDLE` rotate, `RIGHT` pan, `Scroll` zoom, `7 px` click tolerance). Fixed all 7 reversed Carrier Verlet wire routes, added solid cylinder/AABB wire collision physics (`resolvePointAgainstWireColliders`, zero clipping into capacitor canister `minCapDist = 0.0409 m`), enlarged/prioritized `C`/`HERM`/`FAN` spade click targets (bare brass spades exposed on detach, smooth first-click wire detach with `hold: false`), and added mandatory `OB-03` `verify_dead_0v` (`0 VAC`) → dual-leg `cap_discharged` (`C ↔ HERM`, then `C ↔ FAN` with Driver `[1]` / Meter `[BLD]` + persistent safety banner) before wire removal. Verified: **6/6 typecheck, 101/101 Vitest (incl. `verletCable.test.ts`), 8/8 targeted Playwright E2E (`Test 1, 3, 4, 14, 15, 17, 22, 23`), and 4 Chromium screenshots (`28–40 DC`, `0` fallbacks, `0/0` errors, mobile `overflow: false`)**.
 
 ## Implemented & Verified (`v0.11.3` — Carrier AC Unified Part Swap, Bag-Side Staging & Tutorial Polish)
 
