@@ -196,6 +196,7 @@ export class SceneManager {
   private controlMode: ControlMode = 'work';
   private activeWorkZone: CameraPresetKey | null = 'exterior';
   private pointerLocked = false;
+  private uiOverlayInteracting = false;
   private movementInputEnabled = true;
   private isDraggingLook = false;
   private dragLastPos = { x: 0, y: 0 };
@@ -1338,8 +1339,20 @@ export class SceneManager {
     }
   }
 
+  public setUiOverlayInteracting(active: boolean): void {
+    this.uiOverlayInteracting = active;
+    if (active) {
+      this.controls.enabled = false;
+      this.isDraggingLook = false;
+      this.hasPreClickSnapshot = false;
+      this.callbacks.onHoverObject(null);
+    } else {
+      this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
+    }
+  }
+
   private handlePointerMove = (ev: PointerEvent): void => {
-    if (this.sceneMode !== 'play') return;
+    if (this.uiOverlayInteracting || this.sceneMode !== 'play') return;
     if (this.controlMode === 'walk') {
       if (this.pointerLocked) {
         this.fpsCtrl.applyMouseDelta(ev.movementX || 0, ev.movementY || 0);
@@ -1402,6 +1415,7 @@ export class SceneManager {
 
   private pointerDownPos = { x: 0, y: 0 };
   private handlePointerDown = (ev: PointerEvent): void => {
+    if (this.uiOverlayInteracting) return;
     this.pointerDownPos = { x: ev.clientX, y: ev.clientY };
     if (performance.now() < this.ignoreWorldClickUntil) {
       this.walkLockConsumedClick = true;
@@ -1465,6 +1479,7 @@ export class SceneManager {
   };
 
   private handlePointerUp = (ev: PointerEvent): void => {
+    if (this.uiOverlayInteracting) return;
     this.isDraggingLook = false;
     if (this.pendingPartDrag && this.rig) {
       const drag = this.pendingPartDrag;
@@ -2005,6 +2020,11 @@ export class SceneManager {
   private exposeDebugHarness(): void {
     const dbg: Record<string, unknown> = {
       getStats: () => this.getStats(),
+      getCameraPos: () => [
+        Number(this.camera.position.x.toFixed(3)),
+        Number(this.camera.position.y.toFixed(3)),
+        Number(this.camera.position.z.toFixed(3))
+      ],
       getSceneMode: () => this.sceneMode,
       getSnapshot: () => this.latestSnapshot,
       setCameraPreset: (k: CameraPresetKey) => this.setCameraPreset(k),
@@ -2144,6 +2164,7 @@ export class SceneManager {
       getPartSwapState: () => this.rig?.partSwapController.getDebugState() ?? null,
       focusPartSwapView: () => this.focusPartSwapView(),
       getDetachedWirePositions: () => this.rig?.getDetachedWirePositions() ?? {},
+      getBayWireAudit: () => this.rig?.getBayWireAudit() ?? { totalWires: 0, detachedCount: 0, reconnectingCount: 0, totalViolations: 0, wires: [] },
       getToolDeployState: () => ({
         meterDeployed: this.toolDeploy.meter,
         manifoldDeployed: this.toolDeploy.manifold,

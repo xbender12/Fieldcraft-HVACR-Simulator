@@ -260,6 +260,8 @@ export function TutorialCoach({
   const [pinnedExplain, setPinnedExplain] = useState<{ title: string; text: string } | null>(null);
   const lastLiveMsgRef = useRef<string | null>(null);
   const prevDoneKeysRef = useRef<Set<string>>(new Set());
+  const prevCheckKeyRef = useRef<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const tempBeaconTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -271,6 +273,8 @@ export function TutorialCoach({
     setPinnedExplain(null);
     lastLiveMsgRef.current = null;
     prevDoneKeysRef.current = new Set(snapshot.completedOnboardingSteps);
+    prevCheckKeyRef.current = null;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
     if (tempBeaconTimerRef.current) {
       window.clearTimeout(tempBeaconTimerRef.current);
       tempBeaconTimerRef.current = null;
@@ -356,7 +360,29 @@ export function TutorialCoach({
   const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
   const terms = isOnboarding && current && guidedHints && scaffoldLevel >= 1 ? getTermsForStep(current.checkKey, isPitco) : [];
 
-  // Pin every new live reading explanation so it never vanishes when probes clear or steps advance
+  // Reset tutorial scroll & clear stale LIVE READING TRANSLATOR when step advances
+  useEffect(() => {
+    const nextKey = current?.checkKey ?? (allDone ? '__ALL_DONE__' : null);
+    if (prevCheckKeyRef.current !== null && prevCheckKeyRef.current !== nextKey) {
+      if (bodyRef.current) bodyRef.current.scrollTop = 0;
+      setPinnedExplain((cur) => (cur?.title === 'LIVE READING TRANSLATOR' ? null : cur));
+      lastLiveMsgRef.current = null;
+    }
+    prevCheckKeyRef.current = nextKey;
+  }, [current?.checkKey, allDone]);
+
+  // Clear stale HERM-connected warning as soon as HERM wire detaches
+  const hermDetachedNow = snapshot.electrical.wires.W_HERM_COMPS?.status === 'detached';
+  useEffect(() => {
+    if (!hermDetachedNow) return;
+    setPinnedExplain((cur) =>
+      cur && cur.title === 'LIVE READING TRANSLATOR' && /HERM wire is still connected/i.test(cur.text)
+        ? null
+        : cur
+    );
+  }, [hermDetachedNow]);
+
+  // Pin every new live reading explanation so it never vanishes when probes clear on the same step
   useEffect(() => {
     if (!isOnboarding || !guidedHints || scaffoldLevel < 1) return;
     if (translatorMsg && translatorMsg !== lastLiveMsgRef.current) {
@@ -447,7 +473,7 @@ export function TutorialCoach({
       </div>
 
       {allDone ? (
-        <div class="tutorial-body">
+        <div class="tutorial-body" ref={bodyRef}>
           <div class="tutorial-what">{isLab ? 'Safe Mistake Lab Complete!' : 'All guided steps complete!'}</div>
           {pinnedExplain && (
             <div class="tutorial-translator" role="status">
@@ -494,7 +520,7 @@ export function TutorialCoach({
         </div>
       ) : (
         current && (
-          <div class="tutorial-body">
+          <div class="tutorial-body" ref={bodyRef}>
             {showHypothesis && hyp ? (
               <div class="hyp-box">
                 <div class="hyp-label">DIAGNOSTIC CHECK — THINK LIKE A TECH</div>

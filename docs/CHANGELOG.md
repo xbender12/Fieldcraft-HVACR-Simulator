@@ -2,6 +2,33 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.5] - 2026-12-26
+
+### Added
+- **Physical Non-Clipping Wire Physics, Always-Visible Dangling Spade Connectors & Outward Reconnecting Arcs (`verletCable.ts`, `carrierSplitAc.ts`, `sceneManager.ts`)**:
+  - Upgraded `VerletCable` with explicit `WIRE_COLLIDER_MARGIN = 0.004` (`wireRadius + 4 mm`) on cylinder/AABB colliders, exact zero-allocation `resolveSegmentMidpoint()` chord push-out (`2×` delta when one end pinned, full delta when both free), split chassis (3 pts) + bay pigtail (7 pts) sampling, `segLens` (connected/reconnecting) + `detachedSegLens` (realistic slack for unplugged leads), and `buildSpadeTipGeometry()` (~40-tri insulated female quick-connect `spadeTipMesh` visible whenever detached or reconnecting, merged into `seatedWiresMesh` at `+0 DC` when settled).
+  - Added `resolveConnectedRestPoints(colliders)` (8 PBD passes, constructor-guarded), upgraded dangling `step(dt, colliders)` (6 PBD passes, gravity `-3.2 * dt²`, subtle outward peel bias `0.00016`, bend stiffness `0.12`, clean sleep settling), and `0.34 s` lifted outward `reconnectAnim` arcs with continuous node + midpoint push-out around the dual-run capacitor and contactor.
+  - Added lower-left / lower-right rubber grommet AABB colliders (`wireGrommetLeftBox`, `wireGrommetRightBox`), seated upper-left/top grommet `pinAt` entries flush at `z = 0.316`, widened `resolveClosestWire()` radius to `0.044 m` for detached leads, called `c.setState('seated', 'end', true)` in `resetWorkspaceVisuals()`, and exposed `window.__SIM_DEBUG__.getBayWireAudit()`.
+- **Meter "Disconnect Leads" Controls (`App.tsx`, `SchematicModal.tsx`, `styles.css`)**:
+  - Added **`Disconnect Leads`** buttons (`data-testid="disconnect-leads-btn"` in the active `.bag-controls` dock when probes are attached, and `data-testid="mini-disconnect-leads-btn"` replacing `Clear Leads` inside `SchematicModal`) that immediately detach both red and black test leads without stowing the meter.
+- **Smooth 8-Direction Windows-Style Resizable Pinned Photo (`App.tsx`, `sceneManager.ts`, `styles.css`)**:
+  - Replaced fixed-width draggable pinned photo with `pinnedRect` (`280×204` desktop / `196×152` mobile, min `180×136`, max `min(820, w-16) × min(640, h-60)`), 8 invisible grab handles (`n/s/e/w/nw/ne/sw/se`, matching resize cursors, 1.6:1 aspect lock on corners, `setPointerCapture`), viewport clamping on resize/drag, crisp `object-fit: contain`, and `SceneManager.setUiOverlayInteracting()` isolating `OrbitControls` and 3D raycasting (`camDrift = 0`).
+
+### Fixed
+- **`OB-03` Photo-Pin Guidance, Premature Checklist, Stale Hints, Coach Overflow & Top Bar Overlap (`onboardingTickets.ts`, `fryerOnboardingTickets.ts`, `tutorialGuidance.ts`, `TutorialCoach.tsx`, `ServiceTabletModal.tsx`, `simEngine.ts`, `carrierSplitAc.ts`, `App.tsx`, `styles.css`)**:
+  - Added `Photos (N)` dock button (`data-testid="open-photos-btn"`) and updated `OB-03`/`FRY-02` copy + `ServiceTabletModal` `Photos` tab to clearly teach viewing & pinning `[P]` Before Photos (draggable & resizable).
+  - Fixed premature `cap_swapped` & `contactor_swapped` checklist completion so the final reconnect step requires `getMissingOrMiswiredNodesForPart(...).length === 0`.
+  - Cleared stale `LIVE READING TRANSLATOR` banners on step advance (preserving same-step persistence for `Test 13`), cleared `'HERM wire is still connected'` on `W_HERM_COMPS` detach, cleared `localToast` on step completion, and updated `DETACH_WIRE` toast when the last cap/contactor wire unplugs.
+  - Turned `.tutorial-coach` into a flex column with constrained `max-height: min(56vh, calc(100dvh - 156px))` and internally scrolling `.tutorial-body` (resetting `scrollTop = 0` on step change).
+  - Shortened both Top Fan panel labels and `.cam-rail` button to `Top Fan` with `white-space: nowrap; flex-shrink: 0;` and clamped `.hover-pill` `top >= 48px` (`0` cam-rail overlaps).
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **11/11** Vitest files, **102/102** tests PASS (expanded `verletCable.test.ts` & `tutorialGuidance.test.ts`).
+- `npm run build`: clean Vite production build (`dist/assets/index-DF4-xYdl.js`, `479.00 kB` gzipped JS, `13.15 kB` gzipped CSS, `248.12 kB` worker).
+- Targeted Playwright E2E (`Test 1, 13, 14, 15, 17, 23`): **6/6 PASS** (`0` console/page errors), verifying `v0.11.5`, `Disconnect Leads` (Mini-Meter & HUD), 8-way pinned photo resize (`camDrift < 0.01`), `getBayWireAudit()` (`totalViolations === 0`, all detached wires & spade tips visible), `Top Fan` / `Gauges` / `Comp` zero overlap, and `TutorialCoach` clearance below top bar.
+- Live Chromium `dist/` inspection (`4` screenshots): Dangling spades & HUD **`39 DC`** (`violations: 0`, `minCap: +0.0087..+0.0268 m`, `overlaps: 0`, `coachTop: 43 >= railBottom: 33`), Mid-reconnect arc **`42 DC`** (`reconnecting: 1`, `violations: 0`), Resized pinned photo **`39 DC`** (`280×204 → 447×279`, `camDrift: 0`), Mobile `390×844` **`28 DC`** (`overflow: false`), **`0` GLB fallbacks**, **`0` console errors**, **`0` page errors**.
+
 ## [0.11.4] - 2026-12-26
 
 ### Removed

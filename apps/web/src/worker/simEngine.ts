@@ -2035,10 +2035,18 @@ function createSimEngineImpl(
         fromNodeId: end === 'from' ? null : (existing.fromNodeId ?? spec.fromDefault),
         toNodeId: end === 'to' ? null : (existing.toNodeId ?? spec.toDefault)
       };
+      const capWiresLeft = countWiresOnNodes(state, CAP_NODES);
+      const conWiresLeft = countWiresOnNodes(state, CONTACTOR_NODES);
       if (cmd.hold === false) {
         state.heldWireId = null;
         state.heldWireEnd = null;
-        pushMsg(state, `Unplugged ${spec.label} (dangling free).`);
+        if (touchesCap && capWiresLeft === 0) {
+          pushMsg(state, 'All capacitor wires unplugged — remove strap screw (5/16" Driver) to pull the capacitor.');
+        } else if (!touchesCap && curNode && CONTACTOR_NODES.has(curNode) && conWiresLeft === 0) {
+          pushMsg(state, 'All contactor wires unplugged — remove the 2 mounting screws (5/16" Driver) to pull the contactor.');
+        } else {
+          pushMsg(state, `Unplugged ${spec.label} (dangling free).`);
+        }
       } else {
         state.heldWireId = cmd.wireId;
         state.heldWireEnd = end;

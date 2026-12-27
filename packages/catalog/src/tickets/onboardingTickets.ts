@@ -173,7 +173,7 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
       },
       {
         id: 'snap_photo',
-        instruction: 'Snap a Before Wiring Photo before pulling any wires — you can pin it from Tablet → Photos to check wire landings!',
+        instruction: 'Snap a Before Wiring Photo before pulling any wires — view it via Photos (N) or Tablet [T] → Photos → Pin Reference (drag & resize like a window).',
         actionHint: 'Click "Photo [P]" on the bottom bar (or press [P])',
         why: 'Taking a quick phone photo before disconnecting wires prevents costly HERM/FAN or L1/T1 mix-ups when rewiring a contactor or dual capacitor.',
         checkKey: 'wiring_photo_snapped'
@@ -201,14 +201,14 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
       },
       {
         id: 'swap_cap',
-        instruction: 'Swap the weak 45/5 µF dual-run capacitor using your [P] Before Photo: unplug C/HERM/FAN wires & strap screw, pull old cap to the salvage mat, grab a new cap beside your bag, drag or click it into the green Ghost Socket, then fasten & reconnect wires.',
-        actionHint: '1. Click glowing cap terminals to unplug → 2. Driver [1] strap screw → 3. Pull old cap → 4. Tablet [T] → Van Parts → Grab New 45/5 µF Cap → 5. Drag/click into green socket → 6. Strap & reconnect',
+        instruction: 'Swap the weak 45/5 µF dual-run capacitor: unplug C/HERM/FAN wires & strap screw, pull old cap to salvage mat, grab new cap beside bag, drag/click into green Ghost Socket, then open Photos (N) → Pin Reference (drag/resize) to reconnect wires accurately.',
+        actionHint: '1. Unplug glowing cap terminals → 2. Driver [1] strap screw → 3. Pull old cap → 4. Tablet [T] → Van Parts → Grab New Cap → 5. Drag/click into green socket → 6. Fasten & reconnect using pinned [P] photo',
         why: 'Always unplug wires and unbolt the strap before pulling a dual capacitor so you don’t bend spades or tear insulation, and match your photo when landing C, HERM (45 µF), and FAN (5 µF).',
         checkKey: 'cap_swapped'
       },
       {
         id: 'swap_contactor',
-        instruction: 'Swap the pitted Eaton C25 contactor: unplug all line/load & coil wires and 2 mount screws, pull old contactor to the salvage mat, grab a new C25 contactor beside your bag, drag or click it into the green Ghost Socket, then fasten & reconnect wires.',
+        instruction: 'Swap the pitted Eaton C25 contactor: unplug all line/load & coil wires and 2 mount screws, pull old contactor to salvage mat, grab new C25 contactor beside bag, drag/click into green Ghost Socket, then fasten & reconnect using your pinned [P] photo (Photos (N) → Pin Reference).',
         actionHint: '1. Unplug glowing contactor terminals → 2. Driver [1] 2 mount screws → 3. Pull old contactor → 4. Tablet [T] → Van Parts → Grab New C25 Contactor → 5. Drag/click into green socket → 6. Fasten & reconnect',
         why: 'Replacing a weak capacitor without fixing a pitted contactor leaves low voltage hitting the compressor — causing overheating and a repeat breakdown callback.',
         checkKey: 'contactor_swapped'

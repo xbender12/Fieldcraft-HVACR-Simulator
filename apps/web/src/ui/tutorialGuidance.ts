@@ -454,13 +454,14 @@ export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroS
       const unbolted = (cp?.mountingScrewsRemoved.length ?? 0) > 0;
       const pulled = Boolean(cp && cp.mountedState !== 'original');
       const installed = cp?.mountedState === 'new_installed';
+      const missingCapNodes = installed ? getMissingOrMiswiredNodesForPart('cap_dual', snap) : [];
       return [
         { label: 'Unplug C, HERM & FAN wires off old cap', done: pulled || (installed ? detached === 0 : detached === CAP_SWAP_WIRES.length) },
         { label: 'Remove capacitor strap screw (5/16" Driver)', done: pulled || (installed ? !unbolted : unbolted) },
         { label: 'Pull old cap to salvage mat beside bag', done: pulled },
         { label: 'Order new 45/5 µF cap (Tablet [T] → Van Parts)', done: Boolean(cp?.stagedNew || installed) },
         { label: 'Drag or click new cap into green Ghost Socket', done: installed },
-        { label: 'Fasten strap screw & reconnect C/HERM/FAN wires', done: installed && !unbolted && detached === 0 }
+        { label: 'Fasten strap screw & reconnect C/HERM/FAN wires', done: installed && !unbolted && detached === 0 && missingCapNodes.length === 0 }
       ];
     }
     case 'contactor_swapped': {
@@ -469,13 +470,14 @@ export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroS
       const mountOut = cp?.mountingScrewsRemoved.length ?? 0;
       const pulled = Boolean(cp && cp.mountedState !== 'original');
       const installed = cp?.mountedState === 'new_installed';
+      const missingConNodes = installed ? getMissingOrMiswiredNodesForPart('contactor', snap) : [];
       return [
         { label: 'Unplug L1/L2/T1/T2 & Coil wires off old contactor', done: pulled || (installed ? detached === 0 : detached === CONTACTOR_SWAP_WIRES.length) },
         { label: 'Remove 2 contactor mount screws (5/16" Driver)', done: pulled || (installed ? mountOut === 0 : mountOut >= 2) },
         { label: 'Pull old contactor to salvage mat beside bag', done: pulled },
         { label: 'Order new C25 contactor (Tablet [T] → Van Parts)', done: Boolean(cp?.stagedNew || installed) },
         { label: 'Drag or click new contactor into green Ghost Socket', done: installed },
-        { label: 'Fasten 2 mount screws & reconnect all wires', done: installed && mountOut === 0 && detached === 0 }
+        { label: 'Fasten 2 mount screws & reconnect all wires', done: installed && mountOut === 0 && detached === 0 && missingConNodes.length === 0 }
       ];
     }
     case 'core_replaced':
@@ -805,7 +807,7 @@ function resolveCarrierPartSwapGuidance(
         beaconKey: missingNodes[0],
         batchTargetIds: missingNodes,
         batchMicroLabel: `Reconnect ${meta.short} wires (${missingNodes.length} left)`,
-        substepCallout: `Reconnect matching wires onto ${missingNodes.map(shortNodeLabel).join(', ')} (check your [P] Before Photo!)`,
+        substepCallout: `Reconnect matching wires onto ${missingNodes.map(shortNodeLabel).join(', ')} — open Photos (N) or Tablet [T] → Photos → Pin Reference (draggable & resizable)!`,
         requiredDockTool: null
       };
     }

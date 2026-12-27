@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+  buildSpadeTipGeometry,
   resolvePointAgainstWireColliders,
+  resolveSegmentMidpoint,
   VerletCable,
+  WIRE_COLLIDER_MARGIN,
   type WireCollider
 } from './verletCable.js';
 
@@ -55,10 +58,17 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
   it('pushes points cleanly outside capacitor cylinder, contactor AABB, fuse holder, and bay bounds', () => {
     const r = 0.0044;
 
-    // Inside dual-run capacitor canister -> pushed radially outward past radius + r + 0.002
+    // Inside dual-run capacitor canister -> pushed radially outward past radius + r + 4mm safety margin
     const pCap = new THREE.Vector3(0.285, 0.460, 0.340);
     expect(resolvePointAgainstWireColliders(pCap, r, [CAP_CYL], new THREE.Vector3(-0.7, 0, 0.7))).toBe(true);
-    expect(Math.hypot(pCap.x - 0.285, pCap.z - 0.340)).toBeGreaterThanOrEqual(0.0365 + r + 0.0019);
+    expect(Math.hypot(pCap.x - 0.285, pCap.z - 0.340)).toBeGreaterThanOrEqual(0.0365 + r + WIRE_COLLIDER_MARGIN - 1e-4);
+
+    // Segment midpoint slicing straight through capacitor cylinder is pushed out cleanly
+    const segA = new THREE.Vector3(0.230, 0.460, 0.340);
+    const segB = new THREE.Vector3(0.340, 0.460, 0.340);
+    expect(resolveSegmentMidpoint(segA, segB, false, false, r, [CAP_CYL], new THREE.Vector3(0, 0, 1))).toBe(true);
+    const mid = segA.clone().add(segB).multiplyScalar(0.5);
+    expect(Math.hypot(mid.x - 0.285, mid.z - 0.340)).toBeGreaterThanOrEqual(0.0365 + r + WIRE_COLLIDER_MARGIN - 1e-4);
 
     // Inside contactor body -> pushed cleanly out front (+Z) or side
     const pCon = new THREE.Vector3(0.170, 0.450, 0.360);
@@ -163,25 +173,88 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
       }
       const pts = cable.getWorldPoints();
       const tip = pts[pts.length - 1];
-      // Free tip must have dropped downward under gravity
+      // Free tip & visible female spade connector must have dropped downward under gravity
       expect(tip[1], `${s.id} free tip should drop downward`).toBeLessThan(s.startY - 0.02);
+      expect(cable.spadeTipMesh.visible, `${s.id} detached spade tip must stay visible`).toBe(true);
+      const spadePos = new THREE.Vector3();
+      cable.getSpadeTipWorldPos(spadePos);
+      expect(spadePos.distanceTo(new THREE.Vector3(tip[0], tip[1], tip[2]))).toBeLessThan(0.002);
 
       // Anchor point stays pinned at start
       expect(pts[0][0]).toBeCloseTo(s.pts[0].x, 3);
       expect(pts[0][1]).toBeCloseTo(s.pts[0].y, 3);
 
-      // No point inside the electrical bay may penetrate the capacitor cylinder or backplate
-      for (const [x, y, z] of pts) {
+      // No point OR segment midpoint inside the electrical bay may penetrate the capacitor cylinder or backplate
+      const allSamples = [...pts, ...cable.getBaySegmentMidpoints()];
+      for (const [x, y, z] of allSamples) {
         if (z > 0.305 && y >= 0.396 - s.r && y <= 0.520 + s.r && x >= 0.20) {
           const dist = Math.hypot(x - 0.285, z - 0.340);
-          expect(dist, `${s.id} node (${x},${y},${z}) penetrated cap cylinder`).toBeGreaterThanOrEqual(0.0365 + s.r - 0.001);
+          expect(dist, `${s.id} sample (${x},${y},${z}) penetrated cap cylinder`).toBeGreaterThanOrEqual(0.0365 + s.r - 0.001);
         }
         if (s.id === 'W_T1_CAPC') {
-          expect(z, `${s.id} node behind bay backplate`).toBeGreaterThanOrEqual(0.315 + s.r - 0.001);
+          expect(z, `${s.id} sample behind bay backplate`).toBeGreaterThanOrEqual(0.315 + s.r - 0.001);
         }
       }
 
       cable.dispose();
     }
+  });
+
+  it('builds a valid spade tip geometry, routes connected wires clear, and arcs smoothly around capacitor when reconnecting', () => {
+    const spadeGeo = buildSpadeTipGeometry(0.0044);
+    expect(spadeGeo.getAttribute('position').count).toBeGreaterThan(20);
+    spadeGeo.dispose();
+
+    // Intentionally clip middle waypoint right through the capacitor cylinder
+    const cable = new VerletCable(
+      'W_HERM_COMPS',
+      [
+        new THREE.Vector3(-0.02, 0.38, 0.18),
+        new THREE.Vector3(0.095, 0.54, 0.308),
+        new THREE.Vector3(0.285, 0.460, 0.340),
+        new THREE.Vector3(0.269, 0.527, 0.332)
+      ],
+      'YL',
+      0.0044,
+      {
+        pinAnchorWorldPos: new THREE.Vector3(0.095, 0.54, 0.308),
+        outwardDir: new THREE.Vector3(-0.74, 0, 0.67),
+        colliders: COLLIDERS
+      }
+    );
+
+    // Connected rest points must already be pushed clear of the capacitor body
+    for (const [x, y, z] of cable.getWorldPoints()) {
+      if (z > 0.305 && y >= 0.405 && y <= 0.505 && x >= 0.21) {
+        expect(Math.hypot(x - 0.285, z - 0.340)).toBeGreaterThanOrEqual(0.0365 + 0.0044 - 0.001);
+      }
+    }
+
+    // Detach and settle
+    cable.setState('detached', 'end');
+    for (let i = 0; i < 45; i++) cable.step(0.016, COLLIDERS);
+    expect(cable.spadeTipMesh.visible).toBe(true);
+
+    // Reconnect triggers lifted outward arc with zero mid-flight penetration
+    cable.setState('seated', 'end');
+    expect(cable.isReconnecting()).toBe(true);
+    let maxMidArcZ = 0;
+    for (let i = 0; i < 30; i++) {
+      cable.step(0.016, COLLIDERS);
+      const pts = cable.getWorldPoints();
+      const tip = pts[pts.length - 1];
+      if (tip[2] > maxMidArcZ) maxMidArcZ = tip[2];
+      if (cable.isReconnecting()) {
+        for (const [x, y, z] of [...pts, ...cable.getBaySegmentMidpoints()]) {
+          if (z > 0.305 && y >= 0.405 && y <= 0.505 && x >= 0.21) {
+            expect(Math.hypot(x - 0.285, z - 0.340), `frame ${i} penetrated cap`).toBeGreaterThanOrEqual(0.0365 + 0.0044 - 0.001);
+          }
+        }
+      }
+    }
+    expect(cable.isReconnecting()).toBe(false);
+    expect(cable.spadeTipMesh.visible).toBe(false);
+    expect(maxMidArcZ).toBeGreaterThan(0.36);
+    cable.dispose();
   });
 });

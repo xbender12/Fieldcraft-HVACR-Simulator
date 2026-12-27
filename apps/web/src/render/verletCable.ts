@@ -32,7 +32,14 @@ export function getWireHex(color: WireColor, colorblindMode: boolean): string {
   return colorblindMode ? WIRE_COLORS_OKABE_ITO[color] : WIRE_COLORS_FIELD[color];
 }
 
+/** Explicit physical clearance added around solid colliders (wireRadius + 4 mm). */
+export const WIRE_COLLIDER_MARGIN = 0.004;
+
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const _midTmp = new THREE.Vector3();
+const _midOrig = new THREE.Vector3();
+const _tanTmp = new THREE.Vector3();
+const _arcTmp = new THREE.Vector3();
 
 export type WireCollider =
   | { kind: 'cylinder'; id: string; cx: number; cz: number; radius: number; minY: number; maxY: number }
@@ -44,31 +51,58 @@ export interface VerletCableOptions {
   pinAnchorWorldPos?: THREE.Vector3;
   /** Outward peel direction away from the terminal boss when detached (defaults to +Z). */
   outwardDir?: THREE.Vector3;
+  /** Insulated female quick-connect boot color (hex). */
+  bootColor?: number;
+  /** Optional initial solid colliders to push connected rest points clear immediately. */
+  colliders?: readonly WireCollider[];
+}
+
+/** Build a compact, crisp insulated female quick-connect spade connector (~40 tris). */
+export function buildSpadeTipGeometry(wireRadius: number): THREE.BufferGeometry {
+  const r = Math.max(0.0034, wireRadius * 1.45);
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.0001, -0.009),
+    new THREE.Vector2(r * 0.72, -0.009),
+    new THREE.Vector2(r * 0.78, -0.005),
+    new THREE.Vector2(r * 1.18, -0.004),
+    new THREE.Vector2(r * 1.24, 0.006),
+    new THREE.Vector2(r * 1.38, 0.011),
+    new THREE.Vector2(0.0001, 0.011)
+  ];
+  const geo = new THREE.LatheGeometry(profile, 6);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /**
- * Pure collision resolver keeping Verlet wire nodes & loose spade tips outside solid
- * cabinet walls, capacitor canisters, contactors, and fuse holders.
+ * Pure collision resolver keeping Verlet wire nodes, segment midpoints & loose spade tips
+ * outside solid cabinet walls, capacitor canisters, contactors, grommets, and fuse holders.
+ * Enforces `wireRadius + 4 mm` safety margin on cylinder/AABB colliders.
  * Zero allocations — mutates `pt` in place.
  */
 export function resolvePointAgainstWireColliders(
   pt: THREE.Vector3,
   wireRadius: number,
   colliders: readonly WireCollider[],
-  preferredDir?: THREE.Vector3
+  preferredDir?: THREE.Vector3,
+  ignoreIds?: ReadonlySet<string>
 ): boolean {
   let moved = false;
   const r = Math.max(0.001, wireRadius);
+  const pad = r + WIRE_COLLIDER_MARGIN;
+  const boundsPad = r + 0.002;
 
   for (let i = 0; i < colliders.length; i++) {
     const col = colliders[i];
+    if (ignoreIds && ignoreIds.has(col.id)) continue;
+
     if (col.kind === 'bounds') {
-      const minX = col.minX + r;
-      const maxX = col.maxX - r;
-      const minY = col.minY + r;
-      const maxY = col.maxY - r;
-      const minZ = col.minZ + r;
-      const maxZ = col.maxZ - r;
+      const minX = col.minX + boundsPad;
+      const maxX = col.maxX - boundsPad;
+      const minY = col.minY + boundsPad;
+      const maxY = col.maxY - boundsPad;
+      const minZ = col.minZ + boundsPad;
+      const maxZ = col.maxZ - boundsPad;
       if (pt.x < minX) { pt.x = minX; moved = true; }
       else if (pt.x > maxX) { pt.x = maxX; moved = true; }
       if (pt.y < minY) { pt.y = minY; moved = true; }
@@ -76,11 +110,11 @@ export function resolvePointAgainstWireColliders(
       if (pt.z < minZ) { pt.z = minZ; moved = true; }
       else if (pt.z > maxZ) { pt.z = maxZ; moved = true; }
     } else if (col.kind === 'cylinder') {
-      if (pt.y >= col.minY - r && pt.y <= col.maxY + r) {
+      if (pt.y >= col.minY - pad && pt.y <= col.maxY + pad) {
         const dx = pt.x - col.cx;
         const dz = pt.z - col.cz;
         const distSq = dx * dx + dz * dz;
-        const minR = col.radius + r + 0.002;
+        const minR = col.radius + pad;
         if (distSq < minR * minR) {
           let nx = 0;
           let nz = 1;
@@ -99,12 +133,12 @@ export function resolvePointAgainstWireColliders(
         }
       }
     } else {
-      const minX = col.minX - r;
-      const maxX = col.maxX + r;
-      const minY = col.minY - r;
-      const maxY = col.maxY + r;
-      const minZ = col.minZ - r;
-      const maxZ = col.maxZ + r;
+      const minX = col.minX - pad;
+      const maxX = col.maxX + pad;
+      const minY = col.minY - pad;
+      const maxY = col.maxY + pad;
+      const minZ = col.minZ - pad;
+      const maxZ = col.maxZ + pad;
       if (
         pt.x > minX && pt.x < maxX &&
         pt.y > minY && pt.y < maxY &&
@@ -138,9 +172,54 @@ export function resolvePointAgainstWireColliders(
 }
 
 /**
- * Multi-waypoint Verlet elastic wire/harness builder using CatmullRomCurve3 + 6-segment TubeGeometry.
- * - Supports arbitrary waypoint routing around chassis corners and through rubber grommets.
- * - Aligns heat-shrink ferrule ID collars strictly along the wire tangent vector.
+ * Push out the midpoint of segment (a, b) so chords cannot slice across cylinders or AABBs.
+ * Zero allocations.
+ */
+export function resolveSegmentMidpoint(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  aPinned: boolean,
+  bPinned: boolean,
+  wireRadius: number,
+  colliders: readonly WireCollider[],
+  preferredDir?: THREE.Vector3,
+  ignoreIds?: ReadonlySet<string>
+): boolean {
+  if (aPinned && bPinned) return false;
+  _midOrig.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
+  _midTmp.copy(_midOrig);
+  const moved = resolvePointAgainstWireColliders(_midTmp, wireRadius, colliders, preferredDir, ignoreIds);
+  if (!moved) return false;
+  const dx = _midTmp.x - _midOrig.x;
+  const dy = _midTmp.y - _midOrig.y;
+  const dz = _midTmp.z - _midOrig.z;
+  if (!aPinned && !bPinned) {
+    a.x += dx; a.y += dy; a.z += dz;
+    b.x += dx; b.y += dy; b.z += dz;
+  } else if (!aPinned) {
+    a.x += dx * 2; a.y += dy * 2; a.z += dz * 2;
+  } else {
+    b.x += dx * 2; b.y += dy * 2; b.z += dz * 2;
+  }
+  return true;
+}
+
+function defaultBootColor(wireColor: WireColor): number {
+  switch (wireColor) {
+    case 'BL': return 0x2563eb;
+    case 'RD':
+    case 'BR':
+    case 'OR': return 0xdc2626;
+    default: return 0xeab308;
+  }
+}
+
+/**
+ * Multi-waypoint Verlet / PBD elastic wire builder using CatmullRomCurve3 + 6-segment TubeGeometry.
+ * - Connected routes stay pushed outside solid bay colliders (`wireRadius + 4 mm`).
+ * - Detached wires keep an insulated female quick-connect `spadeTipMesh` visibly dangling in open space.
+ * - Reconnecting wires lift and arc smoothly *around* solid components every frame with node + midpoint push-out.
+ * - Sleeps cleanly when settled so idle wires incur zero per-frame simulation or draw-call overhead.
  */
 export class VerletCable {
   public readonly group = new THREE.Group();
@@ -148,6 +227,11 @@ export class VerletCable {
   public readonly material: THREE.MeshStandardMaterial;
   public readonly ferruleMesh: THREE.Mesh;
   public readonly ferruleQuat = new THREE.Quaternion();
+  public readonly spadeTipMesh: THREE.Mesh;
+  public readonly spadeTipMat: THREE.MeshStandardMaterial;
+  public readonly spadeTipPos = new THREE.Vector3();
+  public readonly spadeTipQuat = new THREE.Quaternion();
+  public readonly bootColor: number;
   public readonly wireId: string;
   public readonly wireColor: WireColor;
   public readonly radius: number;
@@ -155,11 +239,12 @@ export class VerletCable {
   private points: THREE.Vector3[];
   private prevPoints: THREE.Vector3[];
   private restPoints: THREE.Vector3[];
+  private segLens: number[];
+  private detachedSegLens: number[];
   private springOffsets: THREE.Vector3[];
   private springVels: THREE.Vector3[];
   private _tmpPts: THREE.Vector3[];
   private jiggling = false;
-  private restLen: number;
   private startAnchor: THREE.Vector3;
   private endAnchor: THREE.Vector3;
   private readonly origStartAnchor: THREE.Vector3;
@@ -174,6 +259,17 @@ export class VerletCable {
   private hasCustomEndpoints = false;
   private readonly grommetPinIndex: number;
   private readonly outwardDir: THREE.Vector3;
+  private readonly _ignoreSetScratch = new Set<string>();
+  private readonly _midSamples: Array<[number, number, number]> = [];
+
+  // Reconnecting outward arc state (zero allocations during animation)
+  private reconnectActive = false;
+  private reconnectElapsed = 0;
+  private readonly reconnectDuration = 0.34;
+  private reconnectSide: 'start' | 'end' = 'end';
+  private readonly reconnectStartTip = new THREE.Vector3();
+  private readonly reconnectTargetTip = new THREE.Vector3();
+  private readonly reconnectFromPts: THREE.Vector3[];
 
   constructor(
     wireId: string,
@@ -185,6 +281,7 @@ export class VerletCable {
     this.wireId = wireId;
     this.wireColor = wireColor;
     this.radius = radius;
+    this.bootColor = opts?.bootColor ?? defaultBootColor(wireColor);
     this.outwardDir = opts?.outwardDir
       ? opts.outwardDir.clone().normalize()
       : new THREE.Vector3(0, 0, 1);
@@ -198,35 +295,66 @@ export class VerletCable {
     this.origStartAnchor = this.startAnchor.clone();
     this.origEndAnchor = this.endAnchor.clone();
 
-    const curve = new THREE.CatmullRomCurve3(safePts);
-    const sampleCount = Math.max(7, Math.min(10, safePts.length + 4));
-    this.points = curve.getPoints(sampleCount - 1);
-    this.prevPoints = this.points.map((p) => p.clone());
-    this.restPoints = this.points.map((p) => p.clone());
-    this.origRestPoints = this.restPoints.map((p) => p.clone());
-    this.springOffsets = this.points.map(() => new THREE.Vector3());
-    this.springVels = this.points.map(() => new THREE.Vector3());
-    this._tmpPts = this.points.map((p) => p.clone());
-
+    // Split sampling when a grommet pin sits mid-route: 3 pts chassis + 7 pts dense bay pigtail
+    let sampled: THREE.Vector3[];
     let pinIdx = 0;
-    if (opts?.pinAnchorWorldPos) {
+    if (opts?.pinAnchorWorldPos && safePts.length >= 3) {
+      let bestWp = 0;
       let bestDistSq = Infinity;
-      const maxPin = Math.max(0, this.restPoints.length - 3);
-      for (let i = 0; i <= maxPin; i++) {
-        const dSq = this.restPoints[i].distanceToSquared(opts.pinAnchorWorldPos);
+      for (let i = 0; i < safePts.length - 1; i++) {
+        const dSq = safePts[i].distanceToSquared(opts.pinAnchorWorldPos);
         if (dSq < bestDistSq) {
           bestDistSq = dSq;
-          pinIdx = i;
+          bestWp = i;
+        }
+      }
+      if (bestWp > 0 && bestWp < safePts.length - 1) {
+        const preCurve = new THREE.CatmullRomCurve3(safePts.slice(0, bestWp + 1));
+        const postCurve = new THREE.CatmullRomCurve3(safePts.slice(bestWp));
+        const prePts = preCurve.getPoints(2); // 3 pts
+        const postPts = postCurve.getPoints(6); // 7 pts (skip duplicate pin)
+        sampled = [...prePts, ...postPts.slice(1)];
+        pinIdx = prePts.length - 1;
+      } else {
+        const curve = new THREE.CatmullRomCurve3(safePts);
+        sampled = curve.getPoints(Math.max(7, Math.min(10, safePts.length + 4)) - 1);
+        pinIdx = 0;
+      }
+    } else {
+      const curve = new THREE.CatmullRomCurve3(safePts);
+      sampled = curve.getPoints(Math.max(7, Math.min(10, safePts.length + 4)) - 1);
+      if (opts?.pinAnchorWorldPos) {
+        let bestDistSq = Infinity;
+        const maxPin = Math.max(0, sampled.length - 3);
+        for (let i = 0; i <= maxPin; i++) {
+          const dSq = sampled[i].distanceToSquared(opts.pinAnchorWorldPos);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            pinIdx = i;
+          }
         }
       }
     }
-    this.grommetPinIndex = pinIdx;
 
-    let totalLen = 0;
-    for (let i = 0; i < this.points.length - 1; i++) {
-      totalLen += this.points[i].distanceTo(this.points[i + 1]);
+    this.grommetPinIndex = pinIdx;
+    this.points = sampled.map((p) => p.clone());
+    this.prevPoints = sampled.map((p) => p.clone());
+    this.restPoints = sampled.map((p) => p.clone());
+    this.origRestPoints = sampled.map((p) => p.clone());
+    this.springOffsets = sampled.map(() => new THREE.Vector3());
+    this.springVels = sampled.map(() => new THREE.Vector3());
+    this._tmpPts = sampled.map((p) => p.clone());
+    this.reconnectFromPts = sampled.map((p) => p.clone());
+    this.segLens = new Array(Math.max(0, sampled.length - 1)).fill(0.02);
+    this.detachedSegLens = new Array(Math.max(0, sampled.length - 1)).fill(0.02);
+    this.recomputeSegLens();
+
+    if (opts?.colliders && opts.colliders.length > 0) {
+      this.resolveConnectedRestPoints(opts.colliders);
+      for (let i = 0; i < this.restPoints.length; i++) {
+        this.origRestPoints[i].copy(this.restPoints[i]);
+      }
     }
-    this.restLen = Math.max(0.008, totalLen / Math.max(1, this.points.length - 1));
 
     this.material = new THREE.MeshStandardMaterial({
       color: new THREE.Color(WIRE_COLORS_FIELD[wireColor]),
@@ -234,6 +362,7 @@ export class VerletCable {
       metalness: 0.06
     });
 
+    const curve = new THREE.CatmullRomCurve3(this.restPoints);
     const tubularSegs = Math.max(14, safePts.length * 4);
     const geo = new THREE.TubeGeometry(curve, tubularSegs, radius, 6, false);
     this.mesh = new THREE.Mesh(geo, this.material);
@@ -246,6 +375,62 @@ export class VerletCable {
     this.ferruleMesh = new THREE.Mesh(ferruleGeo, ferruleMat);
     this.alignFerrule(curve);
     this.group.add(this.ferruleMesh);
+
+    // Insulated female quick-connect spade tip (visible whenever dangling or reconnecting)
+    const spadeGeo = buildSpadeTipGeometry(radius);
+    this.spadeTipMat = new THREE.MeshStandardMaterial({
+      color: this.bootColor,
+      roughness: 0.44,
+      metalness: 0.14
+    });
+    this.spadeTipMesh = new THREE.Mesh(spadeGeo, this.spadeTipMat);
+    this.spadeTipMesh.visible = false;
+    this.spadeTipMesh.userData = {
+      kind: 'wire',
+      wireId,
+      label: `${wireId} Spade Connector (Click to reconnect)`
+    };
+    this.syncSpadeTip(curve);
+    this.group.add(this.spadeTipMesh);
+  }
+
+  private recomputeSegLens(): void {
+    const n = this.restPoints.length;
+    this.segLens.length = Math.max(0, n - 1);
+    this.detachedSegLens.length = Math.max(0, n - 1);
+    for (let i = 0; i < n - 1; i++) {
+      const len = Math.max(0.004, this.restPoints[i].distanceTo(this.restPoints[i + 1]));
+      this.segLens[i] = len;
+      this.detachedSegLens[i] = i >= this.grommetPinIndex ? Math.max(len, 0.018) : len;
+    }
+  }
+
+  private buildIgnoreSetForAnchor(
+    anchor: THREE.Vector3,
+    colliders: readonly WireCollider[],
+    out: Set<string>
+  ): void {
+    out.clear();
+    const nearTol = 0.016;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (c.kind === 'bounds') continue;
+      if (c.kind === 'cylinder') {
+        if (
+          anchor.y >= c.minY - nearTol &&
+          anchor.y <= c.maxY + nearTol &&
+          Math.hypot(anchor.x - c.cx, anchor.z - c.cz) <= c.radius + nearTol
+        ) {
+          out.add(c.id);
+        }
+      } else if (
+        anchor.x >= c.minX - nearTol && anchor.x <= c.maxX + nearTol &&
+        anchor.y >= c.minY - nearTol && anchor.y <= c.maxY + nearTol &&
+        anchor.z >= c.minZ - nearTol && anchor.z <= c.maxZ + nearTol
+      ) {
+        out.add(c.id);
+      }
+    }
   }
 
   private alignFerrule(curve: THREE.CatmullRomCurve3): void {
@@ -259,11 +444,92 @@ export class VerletCable {
     }
   }
 
+  private syncSpadeTip(curve: THREE.CatmullRomCurve3): void {
+    const activeSide = this.reconnectActive ? this.reconnectSide : this.detachedSide;
+    const t = activeSide === 'start' ? 0 : 1;
+    const pts = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
+    const tip = activeSide === 'start' ? pts[0] : pts[pts.length - 1];
+    this.spadeTipPos.copy(tip);
+    curve.getTangent(t, _tanTmp);
+    if (activeSide === 'start') _tanTmp.negate();
+    if (_tanTmp.lengthSq() < 1e-6) _tanTmp.set(0, -1, 0.25).normalize();
+    else _tanTmp.normalize();
+    this.spadeTipQuat.setFromUnitVectors(UP_AXIS, _tanTmp);
+    this.spadeTipMesh.position.copy(this.spadeTipPos);
+    this.spadeTipMesh.quaternion.copy(this.spadeTipQuat);
+    this.spadeTipMesh.visible = this.detachedEnd || this.reconnectActive;
+  }
+
   public setColorblindMode(cb: boolean): void {
     this.material.color.set(getWireHex(this.wireColor, cb));
   }
 
-  public setState(status: 'seated' | 'partial' | 'detached', detachedSide: 'start' | 'end' = 'end'): void {
+  public resolveConnectedRestPoints(colliders: readonly WireCollider[]): void {
+    if (!colliders || colliders.length === 0) return;
+    const n = this.restPoints.length;
+    if (n < 3) return;
+    const startSim = this.grommetPinIndex + 1;
+    const endSim = n - 2;
+    if (startSim > endSim) return;
+
+    this.buildIgnoreSetForAnchor(this.endAnchor, colliders, this._ignoreSetScratch);
+    const ignoreEnd = this._ignoreSetScratch;
+
+    // 8 PBD iterations keeping chassis run untouched and bay run clear of every solid collider
+    for (let iter = 0; iter < 8; iter++) {
+      for (let i = startSim; i <= endSim; i++) {
+        const pt = this.restPoints[i];
+        // Gentle Laplacian smoothness so curves stay neat
+        const prev = this.restPoints[i - 1];
+        const next = this.restPoints[i + 1];
+        pt.x += ((prev.x + next.x) * 0.5 - pt.x) * 0.14;
+        pt.y += ((prev.y + next.y) * 0.5 - pt.y) * 0.14;
+        pt.z += ((prev.z + next.z) * 0.5 - pt.z) * 0.14;
+
+        // Ignore colliders only within 16 mm of seated terminal landing
+        const nearEnd = pt.distanceToSquared(this.endAnchor) <= 0.016 * 0.016;
+        resolvePointAgainstWireColliders(
+          pt,
+          this.radius,
+          colliders,
+          this.outwardDir,
+          nearEnd ? ignoreEnd : undefined
+        );
+      }
+      for (let i = startSim - 1; i < n - 1; i++) {
+        const a = this.restPoints[i];
+        const b = this.restPoints[i + 1];
+        const nearEnd = b.distanceToSquared(this.endAnchor) <= 0.016 * 0.016;
+        resolveSegmentMidpoint(
+          a,
+          b,
+          i <= this.grommetPinIndex,
+          i + 1 >= n - 1,
+          this.radius,
+          colliders,
+          this.outwardDir,
+          nearEnd ? ignoreEnd : undefined
+        );
+      }
+      this.restPoints[0].copy(this.startAnchor);
+      this.restPoints[n - 1].copy(this.endAnchor);
+    }
+
+    this.recomputeSegLens();
+    if (!this.detachedEnd && !this.reconnectActive) {
+      for (let i = 0; i < n; i++) {
+        this.points[i].copy(this.restPoints[i]);
+        this.prevPoints[i].copy(this.restPoints[i]);
+      }
+      if (this.mesh) this.rebuildGeometry();
+    }
+  }
+
+  public setState(
+    status: 'seated' | 'partial' | 'detached',
+    detachedSide: 'start' | 'end' = 'end',
+    skipReconnectAnim = false
+  ): void {
     const nextDetached = status === 'detached';
     const nextPartial = status === 'partial';
     if (
@@ -273,12 +539,17 @@ export class VerletCable {
     ) {
       return;
     }
+    const wasDetached = this.detachedEnd;
+    const prevSide = this.detachedSide;
+
     this.detachedEnd = nextDetached;
     this.detachedSide = detachedSide;
     this.detachedSettled = false;
     this.detachedAgeSec = 0;
     this.partialOffset = nextPartial;
+
     if (nextDetached) {
+      this.reconnectActive = false;
       this.jiggling = false;
       const n = this.points.length;
       for (let i = 0; i < n; i++) {
@@ -290,9 +561,9 @@ export class VerletCable {
         const span = Math.max(1, n - 1 - pin);
         for (let i = pin + 1; i < n; i++) {
           const t = (i - pin) / span;
-          this.points[i].x += this.outwardDir.x * 0.022 * t;
-          this.points[i].y += (0.008 + this.outwardDir.y * 0.012) * t;
-          this.points[i].z += this.outwardDir.z * 0.022 * t;
+          this.points[i].x += this.outwardDir.x * 0.028 * t;
+          this.points[i].y += (0.006 + this.outwardDir.y * 0.010) * t;
+          this.points[i].z += this.outwardDir.z * 0.028 * t;
           this.prevPoints[i].copy(this.points[i]);
         }
       } else {
@@ -300,25 +571,64 @@ export class VerletCable {
         const span = Math.max(1, pin);
         for (let i = 0; i < pin; i++) {
           const t = (pin - i) / span;
-          this.points[i].x += this.outwardDir.x * 0.022 * t;
-          this.points[i].y += (0.008 + this.outwardDir.y * 0.012) * t;
-          this.points[i].z += this.outwardDir.z * 0.022 * t;
+          this.points[i].x += this.outwardDir.x * 0.028 * t;
+          this.points[i].y += (0.006 + this.outwardDir.y * 0.010) * t;
+          this.points[i].z += this.outwardDir.z * 0.028 * t;
           this.prevPoints[i].copy(this.points[i]);
         }
       }
+    } else if (wasDetached && !skipReconnectAnim) {
+      // Smooth lifted outward reconnecting arc around solid components
+      this.reconnectActive = true;
+      this.reconnectElapsed = 0;
+      this.reconnectSide = prevSide;
+      this.jiggling = false;
+      const n = this.points.length;
+      for (let i = 0; i < n; i++) {
+        this.reconnectFromPts[i].copy(this.points[i]);
+      }
+      if (prevSide === 'start') {
+        this.reconnectStartTip.copy(this.points[0]);
+        this.reconnectTargetTip.copy(this.startAnchor);
+      } else {
+        this.reconnectStartTip.copy(this.points[n - 1]);
+        this.reconnectTargetTip.copy(this.endAnchor);
+      }
     } else {
+      this.reconnectActive = false;
       this.impulse(0.018);
     }
     this.rebuildGeometry();
   }
 
   public getWorldPoints(): Array<[number, number, number]> {
-    const src = this.detachedEnd ? this.points : this.restPoints;
+    const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
     return src.map((p) => [
       Number(p.x.toFixed(4)),
       Number(p.y.toFixed(4)),
       Number(p.z.toFixed(4))
     ]);
+  }
+
+  /** Returns midpoints of bay-side segments for collision auditing (no extra allocs on callers if reused). */
+  public getBaySegmentMidpoints(): Array<[number, number, number]> {
+    const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
+    const startIdx = this.detachedSide === 'start' ? 0 : this.grommetPinIndex;
+    this._midSamples.length = 0;
+    for (let i = startIdx; i < src.length - 1; i++) {
+      const a = src[i];
+      const b = src[i + 1];
+      this._midSamples.push([
+        Number(((a.x + b.x) * 0.5).toFixed(4)),
+        Number(((a.y + b.y) * 0.5).toFixed(4)),
+        Number(((a.z + b.z) * 0.5).toFixed(4))
+      ]);
+    }
+    return this._midSamples;
+  }
+
+  public getSpadeTipWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.spadeTipPos);
   }
 
   public isDetached(): boolean {
@@ -327,6 +637,10 @@ export class VerletCable {
 
   public isDetachedMoving(): boolean {
     return this.detachedEnd && !this.detachedSettled;
+  }
+
+  public isReconnecting(): boolean {
+    return this.reconnectActive;
   }
 
   public isJiggling(): boolean {
@@ -347,13 +661,21 @@ export class VerletCable {
     if (held) {
       this.material.emissive.setHex(0x00e5ff);
       this.material.emissiveIntensity = 0.65;
+      this.spadeTipMat.emissive.setHex(0x00e5ff);
+      this.spadeTipMat.emissiveIntensity = 0.65;
     } else {
       this.material.emissive.setHex(0x000000);
       this.material.emissiveIntensity = 0;
+      this.spadeTipMat.emissive.setHex(0x000000);
+      this.spadeTipMat.emissiveIntensity = 0;
     }
   }
 
-  public setDynamicEndpoints(startPos: THREE.Vector3 | null, endPos: THREE.Vector3 | null): boolean {
+  public setDynamicEndpoints(
+    startPos: THREE.Vector3 | null,
+    endPos: THREE.Vector3 | null,
+    colliders?: readonly WireCollider[]
+  ): boolean {
     const targetStart = startPos ?? this.origStartAnchor;
     const targetEnd = endPos ?? this.origEndAnchor;
     const isDefault =
@@ -375,18 +697,23 @@ export class VerletCable {
       for (let i = 0; i < this.restPoints.length; i++) {
         this.restPoints[i].copy(this.origRestPoints[i]);
       }
+      this.recomputeSegLens();
     } else {
       const n = this.restPoints.length;
       for (let i = 0; i < n; i++) {
         const t = i / Math.max(1, n - 1);
         this.restPoints[i].lerpVectors(this.startAnchor, this.endAnchor, t);
-        // Gentle forward arc clear of backplate & neighboring parts
         const arch = Math.sin(t * Math.PI);
-        this.restPoints[i].z += arch * 0.048;
-        this.restPoints[i].y += arch * 0.018;
+        this.restPoints[i].z += arch * 0.056;
+        this.restPoints[i].y += arch * 0.022;
+      }
+      if (colliders && colliders.length > 0) {
+        this.resolveConnectedRestPoints(colliders);
+      } else {
+        this.recomputeSegLens();
       }
     }
-    if (!this.detachedEnd) {
+    if (!this.detachedEnd && !this.reconnectActive) {
       for (let i = 0; i < this.points.length; i++) {
         this.points[i].copy(this.restPoints[i]);
         this.prevPoints[i].copy(this.restPoints[i]);
@@ -397,7 +724,7 @@ export class VerletCable {
   }
 
   public impulse(strength = 0.016, dir?: THREE.Vector3): void {
-    if (this.detachedEnd) return;
+    if (this.detachedEnd || this.reconnectActive) return;
     const n = this.springVels.length;
     if (n < 3) return;
     const dx = dir ? dir.x : 0.65;
@@ -416,6 +743,8 @@ export class VerletCable {
 
   public resetSpring(): void {
     this.jiggling = false;
+    this.reconnectActive = false;
+    this.reconnectElapsed = 0;
     this.detachedSettled = false;
     this.detachedAgeSec = 0;
     for (let i = 0; i < this.springOffsets.length; i++) {
@@ -426,7 +755,7 @@ export class VerletCable {
   }
 
   public stepSpring(dt: number): boolean {
-    if (this.detachedEnd) {
+    if (this.detachedEnd || this.reconnectActive) {
       this.jiggling = false;
       return false;
     }
@@ -460,7 +789,7 @@ export class VerletCable {
   }
 
   public getDistanceSqToPoint(p: THREE.Vector3): number {
-    const pts = this.detachedEnd ? this.points : this.restPoints;
+    const pts = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
     let best = Infinity;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
@@ -476,12 +805,23 @@ export class VerletCable {
       const dSq = cx * cx + cy * cy + cz * cz;
       if (dSq < best) best = dSq;
     }
+    if (this.detachedEnd || this.reconnectActive) {
+      const tipDSq = this.spadeTipPos.distanceToSquared(p);
+      if (tipDSq < best) best = tipDSq;
+    }
     return best;
   }
 
   public step(dt: number, colliders?: readonly WireCollider[]): void {
+    if (this.reconnectActive) {
+      this.stepReconnect(dt, colliders);
+      return;
+    }
     if (!this.detachedEnd || this.detachedSettled) return;
-    const gravity = -2.6 * dt * dt;
+
+    const gravity = -3.2 * dt * dt;
+    const peelBias = 0.00016;
+    const bendK = 0.12;
     const n = this.points.length;
     const simFromStart = this.detachedSide === 'start';
     const pinIdx = simFromStart ? n - 1 : this.grommetPinIndex;
@@ -491,13 +831,13 @@ export class VerletCable {
     for (let i = startSim; i <= endSim; i++) {
       const cur = this.points[i];
       const prev = this.prevPoints[i];
-      const vx = (cur.x - prev.x) * 0.88;
-      const vy = (cur.y - prev.y) * 0.88;
-      const vz = (cur.z - prev.z) * 0.88;
+      const vx = (cur.x - prev.x) * 0.87;
+      const vy = (cur.y - prev.y) * 0.87;
+      const vz = (cur.z - prev.z) * 0.87;
       prev.copy(cur);
-      cur.x += vx;
+      cur.x += vx + this.outwardDir.x * peelBias;
       cur.y += vy + gravity;
-      cur.z += vz;
+      cur.z += vz + this.outwardDir.z * peelBias;
     }
 
     const applyPins = () => {
@@ -515,15 +855,27 @@ export class VerletCable {
     const segEnd = n - 2;
     applyPins();
 
-    for (let iter = 0; iter < 5; iter++) {
+    for (let iter = 0; iter < 6; iter++) {
+      // Smooth bend stiffness so dangling leads don't kink sharply
+      for (let i = startSim; i <= endSim; i++) {
+        if (i > 0 && i < n - 1) {
+          const prev = this.points[i - 1];
+          const next = this.points[i + 1];
+          const cur = this.points[i];
+          cur.x += ((prev.x + next.x) * 0.5 - cur.x) * bendK;
+          cur.y += ((prev.y + next.y) * 0.5 - cur.y) * bendK;
+          cur.z += ((prev.z + next.z) * 0.5 - cur.z) * bendK;
+        }
+      }
       for (let i = segStart; i <= segEnd; i++) {
         const a = this.points[i];
         const b = this.points[i + 1];
+        const targetLen = this.detachedSegLens[i] ?? this.segLens[i] ?? 0.02;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dy, dz) || 0.0001;
-        const diff = (dist - this.restLen) / dist;
+        const diff = (dist - targetLen) / dist;
         const aPinned = simFromStart ? i === pinIdx : i <= pinIdx;
         const bPinned = simFromStart ? i + 1 === pinIdx : i + 1 <= pinIdx;
         if (aPinned && !bPinned) {
@@ -547,6 +899,19 @@ export class VerletCable {
         for (let i = startSim; i <= endSim; i++) {
           resolvePointAgainstWireColliders(this.points[i], this.radius, colliders, this.outwardDir);
         }
+        for (let i = segStart; i <= segEnd; i++) {
+          const aPinned = simFromStart ? i === pinIdx : i <= pinIdx;
+          const bPinned = simFromStart ? i + 1 === pinIdx : i + 1 <= pinIdx;
+          resolveSegmentMidpoint(
+            this.points[i],
+            this.points[i + 1],
+            aPinned,
+            bPinned,
+            this.radius,
+            colliders,
+            this.outwardDir
+          );
+        }
       }
       applyPins();
     }
@@ -554,6 +919,19 @@ export class VerletCable {
     if (colliders && colliders.length > 0) {
       for (let i = startSim; i <= endSim; i++) {
         resolvePointAgainstWireColliders(this.points[i], this.radius, colliders, this.outwardDir);
+      }
+      for (let i = segStart; i <= segEnd; i++) {
+        const aPinned = simFromStart ? i === pinIdx : i <= pinIdx;
+        const bPinned = simFromStart ? i + 1 === pinIdx : i + 1 <= pinIdx;
+        resolveSegmentMidpoint(
+          this.points[i],
+          this.points[i + 1],
+          aPinned,
+          bPinned,
+          this.radius,
+          colliders,
+          this.outwardDir
+        );
       }
       applyPins();
     }
@@ -566,15 +944,139 @@ export class VerletCable {
       if (mv > maxMove) maxMove = mv;
     }
     this.detachedAgeSec += dt;
-    if ((this.detachedAgeSec >= 0.35 && maxMove < 0.0012) || this.detachedAgeSec >= 0.78) {
+    if ((this.detachedAgeSec >= 0.38 && maxMove < 0.0008) || this.detachedAgeSec >= 0.85) {
       this.detachedSettled = true;
     }
     this.rebuildGeometry();
   }
 
+  private stepReconnect(dt: number, colliders?: readonly WireCollider[]): void {
+    this.reconnectElapsed += dt;
+    const u = Math.min(1, this.reconnectElapsed / this.reconnectDuration);
+    const ease = u * u * (3 - 2 * u);
+    const arcLift = Math.sin(u * Math.PI);
+    const n = this.points.length;
+    const simFromStart = this.reconnectSide === 'start';
+    const pinIdx = simFromStart ? n - 1 : this.grommetPinIndex;
+    const startSim = simFromStart ? 1 : pinIdx + 1;
+    const endSim = simFromStart ? n - 2 : n - 2;
+
+    if (colliders && colliders.length > 0) {
+      this.buildIgnoreSetForAnchor(this.reconnectTargetTip, colliders, this._ignoreSetScratch);
+    } else {
+      this._ignoreSetScratch.clear();
+    }
+    const ignoreTarget = this._ignoreSetScratch;
+
+    // Lifted outward arc for the moving spade tip (never slices straight through capacitor/contactor)
+    _arcTmp.lerpVectors(this.reconnectStartTip, this.reconnectTargetTip, ease);
+    _arcTmp.x += this.outwardDir.x * 0.055 * arcLift;
+    _arcTmp.y += 0.032 * arcLift;
+    _arcTmp.z += Math.max(this.outwardDir.z, 0.35) * 0.055 * arcLift;
+
+    for (let i = 0; i < n; i++) {
+      this.points[i].lerpVectors(this.reconnectFromPts[i], this.restPoints[i], ease);
+      if ((simFromStart && i < pinIdx) || (!simFromStart && i > pinIdx)) {
+        const w = simFromStart ? (pinIdx - i) / Math.max(1, pinIdx) : (i - pinIdx) / Math.max(1, n - 1 - pinIdx);
+        this.points[i].x += this.outwardDir.x * 0.042 * arcLift * w;
+        this.points[i].y += 0.024 * arcLift * w;
+        this.points[i].z += Math.max(this.outwardDir.z, 0.35) * 0.042 * arcLift * w;
+      }
+    }
+
+    const applyArcPins = () => {
+      if (simFromStart) {
+        this.points[0].copy(_arcTmp);
+        this.points[n - 1].copy(this.endAnchor);
+      } else {
+        for (let i = 0; i <= pinIdx; i++) this.points[i].copy(this.restPoints[i]);
+        this.points[0].copy(this.startAnchor);
+        this.points[n - 1].copy(_arcTmp);
+      }
+    };
+
+    const segStart = simFromStart ? 0 : pinIdx;
+    const segEnd = n - 2;
+    applyArcPins();
+
+    if (colliders && colliders.length > 0) {
+      for (let iter = 0; iter < 5; iter++) {
+        for (let i = segStart; i <= segEnd; i++) {
+          const a = this.points[i];
+          const b = this.points[i + 1];
+          const targetLen = this.segLens[i] ?? 0.02;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const dist = Math.hypot(dx, dy, dz) || 0.0001;
+          const diff = (dist - targetLen) / dist;
+          const aPinned = simFromStart ? i === 0 || i === pinIdx : i <= pinIdx;
+          const bPinned = simFromStart ? i + 1 === pinIdx : i + 1 === n - 1;
+          if (aPinned && !bPinned) {
+            b.x -= dx * diff; b.y -= dy * diff; b.z -= dz * diff;
+          } else if (!aPinned && bPinned) {
+            a.x += dx * diff; a.y += dy * diff; a.z += dz * diff;
+          } else if (!aPinned && !bPinned) {
+            a.x += dx * diff * 0.5; a.y += dy * diff * 0.5; a.z += dz * diff * 0.5;
+            b.x -= dx * diff * 0.5; b.y -= dy * diff * 0.5; b.z -= dz * diff * 0.5;
+          }
+        }
+        for (let i = startSim; i <= endSim; i++) {
+          const nearEnd = this.points[i].distanceToSquared(this.reconnectTargetTip) <= 0.016 * 0.016;
+          resolvePointAgainstWireColliders(
+            this.points[i],
+            this.radius,
+            colliders,
+            this.outwardDir,
+            nearEnd ? ignoreTarget : undefined
+          );
+        }
+        for (let i = segStart; i <= segEnd; i++) {
+          const aPinned = simFromStart ? i === 0 || i === pinIdx : i <= pinIdx;
+          const bPinned = simFromStart ? i + 1 === pinIdx : i + 1 === n - 1;
+          const nearEnd =
+            this.points[i].distanceToSquared(this.reconnectTargetTip) <= 0.016 * 0.016 ||
+            this.points[i + 1].distanceToSquared(this.reconnectTargetTip) <= 0.016 * 0.016;
+          resolveSegmentMidpoint(
+            this.points[i],
+            this.points[i + 1],
+            aPinned,
+            bPinned,
+            this.radius,
+            colliders,
+            this.outwardDir,
+            nearEnd ? ignoreTarget : undefined
+          );
+        }
+        applyArcPins();
+      }
+      // Keep the moving tip itself clear during the middle of the arc
+      if (u < 0.88) {
+        resolvePointAgainstWireColliders(
+          simFromStart ? this.points[0] : this.points[n - 1],
+          this.radius,
+          colliders,
+          this.outwardDir
+        );
+      }
+    }
+
+    if (u >= 1) {
+      this.reconnectActive = false;
+      this.reconnectElapsed = 0;
+      for (let i = 0; i < n; i++) {
+        this.points[i].copy(this.restPoints[i]);
+        this.prevPoints[i].copy(this.restPoints[i]);
+      }
+      this.impulse(0.014);
+    }
+    this.rebuildGeometry();
+  }
+
   private rebuildGeometry(): void {
+    if (!this.mesh) return;
     const pts = this._tmpPts;
-    if (this.detachedEnd) {
+    if (this.detachedEnd || this.reconnectActive) {
       for (let i = 0; i < this.points.length; i++) pts[i].copy(this.points[i]);
     } else {
       for (let i = 0; i < this.restPoints.length; i++) {
@@ -583,7 +1085,6 @@ export class VerletCable {
       pts[0].copy(this.startAnchor);
       pts[pts.length - 1].copy(this.endAnchor);
       if (this.partialOffset) {
-        // Visibly proud loose spade indicator
         pts[pts.length - 1].z += 0.014;
       }
     }
@@ -592,6 +1093,7 @@ export class VerletCable {
     this.mesh.geometry = new THREE.TubeGeometry(curve, Math.max(14, pts.length * 3), this.radius, 6, false);
     oldGeo.dispose();
     this.alignFerrule(curve);
+    this.syncSpadeTip(curve);
   }
 
   public dispose(): void {
@@ -599,5 +1101,7 @@ export class VerletCable {
     this.material.dispose();
     this.ferruleMesh.geometry.dispose();
     (this.ferruleMesh.material as THREE.Material).dispose();
+    this.spadeTipMesh.geometry.dispose();
+    this.spadeTipMat.dispose();
   }
 }

@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 Discharge/Wire Physics & Pitco SG14 E2E Suite', () => {
+test.describe('FieldCraft 3D v0.11.5 — Vertical Slice, Wire Physics, Disconnect Leads, Resizable Photo & OB-03 Fixes', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.4 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.4');
+    // Assert v0.11.5 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.5');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.4');
+    expect(appVersion).toBe('0.11.5');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -1953,13 +1953,25 @@ test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 
     await expect(page.locator('.mini-meter-lcd')).toBeVisible();
     await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 60);
     await expect(page.locator('.sch-explain-banner')).toBeVisible();
-    await page.locator('.mini-lead-toggle-row').getByRole('button', { name: 'Clear Leads', exact: true }).click();
+    await page.locator('.mini-lead-toggle-row').getByRole('button', { name: 'Disconnect Leads', exact: true }).click();
     await page.waitForTimeout(3200);
     await expect(page.locator('.sch-explain-banner')).toBeVisible();
     await page.locator('.sch-explain-banner .explain-dismiss-btn').click();
     await expect(page.locator('.sch-explain-banner')).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(page.locator('.schematic-modal-box')).toBeHidden();
+
+    // v0.11.5: HUD Disconnect Leads button appears when leads attached and detaches without stowing meter
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'DISC_LINE_L1', blackNode: 'DISC_LINE_L2' }, 40);
+    await expect(page.getByTestId('disconnect-leads-btn')).toBeVisible();
+    await page.getByTestId('disconnect-leads-btn').click();
+    await page.waitForFunction(() => {
+      const m = window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.meterReading;
+      return m && m.redNode === null && m.blackNode === null;
+    });
+    await expect(page.getByTestId('disconnect-leads-btn')).toBeHidden();
+    const meterStillOut = await page.evaluate(() => window.__SIM_DEBUG__?.getToolDeployState?.()?.meterDeployed ?? false);
+    expect(meterStillOut).toBe(true);
 
     // 2. OB-02 persistent Hypothesis Check feedback (> 3.2s) + manual Got It / Next ->
     await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));
@@ -2063,6 +2075,7 @@ test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 
 
     await page.keyboard.press('p');
     await page.waitForTimeout(250);
+    await expect(page.getByTestId('open-photos-btn')).toBeVisible();
     await page.keyboard.press('t');
     await expect(page.locator('.tablet-shell')).toBeVisible();
     await page.locator('.tablet-tabs button', { hasText: 'Photos' }).click();
@@ -2070,6 +2083,24 @@ test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 
     await page.locator('.photo-thumb-card button', { hasText: 'Pin Reference' }).click();
     await expect(page.locator('.pinned-photo-card')).toBeVisible();
     await page.keyboard.press('Escape');
+
+    // v0.11.5: 8-direction Windows-style resize works smoothly without moving/spinning the 3D camera
+    const camPosBefore = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getCameraPos?: () => number[] })?.getCameraPos?.() ?? [0, 0, 0]);
+    const camTargetBefore = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
+    const boxBefore = await page.locator('.pinned-photo-card').boundingBox();
+    const swHandle = await page.locator('.pinned-resize-handle.dir-sw').boundingBox();
+    expect(boxBefore && swHandle).toBeTruthy();
+    await page.mouse.move(swHandle!.x + swHandle!.width / 2, swHandle!.y + swHandle!.height / 2);
+    await page.mouse.down({ button: 'left' });
+    await page.mouse.move(swHandle!.x - 110, swHandle!.y + 70, { steps: 6 });
+    await page.mouse.up({ button: 'left' });
+    await page.waitForTimeout(100);
+    const boxAfter = await page.locator('.pinned-photo-card').boundingBox();
+    const camPosAfter = await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getCameraPos?: () => number[] })?.getCameraPos?.() ?? [0, 0, 0]);
+    const camTargetAfter = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0]);
+    expect(boxAfter!.width).toBeGreaterThan(boxBefore!.width + 40);
+    expect(Math.hypot(camPosAfter[0] - camPosBefore[0], camPosAfter[1] - camPosBefore[1], camPosAfter[2] - camPosBefore[2])).toBeLessThan(0.01);
+    expect(Math.hypot(camTargetAfter[0] - camTargetBefore[0], camTargetAfter[1] - camTargetBefore[1], camTargetAfter[2] - camTargetBefore[2])).toBeLessThan(0.01);
 
     // 2. Smart Schematic Mini-Meter Toggle (meter is still stowed -> shows Pull Out Meter [2])
     await page.keyboard.press('l');
@@ -2178,7 +2209,7 @@ test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.4');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.5');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -4225,7 +4256,53 @@ test.describe('FieldCraft 3D v0.11.4 — Vertical Slice, Standard Camera, OB-03 
     await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_1' }, 10);
     await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_2' }, 10);
     await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'contactor' }, 20);
-    await waitFrames(6);
+    await waitFrames(8);
+
+    // v0.11.5: Verify detached wires + insulated spade tips stay visibly dangling with 0 solid-collider violations
+    const wireAudit = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getBayWireAudit?: () => {
+          detachedCount: number;
+          totalViolations: number;
+          wires: Array<{ wireId: string; status: string; meshVisible: boolean; spadeVisible: boolean }>;
+        };
+      })?.getBayWireAudit?.() ?? null
+    );
+    expect(wireAudit).not.toBeNull();
+    expect(wireAudit!.detachedCount).toBeGreaterThanOrEqual(4);
+    expect(wireAudit!.totalViolations).toBe(0);
+    for (const w of wireAudit!.wires.filter((x) => x.status === 'detached')) {
+      expect(w.meshVisible, `${w.wireId} must remain visible while detached`).toBe(true);
+      expect(w.spadeVisible, `${w.wireId} female spade tip must remain visible while detached`).toBe(true);
+    }
+
+    // v0.11.5: Verify cam-rail Top Fan / Gauges / Comp never overlap and TutorialCoach sits cleanly below cam-rail
+    const hudCheck = await page.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll('.cam-rail button')).map((b) => ({
+        text: (b.textContent || '').trim(),
+        r: b.getBoundingClientRect()
+      }));
+      let overlaps = 0;
+      for (let i = 0; i < btns.length; i++) {
+        for (let j = i + 1; j < btns.length; j++) {
+          const a = btns[i].r;
+          const b = btns[j].r;
+          if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) {
+            overlaps++;
+          }
+        }
+      }
+      const rail = document.querySelector('.hud-top-stack')?.getBoundingClientRect();
+      const coach = document.querySelector('.tutorial-coach')?.getBoundingClientRect();
+      return {
+        hasTopFan: btns.some((x) => x.text === 'Top Fan'),
+        overlaps,
+        coachClearBelowRail: !rail || !coach ? true : coach.top >= rail.bottom - 1
+      };
+    });
+    expect(hudCheck.hasTopFan).toBe(true);
+    expect(hudCheck.overlaps).toBe(0);
+    expect(hudCheck.coachClearBelowRail).toBe(true);
     const conBoxPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_contactor') ?? null);
     const conGhostPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('contactor_ghost_socket') ?? null);
     expect(conBoxPt?.visible && conGhostPt?.visible).toBe(true);

@@ -13,9 +13,24 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.4';
+export const APP_VERSION = '0.11.5';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.5',
+    date: '2026-12-26',
+    badge: 'WIRE PHYSICS & UX POLISH',
+    title: 'Physical Non-Clipping Wires, Disconnect Leads, Resizable Photos & OB-03 Fixes',
+    summary:
+      'Keeps unplugged control-bay wires and insulated female spade connectors visibly dangling with multi-iteration segment-midpoint PBD collision (`wireRadius + 4 mm`) and outward reconnecting arcs, adds a one-click Disconnect Leads button on both meters, upgrades pinned wiring photos to smooth 8-direction Windows-style resizable frames, and fixes OB-03 tutorial checklist/HUD bugs.',
+    highlights: [
+      { tag: '3D', text: 'Upgraded VerletCable with explicit +4 mm collider safety margin, lower grommet AABBs, segment-midpoint push-out on connected/dangling/reconnecting wires, split chassis+bay sampling, and always-visible dangling insulated female quick-connect spade tips merged into the 1-DC wire batch when settled.' },
+      { tag: '3D', text: 'Added smooth 0.34 s lifted outward reconnecting arcs around the capacitor and contactor with continuous PBD node + midpoint push-out so wires never slice straight through solid components.' },
+      { tag: 'NEW', text: 'Added Disconnect Leads buttons directly on the Schematic Mini-Meter (replacing Clear Leads) and the active bottom meter dock whenever test leads are attached — detaching both probes without stowing the meter.' },
+      { tag: 'NEW', text: 'Upgraded pinned wiring photos to smooth 8-direction Windows-style resizable frames (edges + aspect-locked corners, min/max & viewport bounds, crisp object-fit: contain, full OrbitControls/raycast input isolation while dragging or resizing).' },
+      { tag: 'FIX', text: 'Fixed OB-03 premature checklist completion when new parts have missing/miswired leads, added explicit Photos (N) dock button & Pin Reference instructions, cleared stale LIVE READING TRANSLATOR / wire toast hints on step advance, turned TutorialCoach into a flex column with internal scroll (zero top clipping), and shortened Top Fan camera labels to eliminate header overlap.' }
+    ]
+  },
   {
     version: '0.11.4',
     date: '2026-12-26',

@@ -118,7 +118,7 @@ export const FRYER_ONBOARDING_TICKETS: JobTicket[] = [
       },
       {
         id: 'fry2_photo',
-        instruction: 'Snap a Before Wiring Photo before disturbing any spades or leads in the control bay.',
+        instruction: 'Snap a Before Wiring Photo before disturbing any spades or leads in the control bay — view & pin it anytime via Photos (N) or Tablet [T] → Photos → Pin Reference.',
         actionHint: 'Click "Photo [P]" on the bottom bar (or press [P])',
         why: 'Commercial fryers pack multiple identical yellow/blue leads side by side behind the front bezel — a quick photo prevents miswiring callbacks.',
         checkKey: 'wiring_photo_snapped'

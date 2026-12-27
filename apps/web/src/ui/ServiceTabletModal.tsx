@@ -719,7 +719,7 @@ export function ServiceTabletModal({
                     <div>
                       <h4 style={{ margin: 0 }}>Session Wiring Camera</h4>
                       <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
-                        Stored in memory for this job only — clears automatically when starting a new ticket.
+                        Stored in memory for this job only. Click any photo → <b>Pin Reference</b> to keep it floating while rewiring (drag title bar to move, drag edges/corners to resize).
                       </div>
                     </div>
                     <button class="primary" onClick={onSnapPhoto}>

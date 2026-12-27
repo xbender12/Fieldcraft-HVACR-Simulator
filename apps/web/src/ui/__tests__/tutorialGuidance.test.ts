@@ -402,7 +402,22 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
         }
       }
     };
-    expect(getActiveObjective(capStep6, 'red')?.microLabel).toContain('Reconnect 45/5 µF cap wires');
+    const c6Obj = getActiveObjective(capStep6, 'red');
+    expect(c6Obj?.microLabel).toContain('Reconnect 45/5 µF cap wires');
+    expect(c6Obj?.substepCallout).toContain('Photos (N)');
+
+    // Miswired cap (HERM swapped onto FAN, zero detached) must NOT mark final checklist item done
+    const miswiredWires = { ...capStep6.electrical.wires };
+    miswiredWires.W_HERM_COMPS = { ...miswiredWires.W_HERM_COMPS, status: 'seated', toNodeId: 'CAP_FAN' };
+    miswiredWires.W_FAN_FANS = { ...miswiredWires.W_FAN_FANS, status: 'seated', toNodeId: 'CAP_HERM' };
+    const capMiswired: SimSnapshot = {
+      ...capStep6,
+      electrical: { ...capStep6.electrical, wires: miswiredWires }
+    };
+    const misObj = getActiveObjective(capMiswired, 'red');
+    const lastCapItem = misObj?.microSteps[misObj.microSteps.length - 1];
+    expect(lastCapItem?.label).toContain('Fasten strap screw');
+    expect(lastCapItem?.done).toBe(false);
 
     // 6. Contactor step resolves wires -> mount screws -> old contactor -> new box -> ghost socket
     const conStep1: SimSnapshot = {

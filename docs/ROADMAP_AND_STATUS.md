@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.4`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.11.5`) from what is **planned next**.
+
+## Implemented & Verified (`v0.11.5` — Physical Non-Clipping Wires, Disconnect Leads, Resizable Photos & OB-03 Fixes)
+
+- [x] **Physical Wires, Disconnect Leads, 8-Way Resizable Photo & `OB-03` HUD Polish (`v0.11.5`)**: Upgraded `VerletCable` with `+4 mm` collider safety margin, lower grommet AABBs, upper grommet `pinAt.z = 0.316`, exact zero-allocation `resolveSegmentMidpoint()` chord push-out, always-visible dangling insulated female quick-connect `spadeTipMesh` (batched into `seatedWiresMesh` at `+0 DC` when settled), `resolveConnectedRestPoints()`, `0.34 s` lifted outward reconnecting arcs, and `window.__SIM_DEBUG__.getBayWireAudit()`. Added **`Disconnect Leads`** buttons on both the Mini-Meter (`SchematicModal`) and active meter dock. Upgraded pinned `[P]` photos to smooth 8-direction Windows-style resizable frames (`object-fit: contain`, `setUiOverlayInteracting()` input isolation, `camDrift = 0`). Added `Photos (N)` dock button, fixed premature `cap_swapped`/`contactor_swapped` checklist completion, cleared stale `LIVE READING TRANSLATOR` / wire toasts on step advance, converted `.tutorial-coach` to flex column with scrolling `.tutorial-body`, and shortened `Top Fan` labels (`0` cam-rail overlaps). Verified: **6/6 typecheck, 102/102 Vitest, 6/6 targeted Playwright E2E (`Test 1, 13, 14, 15, 17, 23`), and 4 Chromium screenshots (`28–42 DC`, `0` violations, `0` fallbacks, `0/0` errors, mobile `overflow: false`)**.
 
 ## Implemented & Verified (`v0.11.4` — Standard Camera Controls, Cap Wire Pulling/Draping & Mandatory OB-03 Discharge)
 

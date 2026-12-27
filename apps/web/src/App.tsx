@@ -109,11 +109,18 @@ export function App() {
   sessionPhotosRef.current = sessionPhotos;
   const [pinnedPhotoId, setPinnedPhotoId] = useState<string | null>(null);
   const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
-  const [pinnedPos, setPinnedPos] = useState<{ x: number; y: number }>(() => {
+  const [pinnedRect, setPinnedRect] = useState<{ x: number; y: number; width: number; height: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    return { x: Math.max(12, w - 266), y: w <= 720 ? 124 : 98 };
+    const width = w <= 720 ? 196 : 280;
+    const height = w <= 720 ? 152 : 204;
+    return { x: Math.max(8, w - width - 16), y: w <= 720 ? 124 : 98, width, height };
   });
-  const pinnedDragRef = useRef<{ active: boolean; ox: number; oy: number }>({ active: false, ox: 0, oy: 0 });
+  const pinnedInteractionRef = useRef<{
+    mode: 'move' | 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
+    startX: number;
+    startY: number;
+    startRect: { x: number; y: number; width: number; height: number };
+  } | null>(null);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [activeShockOverlay, setActiveShockOverlay] = useState<{ key: string; strike: SafetyStrikeEvent } | null>(null);
   const shockTimerRef = useRef<number | null>(null);
@@ -383,6 +390,14 @@ export function App() {
     flashToast('All tools stowed cleanly back into your tool bag.');
   };
 
+  const handleDisconnectLeads = () => {
+    tapProbeTargetRef.current = 'red';
+    probeStateRef.current = { red: null, black: null, dirtyUntilMs: 0 };
+    send({ type: 'SET_METER_PROBES', redNode: null, blackNode: null });
+    setTapProbeTarget('red');
+    flashToast('Meter leads disconnected (meter stays ready).');
+  };
+
   const handleSnapPhoto = () => {
     const dataUrl = sceneRef.current?.captureViewportSnapshot();
     if (!dataUrl) {
@@ -403,7 +418,7 @@ export function App() {
       valves: 'Service Valves',
       gauges: 'Manifold Gauges',
       compressor: 'Compressor',
-      top_fan: 'Top Fan / Shroud'
+      top_fan: 'Top Fan'
     };
     const photo: SessionPhoto = {
       id: `ph-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -413,7 +428,141 @@ export function App() {
     };
     setSessionPhotos((prev) => [photo, ...prev].slice(0, 12));
     send({ type: 'MARK_PHOTO_TAKEN' });
-    flashToast('Photo saved → Tablet [T] → Photos');
+    flashToast('Photo saved — open Photos button (or Tablet [T] → Photos) to view & pin!');
+  };
+
+  const clampPinnedRect = (r: { x: number; y: number; width: number; height: number }) => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const maxW = Math.min(820, Math.max(180, vw - 16));
+    const maxH = Math.min(640, Math.max(136, vh - 60));
+    const width = Math.max(180, Math.min(maxW, r.width));
+    const height = Math.max(136, Math.min(maxH, r.height));
+    const x = Math.max(6, Math.min(Math.max(6, vw - width - 6), r.x));
+    const y = Math.max(46, Math.min(Math.max(46, vh - 48), r.y));
+    return { x, y, width, height };
+  };
+
+  useEffect(() => {
+    const onResize = () => setPinnedRect((cur) => clampPinnedRect(cur));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!pinnedPhotoId) {
+      pinnedInteractionRef.current = null;
+      sceneRef.current?.setUiOverlayInteracting(false);
+    }
+  }, [pinnedPhotoId]);
+
+  // Clear stale local toast whenever a tutorial step finishes so old instructions don't linger
+  const completedStepCount = snapshot?.completedOnboardingSteps.length ?? 0;
+  useEffect(() => {
+    setLocalToast(null);
+  }, [completedStepCount]);
+
+  const startPinnedInteraction = (
+    mode: 'move' | 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se',
+    ev: PointerEvent
+  ) => {
+    if (mode === 'move' && (ev.target as HTMLElement).tagName === 'BUTTON') return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    pinnedInteractionRef.current = {
+      mode,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      startRect: { ...pinnedRect }
+    };
+    sceneRef.current?.setUiOverlayInteracting(true);
+    (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+  };
+
+  const movePinnedInteraction = (ev: PointerEvent) => {
+    const inter = pinnedInteractionRef.current;
+    if (!inter) return;
+    ev.stopPropagation();
+    const dx = ev.clientX - inter.startX;
+    const dy = ev.clientY - inter.startY;
+    const sr = inter.startRect;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const minW = 180;
+    const minH = 136;
+    const maxW = Math.min(820, Math.max(minW, vw - 16));
+    const maxH = Math.min(640, Math.max(minH, vh - 60));
+    const aspect = 1.6;
+
+    if (inter.mode === 'move') {
+      setPinnedRect(clampPinnedRect({ x: sr.x + dx, y: sr.y + dy, width: sr.width, height: sr.height }));
+      return;
+    }
+
+    let { x, y, width, height } = sr;
+    const fromLeft = inter.mode.includes('w');
+    const fromRight = inter.mode.includes('e');
+    const fromTop = inter.mode.includes('n');
+    const fromBottom = inter.mode.includes('s');
+
+    if (fromRight) width = sr.width + dx;
+    if (fromLeft) {
+      width = sr.width - dx;
+      x = sr.x + dx;
+    }
+    if (fromBottom) height = sr.height + dy;
+    if (fromTop) {
+      height = sr.height - dy;
+      y = sr.y + dy;
+    }
+
+    const isCorner = (fromLeft || fromRight) && (fromTop || fromBottom);
+    if (isCorner) {
+      // Preserve crisp 16:10 photo aspect ratio on corner drags
+      const driveByWidth = Math.abs(dx) >= Math.abs(dy);
+      if (driveByWidth) {
+        const cw = Math.max(minW, Math.min(maxW, width));
+        const ch = Math.max(minH, Math.min(maxH, cw / aspect));
+        width = ch * aspect;
+        height = ch;
+      } else {
+        const ch = Math.max(minH, Math.min(maxH, height));
+        const cw = Math.max(minW, Math.min(maxW, ch * aspect));
+        width = cw;
+        height = cw / aspect;
+      }
+      if (fromLeft) x = sr.x + (sr.width - width);
+      if (fromTop) y = sr.y + (sr.height - height);
+    } else {
+      if (width < minW) {
+        if (fromLeft) x = sr.x + (sr.width - minW);
+        width = minW;
+      } else if (width > maxW) {
+        if (fromLeft) x = sr.x + (sr.width - maxW);
+        width = maxW;
+      }
+      if (height < minH) {
+        if (fromTop) y = sr.y + (sr.height - minH);
+        height = minH;
+      } else if (height > maxH) {
+        if (fromTop) y = sr.y + (sr.height - maxH);
+        height = maxH;
+      }
+    }
+
+    setPinnedRect(clampPinnedRect({ x, y, width, height }));
+  };
+
+  const endPinnedInteraction = (ev: PointerEvent) => {
+    if (!pinnedInteractionRef.current) return;
+    ev.stopPropagation();
+    pinnedInteractionRef.current = null;
+    sceneRef.current?.setUiOverlayInteracting(false);
+    try {
+      (ev.currentTarget as HTMLElement).releasePointerCapture(ev.pointerId);
+    } catch {
+      // Ignore if capture already released
+    }
   };
 
   const clearSessionPhotosAndSafety = () => {
@@ -1646,7 +1795,7 @@ export function App() {
                         <button class={highlightProj.offScreenPreset === 'valves' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('valves')}>Valves</button>
                         <button class={highlightProj.offScreenPreset === 'gauges' ? 'cam-btn-pulse' : ''} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
                         <button class={highlightProj.offScreenPreset === 'compressor' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('compressor')}>Comp</button>
-                        <button class={highlightProj.offScreenPreset === 'top_fan' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('top_fan')}>Fan</button>
+                        <button class={highlightProj.offScreenPreset === 'top_fan' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('top_fan')}>Top Fan</button>
                       </>
                     )}
                   </div>
@@ -1868,6 +2017,20 @@ export function App() {
                       >
                         Photo [P]
                       </button>
+                      {sessionPhotos.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="open-photos-btn"
+                          onClick={() => {
+                            setShowSchematic(false);
+                            setTabletInitialTab('photos');
+                            setShowTablet(true);
+                          }}
+                          title="Open saved wiring reference photos to view or pin"
+                        >
+                          Photos ({sessionPhotos.length})
+                        </button>
+                      )}
                       {meterActive && (
                         <button
                           class={tapProbeTarget === 'red' ? 'danger' : 'active'}
@@ -1875,6 +2038,17 @@ export function App() {
                           title="Which 3D probe moves when you tap a terminal"
                         >
                           Tap: {tapProbeTarget === 'red' ? 'RED' : 'BLK'}
+                        </button>
+                      )}
+                      {meterActive && (snapshot.electrical.meterReading.redNode || snapshot.electrical.meterReading.blackNode) && (
+                        <button
+                          type="button"
+                          class="disconnect-leads-btn"
+                          data-testid="disconnect-leads-btn"
+                          onClick={handleDisconnectLeads}
+                          title="Detach both red and black test leads without stowing your meter"
+                        >
+                          Disconnect Leads
                         </button>
                       )}
                       {(isPitco ? Boolean(snapshot.fryer?.doorOpen) : snapshot.workspace.elecPanelRemoved) && (
@@ -1933,7 +2107,7 @@ export function App() {
 
       {/* HOVER TOOLTIP */}
       {screen === 'play' && hoverInfo && (
-        <div class="hover-pill" style={{ left: `${hoverInfo.x}px`, top: `${hoverInfo.y}px` }}>
+        <div class="hover-pill" style={{ left: `${hoverInfo.x}px`, top: `${Math.max(48, hoverInfo.y)}px` }}>
           {formatGuidedHoverTooltip(hoverInfo, tapProbeTarget, settings.guidedHints, snapshot?.workspace.heldWireId)}
         </div>
       )}
@@ -1974,47 +2148,63 @@ export function App() {
       {/* CAMERA SHUTTER FLASH */}
       {shutterFlash && <div class="camera-shutter-flash" aria-hidden="true" />}
 
-      {/* PINNED DRAGGABLE COLLAPSIBLE WIRING REFERENCE PHOTO */}
+      {/* PINNED DRAGGABLE & 8-WAY RESIZABLE WIRING REFERENCE PHOTO */}
       {screen === 'play' && pinnedPhotoId && !showSettings && !snapshot?.safetyGameOver && (() => {
         const ph = sessionPhotos.find((p) => p.id === pinnedPhotoId);
         if (!ph) return null;
         return (
           <div
             class={`pinned-photo-card ${pinnedCollapsed ? 'collapsed' : ''}`}
-            style={{ left: `${pinnedPos.x}px`, top: `${pinnedPos.y}px` }}
+            data-testid="pinned-photo-card"
+            style={
+              pinnedCollapsed
+                ? { left: `${pinnedRect.x}px`, top: `${pinnedRect.y}px`, width: `${Math.max(180, Math.min(pinnedRect.width, 320))}px` }
+                : {
+                    left: `${pinnedRect.x}px`,
+                    top: `${pinnedRect.y}px`,
+                    width: `${Math.round(pinnedRect.width)}px`,
+                    height: `${Math.round(pinnedRect.height)}px`
+                  }
+            }
           >
-            <div
-              class="pinned-photo-head"
-              onPointerDown={(ev) => {
-                if ((ev.target as HTMLElement).tagName === 'BUTTON') return;
-                pinnedDragRef.current = { active: true, ox: ev.clientX - pinnedPos.x, oy: ev.clientY - pinnedPos.y };
-                (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
-              }}
-              onPointerMove={(ev) => {
-                if (!pinnedDragRef.current.active) return;
-                const nx = Math.max(6, Math.min(window.innerWidth - 180, ev.clientX - pinnedDragRef.current.ox));
-                const ny = Math.max(46, Math.min(window.innerHeight - 100, ev.clientY - pinnedDragRef.current.oy));
-                setPinnedPos({ x: nx, y: ny });
-              }}
-              onPointerUp={() => {
-                pinnedDragRef.current.active = false;
-              }}
-            >
-              <span class="pinned-photo-title">📷 {ph.zoneLabel}</span>
-              <div style={{ display: 'flex', gap: '3px' }}>
-                <button
-                  type="button"
-                  title={pinnedCollapsed ? 'Expand reference photo' : 'Collapse reference photo'}
-                  onClick={() => setPinnedCollapsed((v) => !v)}
-                >
-                  {pinnedCollapsed ? '+' : '−'}
-                </button>
-                <button type="button" title="Unpin photo" onClick={() => setPinnedPhotoId(null)}>×</button>
+            <div class="pinned-photo-frame">
+              <div
+                class="pinned-photo-head"
+                onPointerDown={(ev) => startPinnedInteraction('move', ev as unknown as PointerEvent)}
+                onPointerMove={(ev) => movePinnedInteraction(ev as unknown as PointerEvent)}
+                onPointerUp={(ev) => endPinnedInteraction(ev as unknown as PointerEvent)}
+                onPointerCancel={(ev) => endPinnedInteraction(ev as unknown as PointerEvent)}
+              >
+                <span class="pinned-photo-title">📷 {ph.zoneLabel}</span>
+                <div style={{ display: 'flex', gap: '3px' }}>
+                  <button
+                    type="button"
+                    title={pinnedCollapsed ? 'Expand reference photo' : 'Collapse reference photo'}
+                    onClick={() => setPinnedCollapsed((v) => !v)}
+                  >
+                    {pinnedCollapsed ? '+' : '−'}
+                  </button>
+                  <button type="button" title="Unpin photo" onClick={() => setPinnedPhotoId(null)}>×</button>
+                </div>
               </div>
+              {!pinnedCollapsed && (
+                <div class="pinned-photo-body">
+                  <img src={ph.dataUrl} alt={`Pinned ${ph.zoneLabel}`} class="pinned-photo-img" draggable={false} />
+                </div>
+              )}
             </div>
-            {!pinnedCollapsed && (
-              <img src={ph.dataUrl} alt={`Pinned ${ph.zoneLabel}`} class="pinned-photo-img" draggable={false} />
-            )}
+            {!pinnedCollapsed &&
+              (['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'] as const).map((dir) => (
+                <div
+                  key={dir}
+                  class={`pinned-resize-handle dir-${dir}`}
+                  data-resize-dir={dir}
+                  onPointerDown={(ev) => startPinnedInteraction(dir, ev as unknown as PointerEvent)}
+                  onPointerMove={(ev) => movePinnedInteraction(ev as unknown as PointerEvent)}
+                  onPointerUp={(ev) => endPinnedInteraction(ev as unknown as PointerEvent)}
+                  onPointerCancel={(ev) => endPinnedInteraction(ev as unknown as PointerEvent)}
+                />
+              ))}
           </div>
         );
       })()}
@@ -2167,11 +2357,7 @@ export function App() {
             setMeterDeployed(true);
             send({ type: 'SET_METER_MODE', mode });
           }}
-          onClearProbes={() => {
-            tapProbeTargetRef.current = 'red';
-            send({ type: 'SET_METER_PROBES', redNode: null, blackNode: null });
-            setTapProbeTarget('red');
-          }}
+          onClearProbes={handleDisconnectLeads}
           onMeterAction={(act) => {
             setMeterDeployed(true);
             if (act === 'lead_check') {

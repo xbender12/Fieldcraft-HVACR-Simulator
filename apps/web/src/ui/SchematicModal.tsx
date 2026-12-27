@@ -294,8 +294,15 @@ export function SchematicModal({
                 >
                   Tap: BLK
                 </button>
-                <button class="mini-action-btn" onClick={onClearProbes}>
-                  Clear Leads
+                <button
+                  type="button"
+                  class="mini-action-btn disconnect-leads-btn"
+                  data-testid="mini-disconnect-leads-btn"
+                  disabled={!m.redNode && !m.blackNode}
+                  onClick={onClearProbes}
+                  title="Detach both red and black meter test leads without stowing meter"
+                >
+                  Disconnect Leads
                 </button>
               </div>
 

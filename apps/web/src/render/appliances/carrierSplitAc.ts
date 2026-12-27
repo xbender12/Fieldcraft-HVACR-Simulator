@@ -226,7 +226,7 @@ export class CarrierSplitAcRig {
     id: 'cap_dual_can',
     cx: 0.285,
     cz: 0.340,
-    radius: 0.0365,
+    radius: 0.0345,
     minY: 0.396,
     maxY: 0.520
   };
@@ -249,6 +249,26 @@ export class CarrierSplitAcRig {
     maxY: 0.304,
     minZ: 0.312,
     maxZ: 0.352
+  };
+  private readonly wireGrommetLeftBox: WireCollider = {
+    kind: 'aabb',
+    id: 'grommet_lower_left',
+    minX: 0.080,
+    maxX: 0.106,
+    minY: 0.168,
+    maxY: 0.206,
+    minZ: 0.304,
+    maxZ: 0.326
+  };
+  private readonly wireGrommetRightBox: WireCollider = {
+    kind: 'aabb',
+    id: 'grommet_lower_right',
+    minX: 0.314,
+    maxX: 0.348,
+    minY: 0.168,
+    maxY: 0.206,
+    minZ: 0.304,
+    maxZ: 0.326
   };
   private proceduralUnitFallbackMesh: THREE.Mesh | null = null;
   private proceduralVanFallbackMesh: THREE.Mesh | null = null;
@@ -1031,7 +1051,7 @@ export class CarrierSplitAcRig {
     this.registerInteractive(topMerged, {
       kind: 'panel',
       panel: 'top',
-      label: 'Top Fan Grille & PSC Motor (4× 1/4" Screws)'
+      label: 'Top Fan'
     });
     this.cabinetMats.push(shroudMat);
     this.cabinetOrigColors.push(0xffffff);
@@ -1857,6 +1877,7 @@ export class CarrierSplitAcRig {
         vias: THREE.Vector3[];
         pinAt?: THREE.Vector3;
         outwardDir?: THREE.Vector3;
+        bootColor?: number;
       }
     > = {
       W_DISC_L1: {
@@ -1890,49 +1911,53 @@ export class CarrierSplitAcRig {
       W_T1_CAPC: {
         startSock: 'SOCK_TERM_CON1_T2',
         endSock: 'SOCK_TERM_CAP1_C',
-        vias: [wp(0.215, 0.535, 0.358), wp(0.258, 0.548, 0.358)],
-        outwardDir: wp(-0.55, 0, 0.83)
+        vias: [wp(0.215, 0.535, 0.360), wp(0.258, 0.548, 0.364)],
+        outwardDir: wp(-0.42, 0, 0.91),
+        bootColor: 0xeab308
       },
       W_T1_COMPC: {
         startSock: 'SOCK_TERM_COMP1_C',
         endSock: 'SOCK_TERM_CON1_T1',
-        vias: [wp(0.04, 0.44, 0.18), wp(0.095, 0.54, 0.312), wp(0.125, 0.52, 0.342)],
-        pinAt: wp(0.095, 0.54, 0.312),
+        vias: [wp(0.04, 0.44, 0.18), wp(0.095, 0.54, 0.316), wp(0.125, 0.52, 0.342)],
+        pinAt: wp(0.095, 0.54, 0.316),
         outwardDir: wp(-0.5, 0, 0.86)
       },
       W_T2_COMPR: {
         startSock: 'SOCK_TERM_COMP1_R',
         endSock: 'SOCK_TERM_CON1_T2',
-        vias: [wp(0.06, 0.41, 0.18), wp(0.095, 0.54, 0.305), wp(0.155, 0.535, 0.344)],
-        pinAt: wp(0.095, 0.54, 0.305),
+        vias: [wp(0.06, 0.41, 0.18), wp(0.095, 0.54, 0.316), wp(0.155, 0.535, 0.344)],
+        pinAt: wp(0.095, 0.54, 0.316),
         outwardDir: wp(0.3, 0, 0.95)
       },
       W_HERM_COMPS: {
         startSock: 'SOCK_TERM_COMP1_S',
         endSock: 'SOCK_TERM_CAP1_HERM',
-        vias: [wp(-0.02, 0.38, 0.18), wp(0.095, 0.54, 0.308), wp(0.23, 0.555, 0.332)],
-        pinAt: wp(0.095, 0.54, 0.308),
-        outwardDir: wp(-0.78, 0, 0.62)
+        vias: [wp(-0.02, 0.38, 0.18), wp(0.095, 0.54, 0.316), wp(0.23, 0.555, 0.336)],
+        pinAt: wp(0.095, 0.54, 0.316),
+        outwardDir: wp(-0.74, 0, 0.67),
+        bootColor: 0x2563eb
       },
       W_CAPC_FANR: {
         startSock: 'SOCK_TERM_FAN1_R',
         endSock: 'SOCK_TERM_CAP1_C',
-        vias: [wp(0.18, 0.692, 0.045), wp(0.345, 0.692, 0.045), wp(0.345, 0.665, 0.28), wp(0.325, 0.57, 0.315)],
-        pinAt: wp(0.325, 0.57, 0.315),
-        outwardDir: wp(0.68, 0, 0.73)
+        vias: [wp(0.18, 0.692, 0.045), wp(0.345, 0.692, 0.045), wp(0.345, 0.665, 0.28), wp(0.325, 0.57, 0.318)],
+        pinAt: wp(0.325, 0.57, 0.318),
+        outwardDir: wp(0.55, 0, 0.84),
+        bootColor: 0x1e293b
       },
       W_FAN_FANS: {
         startSock: 'SOCK_TERM_FAN1_S',
         endSock: 'SOCK_TERM_CAP1_FAN',
-        vias: [wp(0.18, 0.695, 0.030), wp(0.350, 0.695, 0.030), wp(0.350, 0.665, 0.275), wp(0.330, 0.57, 0.310)],
-        pinAt: wp(0.330, 0.57, 0.310),
-        outwardDir: wp(0.88, 0, 0.48)
+        vias: [wp(0.18, 0.695, 0.030), wp(0.350, 0.695, 0.030), wp(0.350, 0.665, 0.275), wp(0.330, 0.57, 0.316)],
+        pinAt: wp(0.330, 0.57, 0.316),
+        outwardDir: wp(0.84, 0, 0.54),
+        bootColor: 0xdc2626
       },
       W_T1_FANC: {
         startSock: 'SOCK_TERM_FAN1_C',
         endSock: 'SOCK_TERM_CON1_T1',
-        vias: [wp(0.18, 0.690, 0.04), wp(0.342, 0.690, 0.04), wp(0.342, 0.665, 0.28), wp(0.320, 0.575, 0.315), wp(0.145, 0.565, 0.325)],
-        pinAt: wp(0.320, 0.575, 0.315),
+        vias: [wp(0.18, 0.690, 0.04), wp(0.342, 0.690, 0.04), wp(0.342, 0.665, 0.28), wp(0.320, 0.575, 0.316), wp(0.145, 0.565, 0.325)],
+        pinAt: wp(0.320, 0.575, 0.316),
         outwardDir: wp(-0.2, 0, 0.98)
       },
       W_Y_HPS: {
@@ -1954,6 +1979,15 @@ export class CarrierSplitAcRig {
       }
     };
 
+    const initialColliders: WireCollider[] = [
+      this.wireBayBounds,
+      this.wireFuseBox,
+      this.wireCapCylinder,
+      this.wireContactorBox,
+      this.wireGrommetLeftBox,
+      this.wireGrommetRightBox
+    ];
+
     for (const w of CARRIER_24SCA536_DEF.wires) {
       const route = routeByWireId[w.id];
       const sPos = route ? sockPos(route.startSock) : null;
@@ -1964,7 +1998,9 @@ export class CarrierSplitAcRig {
       const r = w.awg <= 10 ? 0.0056 : w.awg <= 12 ? 0.0044 : 0.0024;
       const cable = new VerletCable(w.id, pts, w.color, r, {
         pinAnchorWorldPos: route?.pinAt,
-        outwardDir: route?.outwardDir
+        outwardDir: route?.outwardDir,
+        bootColor: route?.bootColor,
+        colliders: initialColliders
       });
       cable.group.visible = false;
       this.cables.push(cable);
@@ -2004,7 +2040,7 @@ export class CarrierSplitAcRig {
     }
     for (const c of this.cables) {
       c.group.visible = false;
-      this.interactiveMeshes.push(c.mesh);
+      this.interactiveMeshes.push(c.mesh, c.spadeTipMesh);
       if (!c.group.parent) this.root.add(c.group);
     }
 
@@ -2030,11 +2066,20 @@ export class CarrierSplitAcRig {
     );
 
     this.cables.forEach((c, idx) => {
-      const isLiveCable = c.isDetachedMoving() || c.isJiggling() || c.isHeld();
+      const isLiveCable = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld();
       c.group.visible = isLiveCable;
+      c.spadeTipMesh.visible = isLiveCable && (c.isDetached() || c.isReconnecting());
 
       if (!isLiveCable) {
         parts.push({ geo: c.mesh.geometry, color: getWireHex(c.wireColor, colorblind) });
+        if (c.isDetached()) {
+          // Always keep settled detached insulated female spade connector visible inside the 1-DC batch!
+          dummy.position.copy(c.spadeTipPos);
+          dummy.quaternion.copy(c.spadeTipQuat);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          parts.push({ geo: c.spadeTipMesh.geometry, color: c.bootColor, matrix: dummy.matrix.clone() });
+        }
         dummy.position.copy(c.ferruleMesh.position);
         dummy.quaternion.copy(c.ferruleQuat);
         const fr = (c.radius * 1.24) / 0.005;
@@ -2129,16 +2174,20 @@ export class CarrierSplitAcRig {
 
   public resolveClosestWire(worldPoint: THREE.Vector3): { wireId: string; label: string } | null {
     let best: VerletCable | null = null;
-    let bestDistSq = 0.035 * 0.035;
+    let bestDistSq = Infinity;
     for (const c of this.cables) {
+      const maxR = c.isDetached() ? 0.044 : 0.035;
       const dSq = c.getDistanceSqToPoint(worldPoint);
-      if (dSq < bestDistSq) {
+      if (dSq < maxR * maxR && dSq < bestDistSq) {
         bestDistSq = dSq;
         best = c;
       }
     }
     if (!best) return null;
-    return { wireId: best.wireId, label: `${best.wireId} Wire` };
+    return {
+      wireId: best.wireId,
+      label: best.isDetached() ? `${best.wireId} Spade (Click to reconnect)` : `${best.wireId} Wire`
+    };
   }
 
   public nudgeWire(wireId: string, strength = 0.014): void {
@@ -2175,6 +2224,7 @@ export class CarrierSplitAcRig {
     this.lastMountScrewKey = '';
     this.partSwapController.reset();
     for (const c of this.cables) {
+      c.setState('seated', 'end', true);
       c.resetSpring();
     }
     this.lastWireBatchKey = '';
@@ -2359,6 +2409,75 @@ export class CarrierSplitAcRig {
       }
     }
     return out;
+  }
+
+  public getBayWireAudit(): {
+    totalWires: number;
+    detachedCount: number;
+    reconnectingCount: number;
+    totalViolations: number;
+    wires: Array<{
+      wireId: string;
+      status: string;
+      meshVisible: boolean;
+      spadeVisible: boolean;
+      mergedIntoBatch: boolean;
+      spadeTipPos: [number, number, number];
+      minCapClearanceM: number;
+      maxBackplatePenetrationM: number;
+      violations: number;
+    }>;
+  } {
+    const cap = this.wireCapCylinder.kind === 'cylinder' ? this.wireCapCylinder : null;
+    const bay = this.wireBayBounds.kind === 'bounds' ? this.wireBayBounds : null;
+    const tipTmp = new THREE.Vector3();
+    let detachedCount = 0;
+    let reconnectingCount = 0;
+    let totalViolations = 0;
+    const wires = this.cables.map((c) => {
+      const isLive = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld();
+      const mergedIntoBatch = !isLive && Boolean(this.seatedWiresMesh?.visible);
+      const meshVisible = isLive ? c.group.visible && c.mesh.visible : mergedIntoBatch;
+      const spadeVisible = c.isDetached() || c.isReconnecting() ? (isLive ? c.spadeTipMesh.visible : mergedIntoBatch) : false;
+      if (c.isDetached()) detachedCount++;
+      if (c.isReconnecting()) reconnectingCount++;
+
+      c.getSpadeTipWorldPos(tipTmp);
+      const samples = [...c.getWorldPoints(), ...c.getBaySegmentMidpoints()];
+      let minCapClearanceM = 99;
+      let maxBackplatePenetrationM = 0;
+      let violations = 0;
+      for (const [x, y, z] of samples) {
+        if (cap && z > 0.305 && y >= cap.minY - c.radius && y <= cap.maxY + c.radius && x >= 0.21) {
+          const dist = Math.hypot(x - cap.cx, z - cap.cz);
+          const clearance = dist - (cap.radius + c.radius);
+          if (clearance < minCapClearanceM) minCapClearanceM = clearance;
+          if (clearance < -0.002 && (c.isDetached() || c.isReconnecting())) {
+            violations++;
+          }
+        }
+        if (bay && x > bay.minX && x < bay.maxX && y > bay.minY && y < bay.maxY && z > 0.28 && z < bay.minZ) {
+          const pen = bay.minZ - z;
+          if (pen > maxBackplatePenetrationM) maxBackplatePenetrationM = pen;
+          if (pen > 0.006 && (c.isDetached() || c.isReconnecting())) {
+            violations++;
+          }
+        }
+      }
+      totalViolations += violations;
+      return {
+        wireId: c.wireId,
+        status: this.lastWireStatuses[c.wireId] ?? 'seated',
+        meshVisible,
+        spadeVisible,
+        mergedIntoBatch,
+        spadeTipPos: [Number(tipTmp.x.toFixed(4)), Number(tipTmp.y.toFixed(4)), Number(tipTmp.z.toFixed(4))] as [number, number, number],
+        minCapClearanceM: Number((minCapClearanceM === 99 ? 99 : minCapClearanceM).toFixed(4)),
+        maxBackplatePenetrationM: Number(maxBackplatePenetrationM.toFixed(4)),
+        violations
+      };
+    });
+    return { totalWires: wires.length, detachedCount, reconnectingCount, totalViolations, wires };
   }
 
   public resolveBatchTerminalOverlayTargets(
@@ -2873,7 +2992,12 @@ export class CarrierSplitAcRig {
     const capPresent = ppNow ? ppNow.cap_dual.mountedState !== 'removed' : true;
     const wirePartsMask = `${conPresent ? 1 : 0}${capPresent ? 1 : 0}`;
     this.wireCollidersScratch.length = 0;
-    this.wireCollidersScratch.push(this.wireBayBounds, this.wireFuseBox);
+    this.wireCollidersScratch.push(
+      this.wireBayBounds,
+      this.wireFuseBox,
+      this.wireGrommetLeftBox,
+      this.wireGrommetRightBox
+    );
     if (capPresent) this.wireCollidersScratch.push(this.wireCapCylinder);
     if (conPresent) this.wireCollidersScratch.push(this.wireContactorBox);
 
@@ -2907,7 +3031,7 @@ export class CarrierSplitAcRig {
             ePos = this._tmpEndPos;
           }
         }
-        if (c.setDynamicEndpoints(sPos, ePos)) anyEndpointChanged = true;
+        if (c.setDynamicEndpoints(sPos, ePos, this.wireCollidersScratch)) anyEndpointChanged = true;
         endpointKeys.push(`${ws.fromNodeId ?? ''}>${ws.toNodeId ?? ''}`);
       }
 
@@ -2918,10 +3042,12 @@ export class CarrierSplitAcRig {
       c.stepSpring(dt);
       if (wasJiggling && !c.isJiggling()) anyJiggleChanged = true;
       const wasDetachedMoving = c.isDetachedMoving();
+      const wasReconnecting = c.isReconnecting();
       c.step(dt, this.wireCollidersScratch);
       if (wasDetachedMoving && !c.isDetachedMoving()) anyJiggleChanged = true;
+      if (wasReconnecting && !c.isReconnecting()) anyJiggleChanged = true;
     }
-    const jiggleMask = this.cables.map((c) => (c.isDetachedMoving() || c.isJiggling() || c.isHeld() ? '1' : '0')).join('');
+    const jiggleMask = this.cables.map((c) => (c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld() ? '1' : '0')).join('');
     const batchKey = `${options.colorblind ? 1 : 0}|${wirePartsMask}|${this.cables.map((c) => statuses[c.wireId]).join(',')}|${jiggleMask}|${endpointKeys.join(';')}`;
     if (anyJiggleChanged || anyEndpointChanged || batchKey !== this.lastWireBatchKey) {
       this.lastWireBatchKey = batchKey;
@@ -3547,7 +3673,7 @@ export class CarrierSplitAcRig {
           envMapIntensity: this.lastEnvMapIntensity,
           namePrefix: 'TopShroud'
         });
-        registerAll(res.meshes, { kind: 'panel', panel: 'top', label: 'Top Fan Grille & PSC Motor (4× 1/4" Screws)' });
+        registerAll(res.meshes, { kind: 'panel', panel: 'top', label: 'Top Fan' });
         for (const m of res.meshes) this.occluderMeshes.push(m);
         if (res.matteMat) {
           this.cabinetMats.push(res.matteMat);
