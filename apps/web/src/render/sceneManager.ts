@@ -2164,7 +2164,18 @@ export class SceneManager {
       getPartSwapState: () => this.rig?.partSwapController.getDebugState() ?? null,
       focusPartSwapView: () => this.focusPartSwapView(),
       getDetachedWirePositions: () => this.rig?.getDetachedWirePositions() ?? {},
-      getBayWireAudit: () => this.rig?.getBayWireAudit() ?? { totalWires: 0, detachedCount: 0, reconnectingCount: 0, totalViolations: 0, wires: [] },
+      getBayWireAudit: () =>
+        this.rig?.getBayWireAudit() ?? {
+          totalWires: 0,
+          detachedCount: 0,
+          reconnectingCount: 0,
+          doorPokeCount: 0,
+          bayOutOfBoundsCount: 0,
+          capPenetrationCount: 0,
+          whipEscapeCount: 0,
+          totalViolations: 0,
+          wires: []
+        },
       getToolDeployState: () => ({
         meterDeployed: this.toolDeploy.meter,
         manifoldDeployed: this.toolDeploy.manifold,

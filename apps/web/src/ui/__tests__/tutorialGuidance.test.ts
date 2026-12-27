@@ -403,10 +403,12 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
       }
     };
     const c6Obj = getActiveObjective(capStep6, 'red');
-    expect(c6Obj?.microLabel).toContain('Reconnect 45/5 µF cap wires');
-    expect(c6Obj?.substepCallout).toContain('Photos (N)');
+    expect(c6Obj?.microLabel).toContain('Reconnect 45/5 µF cap wires (4 left)');
+    expect(c6Obj?.substepCallout).toContain('4 wire(s) left');
+    expect(c6Obj?.substepCallout).toContain('C takes Red + Black');
 
     // Miswired cap (HERM swapped onto FAN, zero detached) must NOT mark final checklist item done
+    // and must emit an explicit Wrong terminal warning naming the wire color & target!
     const miswiredWires = { ...capStep6.electrical.wires };
     miswiredWires.W_HERM_COMPS = { ...miswiredWires.W_HERM_COMPS, status: 'seated', toNodeId: 'CAP_FAN' };
     miswiredWires.W_FAN_FANS = { ...miswiredWires.W_FAN_FANS, status: 'seated', toNodeId: 'CAP_HERM' };
@@ -418,6 +420,8 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
     const lastCapItem = misObj?.microSteps[misObj.microSteps.length - 1];
     expect(lastCapItem?.label).toContain('Fasten strap screw');
     expect(lastCapItem?.done).toBe(false);
+    expect(misObj?.wrongModeWarning).toContain('Wrong terminal: Yellow (HERM) wire is on FAN');
+    expect(misObj?.microLabel).toContain('Wrong terminal');
 
     // 6. Contactor step resolves wires -> mount screws -> old contactor -> new box -> ghost socket
     const conStep1: SimSnapshot = {

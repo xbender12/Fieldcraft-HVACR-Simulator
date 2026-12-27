@@ -478,24 +478,27 @@ export function createDecalTextures(refrigerant: 'R-454B' | 'R-410A' = 'R-454B')
     cs.fillStyle = y % 6 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(100,116,139,0.08)';
     cs.fillRect(0, y, 512, 1.5);
   }
-  // Top/bottom thin border accent bands
+  // Top/bottom thin border accent bands + crisp terminal legend strip under the 3 blade clusters
   cs.fillStyle = '#0f3d7a';
-  cs.fillRect(0, 14, 512, 8);
-  cs.fillRect(0, 234, 512, 8);
-  // Sidewall specification print centered for front (+Z) facing arc
+  cs.fillRect(0, 0, 512, 42);
+  cs.fillRect(0, 234, 512, 22);
   cs.textAlign = 'center';
+  cs.fillStyle = '#fef08a';
+  cs.font = 'bold 26px monospace';
+  cs.fillText('HERM (3)   •   C (4)   •   FAN (2)', 256, 30);
+  // Sidewall specification print centered for front (+Z) facing arc
   cs.fillStyle = '#0f172a';
   cs.font = 'bold 54px sans-serif';
-  cs.fillText('45/5 µF ±5%', 256, 98);
+  cs.fillText('45/5 µF ±5%', 256, 108);
   cs.fillStyle = '#0f3d7a';
   cs.font = 'bold 34px monospace';
-  cs.fillText('440 VAC  •  50/60 Hz', 256, 142);
+  cs.fillText('440 VAC  •  50/60 Hz', 256, 150);
   cs.fillStyle = '#1e293b';
   cs.font = 'bold 26px monospace';
-  cs.fillText('40/70/21   10,000 AFC', 256, 182);
+  cs.fillText('40/70/21   10,000 AFC', 256, 188);
   cs.fillStyle = '#334155';
   cs.font = 'bold 19px monospace';
-  cs.fillText('DUAL RUN  •  NO PCB  •  SH P2', 256, 214);
+  cs.fillText('DUAL RUN  •  NO PCB  •  SH P2', 256, 220);
   const capSideLabel = finalizeTex(csC);
 
   // 6. Eaton Contactor Legend

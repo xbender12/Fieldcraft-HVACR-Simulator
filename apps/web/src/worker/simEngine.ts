@@ -2183,12 +2183,19 @@ function createSimEngineImpl(
         (nextFrom === spec.fromDefault && nextTo === spec.toDefault) ||
         (nextFrom === spec.toDefault && nextTo === spec.fromDefault) ||
         cmd.targetNodeId.startsWith('STAGE_');
-      pushMsg(
-        state,
-        isExpected
-          ? `Landed ${spec.label} → ${cmd.targetNodeId}.`
-          : `Landed ${spec.label} → ${cmd.targetNodeId} (verify against your reference photo/ladder!).`
-      );
+      if (isExpected) {
+        pushMsg(state, `Landed ${spec.label} → ${cmd.targetNodeId}.`);
+      } else {
+        const expectedTarget = end === 'from' ? spec.fromDefault : spec.toDefault;
+        const shortShort = (id: string) =>
+          id === 'CAP_C' ? 'C' : id === 'CAP_HERM' ? 'HERM' : id === 'CAP_FAN' ? 'FAN' : id;
+        const wrongShort = shortShort(cmd.targetNodeId);
+        const rightShort = shortShort(expectedTarget);
+        pushMsg(
+          state,
+          `Wrong terminal: ${spec.label} is on ${wrongShort} — click ${wrongShort} (or the wire) to move it to ${rightShort}!`
+        );
+      }
       break;
     }
 

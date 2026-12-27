@@ -199,6 +199,7 @@ export class CarrierSplitAcRig {
   private diagInnerMesh!: THREE.Mesh;
   private nfpaOuterMesh!: THREE.Mesh;
   private whipCurve!: THREE.CatmullRomCurve3;
+  private whipAuditPts: THREE.Vector3[] | null = null;
   private mergedBackdropMesh: THREE.Mesh | null = null;
   private bayHardwareGeos: {
     spadeBoot: THREE.BufferGeometry | null;
@@ -214,31 +215,31 @@ export class CarrierSplitAcRig {
   private readonly wireBayBounds: WireCollider = {
     kind: 'bounds',
     id: 'elec_bay_interior',
-    minX: 0.082,
-    maxX: 0.380,
-    minY: 0.150,
+    minX: 0.084,
+    maxX: 0.370,
+    minY: 0.152,
     maxY: 0.630,
-    minZ: 0.315,
-    maxZ: 0.428
+    minZ: 0.316,
+    maxZ: 0.377
   };
   private readonly wireCapCylinder: WireCollider = {
     kind: 'cylinder',
     id: 'cap_dual_can',
     cx: 0.285,
     cz: 0.340,
-    radius: 0.0345,
+    radius: 0.032,
     minY: 0.396,
-    maxY: 0.520
+    maxY: 0.516
   };
   private readonly wireContactorBox: WireCollider = {
     kind: 'aabb',
     id: 'contactor_body',
-    minX: 0.134,
-    maxX: 0.206,
-    minY: 0.400,
-    maxY: 0.500,
-    minZ: 0.310,
-    maxZ: 0.372
+    minX: 0.136,
+    maxX: 0.204,
+    minY: 0.402,
+    maxY: 0.498,
+    minZ: 0.312,
+    maxZ: 0.368
   };
   private readonly wireFuseBox: WireCollider = {
     kind: 'aabb',
@@ -1837,15 +1838,25 @@ export class CarrierSplitAcRig {
     this.lotoPadlockGroup.visible = false;
     boxGroup.add(this.lotoPadlockGroup);
 
-    // Flexible liquid-tight electrical conduit whip batched into staticBackdropMesh (starts inside bottom knockout!)
+    // Flexible liquid-tight conduit whip: stays >= 55 mm OUTSIDE the left louvers, wraps the front-left corner
+    // low (y ~ 95 mm) and enters the lower-left knockout fitting — never crossing a louvered wall.
     const whipCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.66, 0.745, -0.46),
-      new THREE.Vector3(-0.62, 0.22, -0.32),
-      new THREE.Vector3(-0.46, 0.14, 0.18),
-      new THREE.Vector3(0.08, 0.18, 0.34)
+      new THREE.Vector3(-0.65, 0.42, -0.44),
+      new THREE.Vector3(-0.61, 0.14, -0.32),
+      new THREE.Vector3(-0.48, 0.095, -0.04),
+      new THREE.Vector3(-0.46, 0.095, 0.28),
+      new THREE.Vector3(-0.41, 0.095, 0.415),
+      new THREE.Vector3(-0.16, 0.095, 0.418),
+      new THREE.Vector3(0.045, 0.105, 0.408),
+      new THREE.Vector3(0.082, 0.135, 0.362),
+      new THREE.Vector3(0.095, 0.185, 0.326)
     ]);
     this.whipCurve = whipCurve;
-    this.pushStaticPart(new THREE.TubeGeometry(whipCurve, 18, 0.014, 8, false), 0x475569);
+    this.pushStaticPart(new THREE.TubeGeometry(whipCurve, 64, 0.014, 8, false), 0x475569);
+    // 90° liquid-tight knockout connector + hex locknut at the lower-left cabinet entry (batched, +0 DC)
+    this.pushStaticPart(new THREE.CylinderGeometry(0.0185, 0.0185, 0.018, 10), 0xcbd5e1, 0.066, 0.116, 0.405, Math.PI / 2, 0, 0);
+    this.pushStaticPart(new THREE.CylinderGeometry(0.0225, 0.0225, 0.007, 6), 0x94a3b8, 0.068, 0.118, 0.396, Math.PI / 2, 0, 0);
     this.root.add(boxGroup);
   }
 
@@ -1861,12 +1872,14 @@ export class CarrierSplitAcRig {
       return v;
     };
 
-    // Sample dense whip centerline points so line wires never poke outside the gray conduit whip
-    const whipPts = (lateralOffset: number) => [0.02, 0.16, 0.34, 0.52, 0.70, 0.86, 0.98].map((t) => {
-      const pt = this.whipCurve.getPoint(t);
-      pt.x += lateralOffset;
-      return pt;
-    });
+    // Dense whip centerline samples: conductors ride strictly inside the 14 mm gray conduit (lateral offset <= 1.5 mm)
+    const WHIP_SAMPLE_COUNT = 20;
+    const whipPts = (lateralOffset: number) =>
+      Array.from({ length: WHIP_SAMPLE_COUNT }, (_, k) => 0.02 + (0.96 * k) / (WHIP_SAMPLE_COUNT - 1)).map((t) => {
+        const pt = this.whipCurve.getPoint(t);
+        pt.x += lateralOffset;
+        return pt;
+      });
 
     // Multi-waypoint factory harness routing aligned strictly with WIRE_ENDPOINT_SPECS fromDefault -> toDefault
     const routeByWireId: Record<
@@ -1886,12 +1899,12 @@ export class CarrierSplitAcRig {
         vias: [
           wp(-0.666, 0.768, -0.452),
           wp(-0.662, 0.748, -0.460),
-          ...whipPts(-0.002),
-          wp(0.095, 0.19, 0.318),
+          ...whipPts(-0.0015),
+          wp(0.095, 0.19, 0.320),
           wp(0.105, 0.30, 0.335),
           wp(0.125, 0.38, 0.348)
         ],
-        pinAt: wp(0.095, 0.19, 0.318),
+        pinAt: wp(0.095, 0.19, 0.320),
         outwardDir: wp(-0.6, 0, 0.8)
       },
       W_DISC_L2: {
@@ -1900,20 +1913,20 @@ export class CarrierSplitAcRig {
         vias: [
           wp(-0.654, 0.768, -0.452),
           wp(-0.658, 0.748, -0.460),
-          ...whipPts(0.002),
-          wp(0.095, 0.19, 0.322),
+          ...whipPts(0.0015),
+          wp(0.095, 0.19, 0.324),
           wp(0.115, 0.29, 0.342),
           wp(0.165, 0.36, 0.356)
         ],
-        pinAt: wp(0.095, 0.19, 0.322),
+        pinAt: wp(0.095, 0.19, 0.324),
         outwardDir: wp(0.2, 0, 0.98)
       },
       W_T1_CAPC: {
         startSock: 'SOCK_TERM_CON1_T2',
         endSock: 'SOCK_TERM_CAP1_C',
-        vias: [wp(0.215, 0.535, 0.360), wp(0.258, 0.548, 0.364)],
-        outwardDir: wp(-0.42, 0, 0.91),
-        bootColor: 0xeab308
+        vias: [wp(0.215, 0.536, 0.358), wp(0.262, 0.550, 0.356)],
+        outwardDir: wp(-0.92, -0.10, 0.38),
+        bootColor: 0xdc2626
       },
       W_T1_COMPC: {
         startSock: 'SOCK_TERM_COMP1_C',
@@ -1932,26 +1945,26 @@ export class CarrierSplitAcRig {
       W_HERM_COMPS: {
         startSock: 'SOCK_TERM_COMP1_S',
         endSock: 'SOCK_TERM_CAP1_HERM',
-        vias: [wp(-0.02, 0.38, 0.18), wp(0.095, 0.54, 0.316), wp(0.23, 0.555, 0.336)],
+        vias: [wp(-0.02, 0.38, 0.18), wp(0.095, 0.54, 0.316), wp(0.23, 0.555, 0.336), wp(0.258, 0.549, 0.334)],
         pinAt: wp(0.095, 0.54, 0.316),
-        outwardDir: wp(-0.74, 0, 0.67),
-        bootColor: 0x2563eb
+        outwardDir: wp(-0.94, -0.10, 0.32),
+        bootColor: 0xeab308
       },
       W_CAPC_FANR: {
         startSock: 'SOCK_TERM_FAN1_R',
         endSock: 'SOCK_TERM_CAP1_C',
-        vias: [wp(0.18, 0.692, 0.045), wp(0.345, 0.692, 0.045), wp(0.345, 0.665, 0.28), wp(0.325, 0.57, 0.318)],
+        vias: [wp(0.18, 0.692, 0.045), wp(0.345, 0.692, 0.045), wp(0.345, 0.665, 0.28), wp(0.325, 0.57, 0.318), wp(0.304, 0.549, 0.350)],
         pinAt: wp(0.325, 0.57, 0.318),
-        outwardDir: wp(0.55, 0, 0.84),
+        outwardDir: wp(0.92, -0.10, 0.36),
         bootColor: 0x1e293b
       },
       W_FAN_FANS: {
         startSock: 'SOCK_TERM_FAN1_S',
         endSock: 'SOCK_TERM_CAP1_FAN',
-        vias: [wp(0.18, 0.695, 0.030), wp(0.350, 0.695, 0.030), wp(0.350, 0.665, 0.275), wp(0.330, 0.57, 0.316)],
+        vias: [wp(0.18, 0.695, 0.030), wp(0.350, 0.695, 0.030), wp(0.350, 0.665, 0.275), wp(0.330, 0.57, 0.316), wp(0.308, 0.549, 0.330)],
         pinAt: wp(0.330, 0.57, 0.316),
-        outwardDir: wp(0.84, 0, 0.54),
-        bootColor: 0xdc2626
+        outwardDir: wp(0.96, -0.12, 0.24),
+        bootColor: 0x92400e
       },
       W_T1_FANC: {
         startSock: 'SOCK_TERM_FAN1_C',
@@ -2068,6 +2081,7 @@ export class CarrierSplitAcRig {
     this.cables.forEach((c, idx) => {
       const isLiveCable = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld();
       c.group.visible = isLiveCable;
+      c.ferruleMesh.visible = false;
       c.spadeTipMesh.visible = isLiveCable && (c.isDetached() || c.isReconnecting());
 
       if (!isLiveCable) {
@@ -2415,6 +2429,10 @@ export class CarrierSplitAcRig {
     totalWires: number;
     detachedCount: number;
     reconnectingCount: number;
+    doorPokeCount: number;
+    bayOutOfBoundsCount: number;
+    capPenetrationCount: number;
+    whipEscapeCount: number;
     totalViolations: number;
     wires: Array<{
       wireId: string;
@@ -2424,16 +2442,28 @@ export class CarrierSplitAcRig {
       mergedIntoBatch: boolean;
       spadeTipPos: [number, number, number];
       minCapClearanceM: number;
+      maxZ: number;
       maxBackplatePenetrationM: number;
+      doorPoke: number;
+      bayOutOfBounds: number;
+      capPenetration: number;
+      whipEscape: number;
       violations: number;
     }>;
   } {
     const cap = this.wireCapCylinder.kind === 'cylinder' ? this.wireCapCylinder : null;
     const bay = this.wireBayBounds.kind === 'bounds' ? this.wireBayBounds : null;
+    if (!this.whipAuditPts && this.whipCurve) {
+      this.whipAuditPts = this.whipCurve.getPoints(80);
+    }
+    const whipPts = this.whipAuditPts;
     const tipTmp = new THREE.Vector3();
     let detachedCount = 0;
     let reconnectingCount = 0;
-    let totalViolations = 0;
+    let doorPokeCount = 0;
+    let bayOutOfBoundsCount = 0;
+    let capPenetrationCount = 0;
+    let whipEscapeCount = 0;
     const wires = this.cables.map((c) => {
       const isLive = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld();
       const mergedIntoBatch = !isLive && Boolean(this.seatedWiresMesh?.visible);
@@ -2443,28 +2473,75 @@ export class CarrierSplitAcRig {
       if (c.isReconnecting()) reconnectingCount++;
 
       c.getSpadeTipWorldPos(tipTmp);
-      const samples = [...c.getWorldPoints(), ...c.getBaySegmentMidpoints()];
+      const baySamples = c.isBayContained() ? [...c.getBayWorldPoints(), ...c.getBaySegmentMidpoints()] : [];
       let minCapClearanceM = 99;
+      let maxZ = -99;
       let maxBackplatePenetrationM = 0;
-      let violations = 0;
-      for (const [x, y, z] of samples) {
-        if (cap && z > 0.305 && y >= cap.minY - c.radius && y <= cap.maxY + c.radius && x >= 0.21) {
+      let doorPoke = 0;
+      let bayOutOfBounds = 0;
+      let capPenetration = 0;
+      let whipEscape = 0;
+
+      for (const [x, y, z] of baySamples) {
+        if (z > maxZ) maxZ = z;
+        // Closed electrical cover inner plane is ~0.383; wire surface must stay <= 0.381
+        if (z + c.radius > 0.381) {
+          doorPoke++;
+        }
+        if (
+          x < 0.080 || x > 0.374 ||
+          y < 0.144 || y > 0.636 ||
+          z < 0.312 || z > 0.381
+        ) {
+          bayOutOfBounds++;
+        }
+        if (cap && z > 0.305 && y >= cap.minY - c.radius && y <= cap.maxY && x >= 0.21) {
           const dist = Math.hypot(x - cap.cx, z - cap.cz);
           const clearance = dist - (cap.radius + c.radius);
           if (clearance < minCapClearanceM) minCapClearanceM = clearance;
-          if (clearance < -0.002 && (c.isDetached() || c.isReconnecting())) {
-            violations++;
+          if (clearance < -0.002) {
+            capPenetration++;
           }
         }
         if (bay && x > bay.minX && x < bay.maxX && y > bay.minY && y < bay.maxY && z > 0.28 && z < bay.minZ) {
           const pen = bay.minZ - z;
           if (pen > maxBackplatePenetrationM) maxBackplatePenetrationM = pen;
-          if (pen > 0.006 && (c.isDetached() || c.isReconnecting())) {
-            violations++;
+        }
+      }
+
+      if (whipPts && (c.wireId === 'W_DISC_L1' || c.wireId === 'W_DISC_L2')) {
+        const extSamples = c.getExteriorWorldPoints();
+        for (const [x, y, z] of extSamples) {
+          if (y >= 0.74) continue;
+          if (z < 0.312 || x < 0.075) {
+            let bestDSq = Infinity;
+            for (let k = 0; k < whipPts.length - 1; k++) {
+              const a = whipPts[k];
+              const b = whipPts[k + 1];
+              const abx = b.x - a.x;
+              const aby = b.y - a.y;
+              const abz = b.z - a.z;
+              const abLenSq = abx * abx + aby * aby + abz * abz || 1e-6;
+              const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (y - a.y) * aby + (z - a.z) * abz) / abLenSq));
+              const dx = x - (a.x + abx * t);
+              const dy = y - (a.y + aby * t);
+              const dz = z - (a.z + abz * t);
+              const dSq = dx * dx + dy * dy + dz * dz;
+              if (dSq < bestDSq) bestDSq = dSq;
+            }
+            const piercingLeftWall = x > -0.405 && x < 0.06 && z > -0.395 && z < 0.390;
+            if (Math.sqrt(bestDSq) > 0.0085 || piercingLeftWall) {
+              whipEscape++;
+            }
           }
         }
       }
-      totalViolations += violations;
+
+      doorPokeCount += doorPoke;
+      bayOutOfBoundsCount += bayOutOfBounds;
+      capPenetrationCount += capPenetration;
+      whipEscapeCount += whipEscape;
+      const violations = doorPoke + bayOutOfBounds + capPenetration + whipEscape;
       return {
         wireId: c.wireId,
         status: this.lastWireStatuses[c.wireId] ?? 'seated',
@@ -2473,11 +2550,27 @@ export class CarrierSplitAcRig {
         mergedIntoBatch,
         spadeTipPos: [Number(tipTmp.x.toFixed(4)), Number(tipTmp.y.toFixed(4)), Number(tipTmp.z.toFixed(4))] as [number, number, number],
         minCapClearanceM: Number((minCapClearanceM === 99 ? 99 : minCapClearanceM).toFixed(4)),
+        maxZ: Number((maxZ === -99 ? 0 : maxZ).toFixed(4)),
         maxBackplatePenetrationM: Number(maxBackplatePenetrationM.toFixed(4)),
+        doorPoke,
+        bayOutOfBounds,
+        capPenetration,
+        whipEscape,
         violations
       };
     });
-    return { totalWires: wires.length, detachedCount, reconnectingCount, totalViolations, wires };
+    const totalViolations = doorPokeCount + bayOutOfBoundsCount + capPenetrationCount + whipEscapeCount;
+    return {
+      totalWires: wires.length,
+      detachedCount,
+      reconnectingCount,
+      doorPokeCount,
+      bayOutOfBoundsCount,
+      capPenetrationCount,
+      whipEscapeCount,
+      totalViolations,
+      wires
+    };
   }
 
   public resolveBatchTerminalOverlayTargets(
@@ -3379,7 +3472,13 @@ export class CarrierSplitAcRig {
       capAsset.scene.name = 'GLB_DUAL_RUN_CAP';
       this.capGroup.add(capAsset.scene);
       this.proceduralCapCan.visible = false;
-      this.capDomeMesh.visible = false;
+      // Keep top C / HERM / FAN legend readable above the GLB rolled rim
+      this.capDomeMesh.visible = true;
+      this.capDomeMesh.position.y = 0.060;
+      const domeMat = this.capDomeMesh.material as THREE.MeshStandardMaterial;
+      domeMat.polygonOffset = true;
+      domeMat.polygonOffsetFactor = -1;
+      domeMat.polygonOffsetUnits = -1;
       this.glbCapAsset = capAsset;
       this.glbCapBulgeTop = capAsset.scene.getObjectByName('CAP_BULGE_TOP') ?? null;
       if (this.glbCapBulgeTop) this.glbCapBulgeRestY = this.glbCapBulgeTop.position.y;

@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.5 — Vertical Slice, Wire Physics, Disconnect Leads, Resizable Photo & OB-03 Fixes', () => {
+test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip & OB-03 Cap Reconnect', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.5 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.5');
+    // Assert v0.11.6 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.6');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.5');
+    expect(appVersion).toBe('0.11.6');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2209,7 +2209,7 @@ test.describe('FieldCraft 3D v0.11.5 — Vertical Slice, Wire Physics, Disconnec
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.5');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.6');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -4258,11 +4258,15 @@ test.describe('FieldCraft 3D v0.11.5 — Vertical Slice, Wire Physics, Disconnec
     await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'contactor' }, 20);
     await waitFrames(8);
 
-    // v0.11.5: Verify detached wires + insulated spade tips stay visibly dangling with 0 solid-collider violations
+    // v0.11.6: Verify strict interior containment, whip routing, dangling spade tips & zero violations
     const wireAudit = await page.evaluate(() =>
       (window.__SIM_DEBUG__ as unknown as {
         getBayWireAudit?: () => {
           detachedCount: number;
+          doorPokeCount: number;
+          bayOutOfBoundsCount: number;
+          capPenetrationCount: number;
+          whipEscapeCount: number;
           totalViolations: number;
           wires: Array<{ wireId: string; status: string; meshVisible: boolean; spadeVisible: boolean }>;
         };
@@ -4270,11 +4274,34 @@ test.describe('FieldCraft 3D v0.11.5 — Vertical Slice, Wire Physics, Disconnec
     );
     expect(wireAudit).not.toBeNull();
     expect(wireAudit!.detachedCount).toBeGreaterThanOrEqual(4);
+    expect(wireAudit!.doorPokeCount, 'no wire may poke past closed door').toBe(0);
+    expect(wireAudit!.bayOutOfBoundsCount, 'no bay wire may leave interior bounds').toBe(0);
+    expect(wireAudit!.capPenetrationCount, 'no wire may clip into capacitor').toBe(0);
+    expect(wireAudit!.whipEscapeCount, 'no supply conductor may escape disconnect whip or pierce louvers').toBe(0);
     expect(wireAudit!.totalViolations).toBe(0);
     for (const w of wireAudit!.wires.filter((x) => x.status === 'detached')) {
       expect(w.meshVisible, `${w.wireId} must remain visible while detached`).toBe(true);
       expect(w.spadeVisible, `${w.wireId} female spade tip must remain visible while detached`).toBe(true);
     }
+
+    // v0.11.6: Wrong-terminal feedback + clean reconnect of all 4 cap wires advances OB-03 cap_swapped -> contactor_swapped
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 10);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_FAN_FANS', targetNodeId: 'CAP_C', end: 'to' }, 15);
+    const wrongMsg = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.statusMessages?.[0] ?? '');
+    expect(wrongMsg).toContain('Wrong terminal:');
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_FAN_FANS', end: 'to', hold: true }, 10);
+    await expect(page.locator('.held-wire-pill')).toContainText('Brown (FAN)');
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_FAN_FANS', targetNodeId: 'CAP_FAN', end: 'to' }, 15);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_HERM_COMPS', targetNodeId: 'CAP_HERM', end: 'to' }, 15);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_CAPC_FANR', targetNodeId: 'CAP_C', end: 'to' }, 15);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_T1_CAPC', targetNodeId: 'CAP_C', end: 'to' }, 20);
+    await page.waitForFunction(() => {
+      const steps = window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? [];
+      return steps.includes('cap_swapped');
+    }, undefined, { timeout: 5_000 });
+    await expect(page.locator('.cam-rail')).toBeVisible();
+    await expect(page.locator('.hud-bottom-row')).toBeVisible();
+    await expect(page.locator('.tutorial-coach')).toBeVisible();
 
     // v0.11.5: Verify cam-rail Top Fan / Gauges / Comp never overlap and TutorialCoach sits cleanly below cam-rail
     const hudCheck = await page.evaluate(() => {

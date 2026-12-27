@@ -52,6 +52,7 @@ import {
   getActiveObjective,
   getGeneralWrongRangeWarning,
   getTabletTutorialTarget,
+  getWireTargetCue,
   shortNodeLabel
 } from './ui/tutorialGuidance.js';
 import { ProceduralAudioEngine } from './audio/synthEngine.js';
@@ -311,6 +312,15 @@ export function App() {
     }
     if (cmd.type === 'PROBE_TO_PROBE_CHECK') {
       stowGuardUntilRef.current = 0;
+      forceUiFlushRef.current = true;
+    }
+    if (
+      cmd.type === 'LAND_WIRE' ||
+      cmd.type === 'DETACH_WIRE' ||
+      cmd.type === 'SELECT_WIRE' ||
+      cmd.type === 'TOGGLE_MOUNT_SCREW' ||
+      cmd.type === 'INSTALL_STAGED_PART'
+    ) {
       forceUiFlushRef.current = true;
     }
     if (cmd.type === 'EQUIP_TOOL') {
@@ -1057,6 +1067,30 @@ export function App() {
                 const targetMatch = nid === 'SEC_C' ? 'COIL_B' : nid;
 
                 if (ownerState.mountedState === 'new_installed') {
+                  // 1. If a MISWIRED wire is sitting on this terminal, lift it into hand immediately for one-click fix
+                  const wrongWire = wireIds.find((wid) => {
+                    const spec = WIRE_ENDPOINT_SPECS[wid];
+                    const ws = cur.electrical.wires[wid];
+                    if (!spec || !ws || ws.status === 'detached') return false;
+                    const fNode = ws.fromNodeId ?? spec.fromDefault;
+                    const tNode = ws.toNodeId ?? spec.toDefault;
+                    const onTarget = fNode === targetMatch || tNode === targetMatch;
+                    if (!onTarget) return false;
+                    const isExpected =
+                      (fNode === spec.fromDefault && tNode === spec.toDefault) ||
+                      (fNode === spec.toDefault && tNode === spec.fromDefault);
+                    return !isExpected;
+                  });
+                  if (wrongWire) {
+                    const spec = WIRE_ENDPOINT_SPECS[wrongWire];
+                    const ws = cur.electrical.wires[wrongWire];
+                    const fNode = ws?.fromNodeId ?? spec.fromDefault;
+                    const end = fNode === targetMatch ? 'from' : 'to';
+                    send({ type: 'DETACH_WIRE', wireId: wrongWire, end, hold: true });
+                    audioRef.current?.playCue('switch_off');
+                    setHoverInfo(null);
+                    return;
+                  }
                   const missingWire = wireIds.find((wid) => {
                     const spec = WIRE_ENDPOINT_SPECS[wid];
                     const ws = cur.electrical.wires[wid];
@@ -2108,7 +2142,13 @@ export function App() {
       {/* HOVER TOOLTIP */}
       {screen === 'play' && hoverInfo && (
         <div class="hover-pill" style={{ left: `${hoverInfo.x}px`, top: `${Math.max(48, hoverInfo.y)}px` }}>
-          {formatGuidedHoverTooltip(hoverInfo, tapProbeTarget, settings.guidedHints, snapshot?.workspace.heldWireId)}
+          {formatGuidedHoverTooltip(
+            hoverInfo,
+            tapProbeTarget,
+            settings.guidedHints,
+            snapshot?.workspace.heldWireId,
+            hoverInfo.wireId ? snapshot?.electrical.wires[hoverInfo.wireId]?.status : undefined
+          )}
         </div>
       )}
 
@@ -2138,12 +2178,19 @@ export function App() {
         })()}
 
       {/* HELD WIRE INDICATOR */}
-      {screen === 'play' && snapshot?.workspace.heldWireId && !showTablet && !showSchematic && !showSettings && (
-        <div class="held-wire-pill" role="status">
-          <span>Holding <b>{snapshot.workspace.heldWireId}</b> — Click compatible terminal to land</span>
-          <button onClick={() => send({ type: 'SELECT_WIRE', wireId: null })}>Drop [Esc]</button>
-        </div>
-      )}
+      {screen === 'play' && snapshot?.workspace.heldWireId && !showTablet && !showSchematic && !showSettings && (() => {
+        const cue = getWireTargetCue(snapshot.workspace.heldWireId);
+        return (
+          <div class="held-wire-pill" role="status">
+            <span>
+              {cue
+                ? <>Holding <b>{cue.shortLabel}</b> [{snapshot.workspace.heldWireId}] — click <b>{cue.expectedLabel}</b> terminal to connect</>
+                : <>Holding <b>{snapshot.workspace.heldWireId}</b> — Click compatible terminal to land</>}
+            </span>
+            <button onClick={() => send({ type: 'SELECT_WIRE', wireId: null })}>Drop [Esc]</button>
+          </div>
+        );
+      })()}
 
       {/* CAMERA SHUTTER FLASH */}
       {shutterFlash && <div class="camera-shutter-flash" aria-hidden="true" />}

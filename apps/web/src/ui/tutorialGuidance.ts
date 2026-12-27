@@ -275,19 +275,45 @@ export const NODE_PLAIN_ROLES: Record<string, string> = {
 };
 
 export const WIRE_PLAIN_ROLES: Record<string, string> = {
-  W_DISC_L1: 'W_DISC_L1 (10 AWG Black) • Disconnect Load L1 → Contactor L1',
-  W_DISC_L2: 'W_DISC_L2 (10 AWG Red) • Disconnect Load L2 → Contactor L2',
-  W_T1_CAPC: 'W_T1_CAPC (10 AWG Red) • Shunted Contactor T2 → Cap Common C',
-  W_T1_COMPC: 'W_T1_COMPC (10 AWG Black) • Contactor T1 → Compressor C',
-  W_T2_COMPR: 'W_T2_COMPR (10 AWG Red) • Contactor T2 → Compressor R',
-  W_HERM_COMPS: 'W_HERM_COMPS (12 AWG Yellow) • Cap HERM (45 µF) → Compressor S',
-  W_CAPC_FANR: 'W_CAPC_FANR (12 AWG Brown) • Cap C → Condenser Fan R',
-  W_FAN_FANS: 'W_FAN_FANS (12 AWG Purple) • Cap FAN (5 µF) → Condenser Fan S',
-  W_T1_FANC: 'W_T1_FANC (12 AWG Blue) • Contactor T1 → Condenser Fan C',
-  W_Y_HPS: 'W_Y_HPS (18 AWG Yellow) • Thermostat Y → High-Pressure Switch',
-  W_HPS_LPS: 'W_HPS_LPS (18 AWG Orange) • HPS Out → Low-Pressure Switch',
-  W_LPS_COIL: 'W_LPS_COIL (18 AWG Orange) • LPS Out → Contactor 24V Coil A'
+  W_DISC_L1: 'W_DISC_L1 (Black) • Disconnect Load L1 → Contactor L1',
+  W_DISC_L2: 'W_DISC_L2 (Red) • Disconnect Load L2 → Contactor L2',
+  W_T1_CAPC: 'Red (T2 → C) • Shunted Contactor T2 → Cap Common C',
+  W_T1_COMPC: 'W_T1_COMPC (Black) • Contactor T1 → Compressor C',
+  W_T2_COMPR: 'W_T2_COMPR (Red) • Contactor T2 → Compressor R',
+  W_HERM_COMPS: 'Yellow (Comp S → HERM) • Cap HERM (45 µF) → Compressor S',
+  W_CAPC_FANR: 'Black (Fan R → C) • Cap C → Condenser Fan R',
+  W_FAN_FANS: 'Brown (Fan S → FAN) • Cap FAN (5 µF) → Condenser Fan S',
+  W_T1_FANC: 'W_T1_FANC (Blue) • Contactor T1 → Condenser Fan C',
+  W_Y_HPS: 'W_Y_HPS (Yellow) • Thermostat Y → High-Pressure Switch',
+  W_HPS_LPS: 'W_HPS_LPS (Orange) • HPS Out → Low-Pressure Switch',
+  W_LPS_COIL: 'W_LPS_COIL (Orange) • LPS Out → Contactor 24V Coil A',
+  W_COIL_C: '24V Common (Brown) • Transformer C → Contactor Coil B'
 };
+
+export interface WireTargetCue {
+  colorName: string;
+  shortLabel: string;
+  expectedNode: string;
+  expectedLabel: string;
+}
+
+const WIRE_TARGET_CUES: Record<string, WireTargetCue> = {
+  W_T1_CAPC: { colorName: 'Red', shortLabel: 'Red (C)', expectedNode: 'CAP_C', expectedLabel: 'C' },
+  W_CAPC_FANR: { colorName: 'Black', shortLabel: 'Black (C)', expectedNode: 'CAP_C', expectedLabel: 'C' },
+  W_HERM_COMPS: { colorName: 'Yellow', shortLabel: 'Yellow (HERM)', expectedNode: 'CAP_HERM', expectedLabel: 'HERM' },
+  W_FAN_FANS: { colorName: 'Brown', shortLabel: 'Brown (FAN)', expectedNode: 'CAP_FAN', expectedLabel: 'FAN' },
+  W_DISC_L1: { colorName: 'Black', shortLabel: 'Black (L1)', expectedNode: 'L1', expectedLabel: 'L1' },
+  W_DISC_L2: { colorName: 'Red', shortLabel: 'Red (L2)', expectedNode: 'L2', expectedLabel: 'L2' },
+  W_T1_COMPC: { colorName: 'Black', shortLabel: 'Black (T1)', expectedNode: 'T1', expectedLabel: 'T1' },
+  W_T1_FANC: { colorName: 'Blue', shortLabel: 'Blue (T1)', expectedNode: 'T1', expectedLabel: 'T1' },
+  W_T2_COMPR: { colorName: 'Red', shortLabel: 'Red (T2)', expectedNode: 'T2', expectedLabel: 'T2' },
+  W_LPS_COIL: { colorName: 'Orange', shortLabel: 'Orange (COIL A)', expectedNode: 'COIL_A', expectedLabel: 'COIL A' },
+  W_COIL_C: { colorName: 'Brown', shortLabel: 'Brown (COIL B)', expectedNode: 'COIL_B', expectedLabel: 'COIL B' }
+};
+
+export function getWireTargetCue(wireId: string): WireTargetCue | null {
+  return WIRE_TARGET_CUES[wireId] ?? null;
+}
 
 export function shortNodeLabel(nodeId: string | null | undefined): string {
   if (!nodeId) return '—';
@@ -298,7 +324,8 @@ export function formatGuidedHoverTooltip(
   hover: { label: string; kind: string; nodeId?: string; wireId?: string },
   tapProbeTarget: 'red' | 'black',
   guidedHints: boolean,
-  heldWireId?: string | null
+  heldWireId?: string | null,
+  wireStatus?: 'seated' | 'partial' | 'detached'
 ): string {
   if (!guidedHints) return hover.label;
   if (hover.kind === 'loto_hasp') {
@@ -306,12 +333,20 @@ export function formatGuidedHoverTooltip(
   }
   if (hover.kind === 'terminal' && hover.nodeId) {
     if (heldWireId) {
-      return `Click to land ${heldWireId} onto ${shortNodeLabel(hover.nodeId)}`;
+      const cue = getWireTargetCue(heldWireId);
+      const tgt = shortNodeLabel(hover.nodeId);
+      return cue
+        ? `Click to land ${cue.shortLabel} onto ${tgt}`
+        : `Click to land ${heldWireId} onto ${tgt}`;
     }
     const role = NODE_PLAIN_ROLES[hover.nodeId] ?? hover.label;
     return `${role} — Click to touch ${tapProbeTarget === 'red' ? 'RED' : 'BLK'} probe`;
   }
   if (hover.kind === 'wire' && hover.wireId) {
+    const cue = getWireTargetCue(hover.wireId);
+    if (wireStatus === 'detached' && cue) {
+      return `${cue.shortLabel} — click to pick up, then click ${cue.expectedLabel} terminal`;
+    }
     const role = WIRE_PLAIN_ROLES[hover.wireId] ?? hover.label;
     return `${role} — Click to pull/hold spade`;
   }
@@ -624,6 +659,7 @@ interface PartSwapGuidance {
   batchMicroLabel: string | null;
   substepCallout: string;
   requiredDockTool: 'driver' | null;
+  wrongTerminalWarning?: string | null;
 }
 
 function getAttachedNodesForPart(part: 'cap_dual' | 'contactor', snap: SimSnapshot): string[] {
@@ -801,6 +837,73 @@ function resolveCarrierPartSwapGuidance(
         requiredDockTool: ws.activeToolId?.startsWith('driver_') ? null : 'driver'
       };
     }
+    const miswiredDetails: Array<{ wireId: string; wrongNode: string; cue: WireTargetCue }> = [];
+    const detachedWires: Array<{ wireId: string; targetNode: string; cue: WireTargetCue }> = [];
+    const wireIds = part === 'cap_dual' ? CAP_SWAP_WIRES : CONTACTOR_SWAP_WIRES;
+    const nodeFilter =
+      part === 'cap_dual'
+        ? new Set(['CAP_C', 'CAP_HERM', 'CAP_FAN'])
+        : new Set(['L1', 'L2', 'T1', 'T2', 'COIL_A', 'COIL_B']);
+    for (const wid of wireIds) {
+      const spec = WIRE_ENDPOINT_SPECS[wid];
+      const ws = snap.electrical.wires[wid];
+      const cue = getWireTargetCue(wid);
+      if (!spec || !ws || !cue) continue;
+      if (ws.status === 'detached') {
+        const tgt = nodeFilter.has(spec.toDefault)
+          ? spec.toDefault
+          : nodeFilter.has(spec.fromDefault)
+            ? spec.fromDefault
+            : cue.expectedNode;
+        detachedWires.push({ wireId: wid, targetNode: tgt === 'COIL_B' ? 'SEC_C' : tgt, cue });
+      } else {
+        const f = ws.fromNodeId ?? spec.fromDefault;
+        const t = ws.toNodeId ?? spec.toDefault;
+        const ok =
+          (f === spec.fromDefault && t === spec.toDefault) ||
+          (f === spec.toDefault && t === spec.fromDefault);
+        if (!ok) {
+          const wrongNode =
+            nodeFilter.has(t) && t !== spec.toDefault && t !== spec.fromDefault
+              ? t
+              : nodeFilter.has(f) && f !== spec.fromDefault && f !== spec.toDefault
+                ? f
+                : nodeFilter.has(t)
+                  ? t
+                  : f;
+          miswiredDetails.push({
+            wireId: wid,
+            wrongNode: wrongNode === 'COIL_B' ? 'SEC_C' : wrongNode,
+            cue
+          });
+        }
+      }
+    }
+    if (miswiredDetails.length > 0) {
+      const m = miswiredDetails[0];
+      const wLabel = shortNodeLabel(m.wrongNode);
+      const msg = `Wrong terminal: ${m.cue.colorName} (${m.cue.expectedLabel}) wire is on ${wLabel} — click ${wLabel} to lift it and move to ${m.cue.expectedLabel}!`;
+      return {
+        beaconKey: m.wrongNode,
+        batchTargetIds: [m.wrongNode],
+        batchMicroLabel: 'Wrong terminal — click to move wire',
+        substepCallout: msg,
+        wrongTerminalWarning: msg,
+        requiredDockTool: null
+      };
+    }
+    if (detachedWires.length > 0) {
+      const uniqueTargets = Array.from(new Set(detachedWires.map((d) => d.targetNode)));
+      const next = detachedWires[0];
+      const capHint = part === 'cap_dual' ? ' (C takes Red + Black)' : '';
+      return {
+        beaconKey: next.targetNode,
+        batchTargetIds: uniqueTargets,
+        batchMicroLabel: `Reconnect ${meta.short} wires (${detachedWires.length} left)`,
+        substepCallout: `Click glowing ${shortNodeLabel(next.targetNode)} to land ${next.cue.colorName} (${next.cue.expectedLabel}) wire — ${detachedWires.length} wire(s) left${capHint}`,
+        requiredDockTool: null
+      };
+    }
     const missingNodes = getMissingOrMiswiredNodesForPart(part, snap);
     if (missingNodes.length > 0) {
       return {
@@ -845,6 +948,7 @@ export function getActiveObjective(
   let targetNodes: [string, string] | null = null;
   let nextNodeId: string | null = null;
   let nextNodeLead: 'red' | 'black' | null = null;
+  let swapWrongTerminalWarning: string | null = null;
 
   switch (checkKey) {
     case 'bag_placed':
@@ -1145,6 +1249,7 @@ export function getActiveObjective(
         batchMicroLabel = g.batchMicroLabel;
         substepCallout = g.substepCallout;
         requiredDockTool = g.requiredDockTool;
+        if (g.wrongTerminalWarning) swapWrongTerminalWarning = g.wrongTerminalWarning;
       }
       break;
     }
@@ -1156,6 +1261,7 @@ export function getActiveObjective(
         batchMicroLabel = g.batchMicroLabel;
         substepCallout = g.substepCallout;
         requiredDockTool = g.requiredDockTool;
+        if (g.wrongTerminalWarning) swapWrongTerminalWarning = g.wrongTerminalWarning;
       }
       break;
     }
@@ -1455,7 +1561,9 @@ export function getActiveObjective(
   }
 
   let wrongModeWarning: string | null = null;
-  if (requiredMeterModes && recommendedMeterMode && !requiredMeterModes.includes(currentMode)) {
+  if (swapWrongTerminalWarning) {
+    wrongModeWarning = swapWrongTerminalWarning;
+  } else if (requiredMeterModes && recommendedMeterMode && !requiredMeterModes.includes(currentMode)) {
     const recLabel = METER_MODE_LABELS[recommendedMeterMode];
     wrongModeWarning = `Switch meter to ${recLabel} first — currently ${currentMode}`;
   } else {

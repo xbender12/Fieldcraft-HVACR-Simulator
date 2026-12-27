@@ -45,7 +45,7 @@ export const WIRE_ENDPOINT_SPECS: Record<string, WireEndpointSpec> = {
     toDefault: 'CAP_C',
     movableEnd: 'both',
     domain: 'high_voltage',
-    label: 'Shunt T2 → Cap C (Red 10 AWG)',
+    label: 'Red (T2 → C)',
     partGroup: 'cap_dual'
   },
   W_T1_COMPC: {
@@ -72,7 +72,7 @@ export const WIRE_ENDPOINT_SPECS: Record<string, WireEndpointSpec> = {
     toDefault: 'CAP_HERM',
     movableEnd: 'to',
     domain: 'high_voltage',
-    label: 'Comp S → Cap HERM (Yellow 12 AWG)',
+    label: 'Yellow (Comp S → HERM)',
     partGroup: 'cap_dual'
   },
   W_CAPC_FANR: {
@@ -81,7 +81,7 @@ export const WIRE_ENDPOINT_SPECS: Record<string, WireEndpointSpec> = {
     toDefault: 'CAP_C',
     movableEnd: 'to',
     domain: 'high_voltage',
-    label: 'Fan R → Cap C (Brown 12 AWG)',
+    label: 'Black (Fan R → C)',
     partGroup: 'cap_dual'
   },
   W_FAN_FANS: {
@@ -90,7 +90,7 @@ export const WIRE_ENDPOINT_SPECS: Record<string, WireEndpointSpec> = {
     toDefault: 'CAP_FAN',
     movableEnd: 'to',
     domain: 'high_voltage',
-    label: 'Fan S → Cap FAN (Purple 12 AWG)',
+    label: 'Brown (Fan S → FAN)',
     partGroup: 'cap_dual'
   },
   W_T1_FANC: {

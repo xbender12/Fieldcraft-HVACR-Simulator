@@ -2,6 +2,29 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.6] - 2026-12-26
+
+### Fixed
+- **Strict Electrical-Bay Wire Containment (`verletCable.ts`, `carrierSplitAc.ts`)**:
+  - Tightened `wireBayBounds` strictly inside all 5 bulkheads and at least `6 mm` behind the closed `PANEL_ELEC` inner plane (`[0.084..0.370] × [0.152..0.630] × [0.316..0.377]`), tightened `wireCapCylinder` (`radius: 0.032`) and `wireContactorBox`, and set `WIRE_COLLIDER_MARGIN = 0.0025`.
+  - Refactored `resolvePointAgainstWireColliders()` to resolve solids first (redirecting `+Z` pushes laterally around the capacitor/contactor instead of toward the closed door) and always enforce `clampPointToBounds()` **strictly last** (including capped `resolveSegmentMidpoint()`, in-bay upward+lateral reconnect arcs, and render-time clamping inside `rebuildGeometry()`).
+  - Fixed `setDynamicEndpoints()` to preserve the exterior chassis/whip/grommet spine (`0..grommetPinIndex`) intact and route only the bay pigtail cleanly with vertical approach stubs into top-mounted capacitor terminals.
+  - Hid live `ferruleMesh` while a cable is actively moving/reconnecting (immediately re-merged into `seatedWiresMesh` at `+0 DC` when settled) to keep `Test 14 <= 45 DC`.
+- **Disconnect Whip Routing & Conduit Entry (`carrierSplitAc.ts`, `verletCable.ts`)**:
+  - Fixed the `preCurve.getPoints(2)` collapse bug (now `Math.max(14, Math.min(28, bestWp * 2))`) and rerouted `whipCurve` cleanly `>= 55 mm` outside the left louvered wall into a batched `90°` liquid-tight knockout connector + hex locknut at the lower-left cabinet corner (`20` dense conductor samples inside the `14 mm` gray conduit).
+  - Upgraded `getBayWireAudit()` with point-to-segment perpendicular conduit distance checking across ALL wires (`doorPokeCount`, `bayOutOfBoundsCount`, `capPenetrationCount`, `whipEscapeCount`, `totalViolations`).
+- **`OB-03` Capacitor Wire Colors, Labels, Wrong-Terminal Feedback & Tutorial Advance (`packages/catalog/src/appliances/carrierSplitAc.ts`, `packages/sim-electrical/src/condenserCircuit.ts`, `textures.ts`, `carrierSplitAc.ts`, `tutorialGuidance.ts`, `simEngine.ts`, `App.tsx`)**:
+  - Unified Carrier OEM capacitor wire colors (`Red → C`, `Black → C`, `Yellow → HERM`, `Brown → FAN`) across catalog, `WIRE_ENDPOINT_SPECS`, boot colors, and UI cues.
+  - Added a high-contrast dark-navy `HERM (3) • C (4) • FAN (2)` sidewall header strip on `capSideLabel` and kept `capDomeMesh` visible above the GLB rolled rim (`polygonOffset: true`) for crisp top-down terminal labels.
+  - Exported `getWireTargetCue()`, upgraded hover/held tooltips (`Brown (FAN) — click to pick up, then click FAN terminal`), emitted explicit `Wrong terminal:` alerts in `LAND_WIRE` and `TutorialCoach`, added one-click miswired lift-to-hand on `new_installed` terminals, and flushed React state immediately (`forceUiFlushRef.current = true`) on wire/screw/install commands so `cap_swapped → contactor_swapped` advances cleanly with full HUD intact.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **11/11** Vitest files, **102/102** tests PASS (expanded `verletCable.test.ts` & `tutorialGuidance.test.ts`).
+- `npm run build`: clean Vite production build (`dist/assets/index-BR5qiOfV.js`, `482.64 kB` gzipped JS, `13.15 kB` gzipped CSS, `248.21 kB` worker).
+- Targeted Playwright E2E (`Test 1, 14, 15, 17, 23`): **5/5 PASS** (`0` console/page errors; `Test 14 <= 45 DC`, `Test 23`: `doorPokeCount: 0`, `bayOutOfBoundsCount: 0`, `capPenetrationCount: 0`, `whipEscapeCount: 0`, `totalViolations: 0`, wrong-terminal `"Wrong terminal:"` + lift + reconnect all 4 cap wires advancing `OB-03` cleanly to `contactor_swapped` with intact HUD).
+- Live Chromium `1280×800` visual inspection (`verify_v0116.mjs`, `4` screenshots, `0` fallbacks, `0/0` console/page errors): Closed cover **`24 DC`**, Exterior whip **`20 DC`**, Open bay new cap w/ dangling wires **`36 DC`**, All cap wires reconnected **`42 DC`** (`capSwappedDone: true`, `camRail/bottomRow/coach: true`).
+
 ## [0.11.5] - 2026-12-26
 
 ### Added

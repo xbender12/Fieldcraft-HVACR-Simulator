@@ -33,13 +33,15 @@ export function getWireHex(color: WireColor, colorblindMode: boolean): string {
 }
 
 /** Explicit physical clearance added around solid colliders (wireRadius + 4 mm). */
-export const WIRE_COLLIDER_MARGIN = 0.004;
+export const WIRE_COLLIDER_MARGIN = 0.0025;
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const _midTmp = new THREE.Vector3();
 const _midOrig = new THREE.Vector3();
 const _tanTmp = new THREE.Vector3();
 const _arcTmp = new THREE.Vector3();
+const MAX_MID_PUSH = 0.025;
+const _pinScratch = new THREE.Vector3();
 
 export type WireCollider =
   | { kind: 'cylinder'; id: string; cx: number; cz: number; radius: number; minY: number; maxY: number }
@@ -74,10 +76,35 @@ export function buildSpadeTipGeometry(wireRadius: number): THREE.BufferGeometry 
   return geo;
 }
 
+type BoundsCollider = Extract<WireCollider, { kind: 'bounds' }>;
+
+/**
+ * Clamp a point strictly inside an interior `bounds` collider (wire surface stays inside walls,
+ * floor, back bulkhead & behind the closed access cover). Zero allocations; returns true if moved.
+ */
+export function clampPointToBounds(pt: THREE.Vector3, wireRadius: number, bay: BoundsCollider): boolean {
+  const r = Math.max(0.001, wireRadius);
+  let moved = false;
+  const minX = bay.minX + r;
+  const maxX = bay.maxX - r;
+  const minY = bay.minY + r;
+  const maxY = bay.maxY - r;
+  const minZ = bay.minZ + r;
+  const maxZ = bay.maxZ - r;
+  if (pt.x < minX) { pt.x = minX; moved = true; }
+  else if (pt.x > maxX) { pt.x = maxX; moved = true; }
+  if (pt.y < minY) { pt.y = minY; moved = true; }
+  else if (pt.y > maxY) { pt.y = maxY; moved = true; }
+  if (pt.z < minZ) { pt.z = minZ; moved = true; }
+  else if (pt.z > maxZ) { pt.z = maxZ; moved = true; }
+  return moved;
+}
+
 /**
  * Pure collision resolver keeping Verlet wire nodes, segment midpoints & loose spade tips
- * outside solid cabinet walls, capacitor canisters, contactors, grommets, and fuse holders.
- * Enforces `wireRadius + 4 mm` safety margin on cylinder/AABB colliders.
+ * outside solid capacitor canisters, contactors, grommets, and fuse holders while ALWAYS ending
+ * strictly inside the interior `bounds` box (never pushed through the closed door / floor / back wall).
+ * Solids are resolved first (redirecting laterally instead of toward the door), bounds clamp LAST.
  * Zero allocations — mutates `pt` in place.
  */
 export function resolvePointAgainstWireColliders(
@@ -90,25 +117,22 @@ export function resolvePointAgainstWireColliders(
   let moved = false;
   const r = Math.max(0.001, wireRadius);
   const pad = r + WIRE_COLLIDER_MARGIN;
-  const boundsPad = r + 0.002;
+  let bay: BoundsCollider | null = null;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (c.kind === 'bounds' && !(ignoreIds && ignoreIds.has(c.id))) {
+      bay = c;
+      break;
+    }
+  }
+  const maxZLimit = bay ? bay.maxZ - r : Infinity;
 
   for (let i = 0; i < colliders.length; i++) {
     const col = colliders[i];
     if (ignoreIds && ignoreIds.has(col.id)) continue;
 
     if (col.kind === 'bounds') {
-      const minX = col.minX + boundsPad;
-      const maxX = col.maxX - boundsPad;
-      const minY = col.minY + boundsPad;
-      const maxY = col.maxY - boundsPad;
-      const minZ = col.minZ + boundsPad;
-      const maxZ = col.maxZ - boundsPad;
-      if (pt.x < minX) { pt.x = minX; moved = true; }
-      else if (pt.x > maxX) { pt.x = maxX; moved = true; }
-      if (pt.y < minY) { pt.y = minY; moved = true; }
-      else if (pt.y > maxY) { pt.y = maxY; moved = true; }
-      if (pt.z < minZ) { pt.z = minZ; moved = true; }
-      else if (pt.z > maxZ) { pt.z = maxZ; moved = true; }
+      continue;
     } else if (col.kind === 'cylinder') {
       if (pt.y >= col.minY - pad && pt.y <= col.maxY + pad) {
         const dx = pt.x - col.cx;
@@ -127,8 +151,14 @@ export function resolvePointAgainstWireColliders(
             nx = preferredDir.x / plen;
             nz = preferredDir.z / plen;
           }
-          pt.x = col.cx + nx * minR;
-          pt.z = col.cz + nz * minR;
+          if (col.cz + nz * minR > maxZLimit) {
+            // Never push toward the closed door: slide laterally around the can instead
+            const side = Math.abs(dx) > 1e-5 ? Math.sign(dx) : preferredDir && preferredDir.x !== 0 ? Math.sign(preferredDir.x) : 1;
+            pt.x = col.cx + side * minR;
+          } else {
+            pt.x = col.cx + nx * minR;
+            pt.z = col.cz + nz * minR;
+          }
           moved = true;
         }
       }
@@ -151,7 +181,7 @@ export function resolvePointAgainstWireColliders(
         const pushPosZ = maxZ - pt.z;
 
         // Prefer pushing out front (+Z) or sides over burying behind (-Z) against the backplate
-        let best = pushPosZ;
+        let best = maxZ > maxZLimit ? Infinity : pushPosZ;
         let axis: 'nx' | 'px' | 'ny' | 'py' | 'pz' = 'pz';
         if (pushPosX < best) { best = pushPosX; axis = 'px'; }
         if (pushNegX < best) { best = pushNegX; axis = 'nx'; }
@@ -168,6 +198,8 @@ export function resolvePointAgainstWireColliders(
     }
   }
 
+  // Interior containment ALWAYS wins last: nothing may escape the bay box
+  if (bay && clampPointToBounds(pt, r, bay)) moved = true;
   return moved;
 }
 
@@ -190,9 +222,14 @@ export function resolveSegmentMidpoint(
   _midTmp.copy(_midOrig);
   const moved = resolvePointAgainstWireColliders(_midTmp, wireRadius, colliders, preferredDir, ignoreIds);
   if (!moved) return false;
-  const dx = _midTmp.x - _midOrig.x;
-  const dy = _midTmp.y - _midOrig.y;
-  const dz = _midTmp.z - _midOrig.z;
+  let dx = _midTmp.x - _midOrig.x;
+  let dy = _midTmp.y - _midOrig.y;
+  let dz = _midTmp.z - _midOrig.z;
+  const dLen = Math.hypot(dx, dy, dz);
+  if (dLen > MAX_MID_PUSH) {
+    const s = MAX_MID_PUSH / dLen;
+    dx *= s; dy *= s; dz *= s;
+  }
   if (!aPinned && !bPinned) {
     a.x += dx; a.y += dy; a.z += dz;
     b.x += dx; b.y += dy; b.z += dz;
@@ -200,6 +237,15 @@ export function resolveSegmentMidpoint(
     a.x += dx * 2; a.y += dy * 2; a.z += dz * 2;
   } else {
     b.x += dx * 2; b.y += dy * 2; b.z += dz * 2;
+  }
+  // Keep adjusted free endpoints inside the interior box
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (c.kind === 'bounds' && !(ignoreIds && ignoreIds.has(c.id))) {
+      if (!aPinned) clampPointToBounds(a, wireRadius, c);
+      if (!bPinned) clampPointToBounds(b, wireRadius, c);
+      break;
+    }
   }
   return true;
 }
@@ -261,6 +307,8 @@ export class VerletCable {
   private readonly outwardDir: THREE.Vector3;
   private readonly _ignoreSetScratch = new Set<string>();
   private readonly _midSamples: Array<[number, number, number]> = [];
+  private boundsCollider: BoundsCollider | null = null;
+  private bayContained = false;
 
   // Reconnecting outward arc state (zero allocations during animation)
   private reconnectActive = false;
@@ -311,7 +359,7 @@ export class VerletCable {
       if (bestWp > 0 && bestWp < safePts.length - 1) {
         const preCurve = new THREE.CatmullRomCurve3(safePts.slice(0, bestWp + 1));
         const postCurve = new THREE.CatmullRomCurve3(safePts.slice(bestWp));
-        const prePts = preCurve.getPoints(2); // 3 pts
+        const prePts = preCurve.getPoints(Math.max(14, Math.min(28, bestWp * 2))); // dense whip spine (never collapsed)
         const postPts = postCurve.getPoints(6); // 7 pts (skip duplicate pin)
         sampled = [...prePts, ...postPts.slice(1)];
         pinIdx = prePts.length - 1;
@@ -464,7 +512,25 @@ export class VerletCable {
     this.material.color.set(getWireHex(this.wireColor, cb));
   }
 
+  private captureBounds(colliders: readonly WireCollider[]): void {
+    if (this.boundsCollider) return;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (c.kind === 'bounds') {
+        this.boundsCollider = c;
+        const tol = 0.012;
+        const inside = (p: THREE.Vector3) =>
+          p.x >= c.minX - tol && p.x <= c.maxX + tol &&
+          p.y >= c.minY - tol && p.y <= c.maxY + tol &&
+          p.z >= c.minZ - tol && p.z <= c.maxZ + tol;
+        this.bayContained = this.grommetPinIndex > 0 || (inside(this.origStartAnchor) && inside(this.origEndAnchor));
+        return;
+      }
+    }
+  }
+
   public resolveConnectedRestPoints(colliders: readonly WireCollider[]): void {
+    this.captureBounds(colliders);
     if (!colliders || colliders.length === 0) return;
     const n = this.restPoints.length;
     if (n < 3) return;
@@ -631,6 +697,29 @@ export class VerletCable {
     return out.copy(this.spadeTipPos);
   }
 
+  /** True when this harness is routed inside the electrical bay (audit & containment apply). */
+  public isBayContained(): boolean {
+    return this.bayContained;
+  }
+
+  /** World points strictly after the grommet pin (bay pigtail), or all points for bay-only wires. */
+  public getBayWorldPoints(): Array<[number, number, number]> {
+    const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
+    const first = this.grommetPinIndex > 0 ? this.grommetPinIndex + 1 : 0;
+    const out: Array<[number, number, number]> = [];
+    for (let i = first; i < src.length; i++) out.push([src[i].x, src[i].y, src[i].z]);
+    return out;
+  }
+
+  /** Chassis / whip spine points up to and including the grommet pin (empty for bay-only wires). */
+  public getExteriorWorldPoints(): Array<[number, number, number]> {
+    const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
+    const out: Array<[number, number, number]> = [];
+    if (this.grommetPinIndex <= 0) return out;
+    for (let i = 0; i <= this.grommetPinIndex && i < src.length; i++) out.push([src[i].x, src[i].y, src[i].z]);
+    return out;
+  }
+
   public isDetached(): boolean {
     return this.detachedEnd;
   }
@@ -700,13 +789,30 @@ export class VerletCable {
       this.recomputeSegLens();
     } else {
       const n = this.restPoints.length;
-      for (let i = 0; i < n; i++) {
-        const t = i / Math.max(1, n - 1);
-        this.restPoints[i].lerpVectors(this.startAnchor, this.endAnchor, t);
-        const arch = Math.sin(t * Math.PI);
-        this.restPoints[i].z += arch * 0.056;
-        this.restPoints[i].y += arch * 0.022;
+      const pin = this.grommetPinIndex;
+      // Preserve the entire chassis/whip/grommet spine 0..pin; re-route ONLY the bay pigtail pin..n-1
+      const pinPos = _pinScratch.copy(pin > 0 ? this.restPoints[pin] : this.startAnchor);
+      if (pin === 0) this.restPoints[0].copy(this.startAnchor);
+      const topLanding = this.endAnchor.y > 0.51;
+      const approachY = topLanding ? this.endAnchor.y + 0.018 : this.endAnchor.y;
+      const approachZ = Math.min(this.endAnchor.z, 0.364);
+      const span = Math.max(1, n - 1 - pin);
+      for (let i = pin + 1; i < n; i++) {
+        const t = (i - pin) / span;
+        const p = this.restPoints[i];
+        if (t < 0.85) {
+          const u = t / 0.85;
+          p.x = pinPos.x + (this.endAnchor.x - pinPos.x) * u;
+          p.y = pinPos.y + (approachY - pinPos.y) * u + Math.sin(u * Math.PI) * 0.012;
+          p.z = pinPos.z + (approachZ - pinPos.z) * u;
+        } else {
+          const u = (t - 0.85) / 0.15;
+          p.x = this.endAnchor.x;
+          p.y = approachY + (this.endAnchor.y - approachY) * u;
+          p.z = approachZ + (this.endAnchor.z - approachZ) * u;
+        }
       }
+      this.restPoints[n - 1].copy(this.endAnchor);
       if (colliders && colliders.length > 0) {
         this.resolveConnectedRestPoints(colliders);
       } else {
@@ -731,7 +837,7 @@ export class VerletCable {
     const dy = dir ? dir.y : 0.35;
     const dz = dir ? dir.z : 0.85;
     const len = Math.hypot(dx, dy, dz) || 1;
-    for (let i = 1; i < n - 1; i++) {
+    for (let i = Math.max(1, this.grommetPinIndex + 1); i < n - 1; i++) {
       const bell = Math.sin((Math.PI * i) / (n - 1));
       const v = strength * 18 * bell;
       this.springVels[i].x += (dx / len) * v;
@@ -763,7 +869,7 @@ export class VerletCable {
     const k = 175;
     const c = 10.5;
     let maxEnergy = 0;
-    for (let i = 1; i < this.springOffsets.length - 1; i++) {
+    for (let i = Math.max(1, this.grommetPinIndex + 1); i < this.springOffsets.length - 1; i++) {
       const o = this.springOffsets[i];
       const v = this.springVels[i];
       v.x += (-k * o.x - c * v.x) * dt;
@@ -813,6 +919,7 @@ export class VerletCable {
   }
 
   public step(dt: number, colliders?: readonly WireCollider[]): void {
+    if (colliders) this.captureBounds(colliders);
     if (this.reconnectActive) {
       this.stepReconnect(dt, colliders);
       return;
@@ -951,6 +1058,7 @@ export class VerletCable {
   }
 
   private stepReconnect(dt: number, colliders?: readonly WireCollider[]): void {
+    if (colliders) this.captureBounds(colliders);
     this.reconnectElapsed += dt;
     const u = Math.min(1, this.reconnectElapsed / this.reconnectDuration);
     const ease = u * u * (3 - 2 * u);
@@ -968,19 +1076,20 @@ export class VerletCable {
     }
     const ignoreTarget = this._ignoreSetScratch;
 
-    // Lifted outward arc for the moving spade tip (never slices straight through capacitor/contactor)
+    // Clean in-bay lift: up + lateral (never forward toward the closed access cover)
+    const lateralSign = this.outwardDir.x >= 0 ? 1 : -1;
     _arcTmp.lerpVectors(this.reconnectStartTip, this.reconnectTargetTip, ease);
-    _arcTmp.x += this.outwardDir.x * 0.055 * arcLift;
-    _arcTmp.y += 0.032 * arcLift;
-    _arcTmp.z += Math.max(this.outwardDir.z, 0.35) * 0.055 * arcLift;
+    _arcTmp.x += lateralSign * 0.022 * arcLift;
+    _arcTmp.y += 0.028 * arcLift;
+    _arcTmp.z += 0.012 * arcLift;
 
     for (let i = 0; i < n; i++) {
       this.points[i].lerpVectors(this.reconnectFromPts[i], this.restPoints[i], ease);
       if ((simFromStart && i < pinIdx) || (!simFromStart && i > pinIdx)) {
         const w = simFromStart ? (pinIdx - i) / Math.max(1, pinIdx) : (i - pinIdx) / Math.max(1, n - 1 - pinIdx);
-        this.points[i].x += this.outwardDir.x * 0.042 * arcLift * w;
-        this.points[i].y += 0.024 * arcLift * w;
-        this.points[i].z += Math.max(this.outwardDir.z, 0.35) * 0.042 * arcLift * w;
+        this.points[i].x += lateralSign * 0.016 * arcLift * w;
+        this.points[i].y += 0.020 * arcLift * w;
+        this.points[i].z += 0.008 * arcLift * w;
       }
     }
 
@@ -1087,6 +1196,12 @@ export class VerletCable {
       if (this.partialOffset) {
         pts[pts.length - 1].z += 0.014;
       }
+    }
+    if (this.boundsCollider && this.bayContained) {
+      // Final render-time containment: spring jiggle / spline overshoot can never poke through the door or floor
+      const bc = this.boundsCollider;
+      const first = this.grommetPinIndex > 0 ? this.grommetPinIndex + 1 : 1;
+      for (let i = first; i < pts.length - 1; i++) clampPointToBounds(pts[i], this.radius, bc);
     }
     const curve = new THREE.CatmullRomCurve3(pts);
     const oldGeo = this.mesh.geometry;

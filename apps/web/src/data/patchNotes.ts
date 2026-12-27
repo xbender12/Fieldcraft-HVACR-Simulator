@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.5';
+export const APP_VERSION = '0.11.6';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.6',
+    date: '2026-12-26',
+    badge: 'WIRE CONTAINMENT & OB-03 FIX',
+    title: 'Strict Bay Wire Containment, Clean Disconnect Whip & OB-03 Cap Reconnect Fix',
+    summary:
+      'Traps every Carrier 24SCA536 control-bay wire strictly inside the interior sheet-metal cavity (at least 6 mm behind the closed access door), reroutes the 240V disconnect whip cleanly outside the left louvers with dense conductor sampling, unifies OEM capacitor wire colors & C/HERM/FAN terminal labels, and adds explicit wrong-terminal feedback with one-click lift-to-fix in OB-03.',
+    highlights: [
+      { tag: 'FIX', text: 'Container-first wire collision solver: wireBayBounds now ends at z = 0.377 (>= 6 mm behind closed PANEL_ELEC inner plane), cylinder/AABB pushes redirect laterally instead of toward the door, clampPointToBounds() always runs last (including in rebuildGeometry()), and reconnect lifts stay strictly in-bay.' },
+      { tag: '3D', text: 'Fixed collapsed 3-point whip spine sampling and rerouted the gray liquid-tight disconnect whip cleanly outside the left louvered wall into a 90° lower-left cabinet knockout fitting with 20 dense conductor centerline points.' },
+      { tag: 'EDU', text: 'Unified Carrier OEM capacitor wire colors (Red → C, Black → C, Yellow → HERM, Brown → FAN), added high-contrast HERM (3) • C (4) • FAN (2) sidewall header & top dome labels, fixed setDynamicEndpoints() to preserve exterior whip spines, and added explicit Wrong Terminal warnings + one-click lift-and-move inside OB-03.' },
+      { tag: 'FIX', text: 'Upgraded getBayWireAudit() to enforce doorPokeCount === 0, bayOutOfBoundsCount === 0, capPenetrationCount === 0, and whipEscapeCount === 0 across connected, dangling, and reconnecting wires.' }
+    ]
+  },
   {
     version: '0.11.5',
     date: '2026-12-26',

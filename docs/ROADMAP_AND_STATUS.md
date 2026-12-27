@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.5`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.11.6`) from what is **planned next**.
+
+## Implemented & Verified (`v0.11.6` — Strict Bay Wire Containment, Clean Disconnect Whip & OB-03 Cap Reconnect)
+
+- [x] **Carrier Wire Containment, Disconnect Whip & `OB-03` Reconnect Fix (`v0.11.6`)**: Container-first `VerletCable` solver keeps every bay wire strictly inside `[0.084..0.370] × [0.152..0.630] × [0.316..0.377]` (`>= 6 mm` behind closed `PANEL_ELEC`), redirects solid pushes laterally, clamps inside `rebuildGeometry()`, preserves exterior whip spines in `setDynamicEndpoints()`, fixes `preCurve` whip sampling collapse, and routes the liquid-tight disconnect whip `>= 55 mm` outside left louvers into a `90°` lower-left knockout fitting (`20` samples). Unified Carrier OEM cap wire colors (`Red → C`, `Black → C`, `Yellow → HERM`, `Brown → FAN`), added `HERM (3) • C (4) • FAN (2)` sidewall header + visible top dome labels, added `getWireTargetCue()`, explicit `Wrong terminal:` alerts + one-click lift-to-move, and upgraded `getBayWireAudit()` with point-to-segment conduit checks. Verified: **6/6 typecheck, 102/102 Vitest, 5/5 targeted Playwright E2E (`Test 1, 14, 15, 17, 23`, `totalViolations === 0`, `<= 45 DC`), and 4 `1280×800` screenshots (`20–42 DC`, `0` fallbacks, `0/0` errors)**.
 
 ## Implemented & Verified (`v0.11.5` — Physical Non-Clipping Wires, Disconnect Leads, Resizable Photos & OB-03 Fixes)
 

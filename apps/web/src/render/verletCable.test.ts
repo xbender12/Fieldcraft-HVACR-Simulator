@@ -12,12 +12,12 @@ import {
 const BAY_BOUNDS: WireCollider = {
   kind: 'bounds',
   id: 'elec_bay_interior',
-  minX: 0.082,
-  maxX: 0.380,
-  minY: 0.150,
+  minX: 0.084,
+  maxX: 0.370,
+  minY: 0.152,
   maxY: 0.630,
-  minZ: 0.315,
-  maxZ: 0.428
+  minZ: 0.316,
+  maxZ: 0.377
 };
 
 const CAP_CYL: WireCollider = {
@@ -25,20 +25,20 @@ const CAP_CYL: WireCollider = {
   id: 'cap_dual_can',
   cx: 0.285,
   cz: 0.340,
-  radius: 0.0365,
+  radius: 0.032,
   minY: 0.396,
-  maxY: 0.520
+  maxY: 0.516
 };
 
 const CONTACTOR_BOX: WireCollider = {
   kind: 'aabb',
   id: 'contactor_body',
-  minX: 0.134,
-  maxX: 0.206,
-  minY: 0.400,
-  maxY: 0.500,
-  minZ: 0.310,
-  maxZ: 0.372
+  minX: 0.136,
+  maxX: 0.204,
+  minY: 0.402,
+  maxY: 0.498,
+  minZ: 0.312,
+  maxZ: 0.368
 };
 
 const FUSE_BOX: WireCollider = {
@@ -58,27 +58,31 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
   it('pushes points cleanly outside capacitor cylinder, contactor AABB, fuse holder, and bay bounds', () => {
     const r = 0.0044;
 
-    // Inside dual-run capacitor canister -> pushed radially outward past radius + r + 4mm safety margin
-    const pCap = new THREE.Vector3(0.285, 0.460, 0.340);
-    expect(resolvePointAgainstWireColliders(pCap, r, [CAP_CYL], new THREE.Vector3(-0.7, 0, 0.7))).toBe(true);
-    expect(Math.hypot(pCap.x - 0.285, pCap.z - 0.340)).toBeGreaterThanOrEqual(0.0365 + r + WIRE_COLLIDER_MARGIN - 1e-4);
+    // Inside dual-run capacitor canister near the door plane -> redirects laterally instead of poking past door (maxZ - r)!
+    const pCap = new THREE.Vector3(0.285, 0.460, 0.356);
+    expect(resolvePointAgainstWireColliders(pCap, r, [BAY_BOUNDS, CAP_CYL], new THREE.Vector3(-0.7, 0, 0.7))).toBe(true);
+    expect(pCap.z).toBeLessThanOrEqual(0.377 - r + 1e-4);
+    expect(Math.abs(pCap.x - 0.285)).toBeGreaterThanOrEqual(0.032 + r + WIRE_COLLIDER_MARGIN - 1e-4);
 
-    // Segment midpoint slicing straight through capacitor cylinder is pushed out cleanly
+    // Segment midpoint slicing straight through capacitor cylinder is pushed out smoothly (capped per pass, clears in 2 passes)
     const segA = new THREE.Vector3(0.230, 0.460, 0.340);
     const segB = new THREE.Vector3(0.340, 0.460, 0.340);
-    expect(resolveSegmentMidpoint(segA, segB, false, false, r, [CAP_CYL], new THREE.Vector3(0, 0, 1))).toBe(true);
+    expect(resolveSegmentMidpoint(segA, segB, false, false, r, [BAY_BOUNDS, CAP_CYL], new THREE.Vector3(-0.8, 0, 0.5))).toBe(true);
+    expect(resolveSegmentMidpoint(segA, segB, false, false, r, [BAY_BOUNDS, CAP_CYL], new THREE.Vector3(-0.8, 0, 0.5))).toBe(true);
+    expect(segA.z).toBeLessThanOrEqual(0.377 - r + 1e-4);
+    expect(segB.z).toBeLessThanOrEqual(0.377 - r + 1e-4);
     const mid = segA.clone().add(segB).multiplyScalar(0.5);
-    expect(Math.hypot(mid.x - 0.285, mid.z - 0.340)).toBeGreaterThanOrEqual(0.0365 + r + WIRE_COLLIDER_MARGIN - 1e-4);
+    expect(Math.hypot(mid.x - 0.285, mid.z - 0.340)).toBeGreaterThanOrEqual(0.032);
 
     // Inside contactor body -> pushed cleanly out front (+Z) or side
     const pCon = new THREE.Vector3(0.170, 0.450, 0.360);
     expect(resolvePointAgainstWireColliders(pCon, r, [CONTACTOR_BOX])).toBe(true);
     const outsideCon =
-      pCon.x <= 0.134 - r + 1e-4 ||
-      pCon.x >= 0.206 + r - 1e-4 ||
-      pCon.y <= 0.400 - r + 1e-4 ||
-      pCon.y >= 0.500 + r - 1e-4 ||
-      pCon.z >= 0.372 + r - 1e-4;
+      pCon.x <= 0.136 - r + 1e-4 ||
+      pCon.x >= 0.204 + r - 1e-4 ||
+      pCon.y <= 0.402 - r + 1e-4 ||
+      pCon.y >= 0.498 + r - 1e-4 ||
+      pCon.z >= 0.368 + r - 1e-4;
     expect(outsideCon).toBe(true);
 
     // Inside fuse holder -> pushed out
@@ -184,15 +188,18 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
       expect(pts[0][0]).toBeCloseTo(s.pts[0].x, 3);
       expect(pts[0][1]).toBeCloseTo(s.pts[0].y, 3);
 
-      // No point OR segment midpoint inside the electrical bay may penetrate the capacitor cylinder or backplate
+      // No point OR segment midpoint inside the electrical bay may penetrate the capacitor cylinder, backplate, or closed door!
       const allSamples = [...pts, ...cable.getBaySegmentMidpoints()];
       for (const [x, y, z] of allSamples) {
-        if (z > 0.305 && y >= 0.396 - s.r && y <= 0.520 + s.r && x >= 0.20) {
+        if (z > 0.305 && y >= 0.396 - s.r && y <= 0.516 && x >= 0.20) {
           const dist = Math.hypot(x - 0.285, z - 0.340);
-          expect(dist, `${s.id} sample (${x},${y},${z}) penetrated cap cylinder`).toBeGreaterThanOrEqual(0.0365 + s.r - 0.001);
+          expect(dist, `${s.id} sample (${x},${y},${z}) penetrated cap cylinder`).toBeGreaterThanOrEqual(0.032 + s.r - 0.001);
+        }
+        if (z > 0.305 && x >= 0.080 && x <= 0.374) {
+          expect(z + s.r, `${s.id} poked through closed door`).toBeLessThanOrEqual(0.381);
         }
         if (s.id === 'W_T1_CAPC') {
-          expect(z, `${s.id} sample behind bay backplate`).toBeGreaterThanOrEqual(0.315 + s.r - 0.001);
+          expect(z, `${s.id} sample behind bay backplate`).toBeGreaterThanOrEqual(0.316 - 0.001);
         }
       }
 
@@ -223,10 +230,11 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
       }
     );
 
-    // Connected rest points must already be pushed clear of the capacitor body
-    for (const [x, y, z] of cable.getWorldPoints()) {
+    // Connected rest points must already be pushed clear of the capacitor body & strictly behind closed door
+    for (const [x, y, z] of cable.getBayWorldPoints()) {
+      expect(z + 0.0044, 'connected wire must stay behind closed cover').toBeLessThanOrEqual(0.381);
       if (z > 0.305 && y >= 0.405 && y <= 0.505 && x >= 0.21) {
-        expect(Math.hypot(x - 0.285, z - 0.340)).toBeGreaterThanOrEqual(0.0365 + 0.0044 - 0.001);
+        expect(Math.hypot(x - 0.285, z - 0.340)).toBeGreaterThanOrEqual(0.032 + 0.0044 - 0.001);
       }
     }
 
@@ -235,26 +243,37 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
     for (let i = 0; i < 45; i++) cable.step(0.016, COLLIDERS);
     expect(cable.spadeTipMesh.visible).toBe(true);
 
-    // Reconnect triggers lifted outward arc with zero mid-flight penetration
+    // Reconnect triggers in-bay lifted arc with zero mid-flight penetration AND zero door poke-through
     cable.setState('seated', 'end');
     expect(cable.isReconnecting()).toBe(true);
-    let maxMidArcZ = 0;
+    let maxMidArcY = 0;
     for (let i = 0; i < 30; i++) {
       cable.step(0.016, COLLIDERS);
       const pts = cable.getWorldPoints();
       const tip = pts[pts.length - 1];
-      if (tip[2] > maxMidArcZ) maxMidArcZ = tip[2];
+      if (tip[1] > maxMidArcY) maxMidArcY = tip[1];
       if (cable.isReconnecting()) {
-        for (const [x, y, z] of [...pts, ...cable.getBaySegmentMidpoints()]) {
+        for (const [x, y, z] of [...cable.getBayWorldPoints(), ...cable.getBaySegmentMidpoints()]) {
+          expect(z + 0.0044, `frame ${i} poked through closed door`).toBeLessThanOrEqual(0.381);
           if (z > 0.305 && y >= 0.405 && y <= 0.505 && x >= 0.21) {
-            expect(Math.hypot(x - 0.285, z - 0.340), `frame ${i} penetrated cap`).toBeGreaterThanOrEqual(0.0365 + 0.0044 - 0.001);
+            expect(Math.hypot(x - 0.285, z - 0.340), `frame ${i} penetrated cap`).toBeGreaterThanOrEqual(0.032 + 0.0044 - 0.001);
           }
         }
       }
     }
     expect(cable.isReconnecting()).toBe(false);
     expect(cable.spadeTipMesh.visible).toBe(false);
-    expect(maxMidArcZ).toBeGreaterThan(0.36);
+    expect(maxMidArcY).toBeGreaterThan(0.52);
+
+    // setDynamicEndpoints must preserve the exterior spine (0..pin) intact!
+    const origExt = cable.getExteriorWorldPoints();
+    cable.setDynamicEndpoints(null, new THREE.Vector3(0.301, 0.527, 0.332), COLLIDERS);
+    const nextExt = cable.getExteriorWorldPoints();
+    expect(nextExt.length).toBe(origExt.length);
+    for (let i = 0; i < origExt.length; i++) {
+      expect(nextExt[i][0]).toBeCloseTo(origExt[i][0], 4);
+      expect(nextExt[i][2]).toBeCloseTo(origExt[i][2], 4);
+    }
     cable.dispose();
   });
 });

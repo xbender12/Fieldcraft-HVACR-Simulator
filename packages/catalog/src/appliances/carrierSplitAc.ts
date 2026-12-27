@@ -364,7 +364,7 @@ export const CARRIER_24SCA536_DEF: ApplianceDef = {
       toPartId: 'comp_zp36',
       toPinId: 'S',
       awg: 12,
-      color: 'BR',
+      color: 'YL',
       ferruleLabel: 'HERM-S',
       isFieldWiring: false,
       verletControlPoints: [[0.30, 0.51, 0.33], [0.22, 0.41, 0.20], [0.03, 0.21, 0.08]]
@@ -388,7 +388,7 @@ export const CARRIER_24SCA536_DEF: ApplianceDef = {
       toPartId: 'fan_psc',
       toPinId: 'S',
       awg: 16,
-      color: 'PR',
+      color: 'BR',
       ferruleLabel: 'FAN-S',
       isFieldWiring: false,
       verletControlPoints: [[0.31, 0.52, 0.31], [0.29, 0.62, 0.20], [0.03, 0.67, 0.03]]
