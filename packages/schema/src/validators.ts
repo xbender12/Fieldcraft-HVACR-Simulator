@@ -106,6 +106,17 @@ export const ScenarioEnvironmentConfigSchema = z.object({
   calendarDateLabel: z.string().optional()
 });
 
+export const SignOffGateItemSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  passed: z.boolean()
+});
+
+export const SignOffGateSchema = z.object({
+  canSignOff: z.boolean(),
+  items: z.array(SignOffGateItemSchema)
+});
+
 export const SiteTypeSchema = z.enum([
   'residential_pad',
   'commercial_rooftop',

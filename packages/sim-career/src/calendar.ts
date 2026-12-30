@@ -41,14 +41,96 @@ function dayOfYearToMonthDay(year: number, dayOfYear: number): { month: number; 
   return { month: 12, dayOfMonth: 31 };
 }
 
+const DEFAULT_SEASON_DATE_LABELS: Record<Season, string> = {
+  spring: 'Apr 15',
+  summer: 'Jul 15',
+  fall: 'Oct 15',
+  winter: 'Jan 15'
+};
+
 /**
  * Maps a 1-indexed calendar month (1..12) to a meteorological/service season.
  */
-function seasonFromMonth(month: number): Season {
-  if (month >= 3 && month <= 5) return 'spring'; // Mar .. May
-  if (month >= 6 && month <= 8) return 'summer'; // Jun .. Aug
-  if (month >= 9 && month <= 11) return 'fall'; // Sep .. Nov
+export function seasonFromMonth(month: number): Season {
+  const m = Math.max(1, Math.min(12, Math.floor(month)));
+  if (m >= 3 && m <= 5) return 'spring'; // Mar .. May
+  if (m >= 6 && m <= 8) return 'summer'; // Jun .. Aug
+  if (m >= 9 && m <= 11) return 'fall'; // Sep .. Nov
   return 'winter'; // Dec .. Feb
+}
+
+/**
+ * Parses a YYYY-MM-DD calendar date string into validated numeric year, month (1..12), and dayOfMonth.
+ * Returns null if malformed or out-of-range (respects leap years for Feb 29).
+ */
+export function parseDateIso(
+  dateIso: string
+): { year: number; month: number; dayOfMonth: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateIso.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const dayOfMonth = Number(match[3]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(dayOfMonth)) {
+    return null;
+  }
+  if (month < 1 || month > 12) return null;
+  const maxDay = monthLengths(year)[month - 1];
+  if (dayOfMonth < 1 || dayOfMonth > maxDay) return null;
+  return { year, month, dayOfMonth };
+}
+
+/**
+ * Derives the meteorological season deterministically from an ISO calendar date (`YYYY-MM-DD`).
+ */
+export function seasonFromDateIso(dateIso: string): Season {
+  const parsed = parseDateIso(dateIso);
+  if (!parsed) return 'summer';
+  return seasonFromMonth(parsed.month);
+}
+
+/**
+ * Formats an ISO calendar date (`YYYY-MM-DD`) as a short label like "Dec 26" or "Feb 29".
+ */
+export function formatDateIsoLabel(dateIso: string): string | undefined {
+  const parsed = parseDateIso(dateIso);
+  if (!parsed) return undefined;
+  return `${MONTH_SHORT_NAMES[parsed.month - 1]} ${parsed.dayOfMonth}`;
+}
+
+/**
+ * Returns a canonical mid-season calendar date label (e.g. "Oct 15" for fall) when
+ * no explicit calendar date is supplied or when a Sandbox season override is applied.
+ */
+export function defaultDateLabelForSeason(season: Season): string {
+  return DEFAULT_SEASON_DATE_LABELS[season];
+}
+
+/**
+ * Parses a short calendar label like "Jun 16" or "Feb 29" into its meteorological season.
+ * Returns null if the label does not start with a recognized 3-letter month name.
+ */
+export function seasonFromDateLabel(dateLabel?: string): Season | null {
+  if (!dateLabel) return null;
+  const match = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\b/i.exec(
+    dateLabel.trim()
+  );
+  if (!match) return null;
+  const monPrefix = match[1].charAt(0).toUpperCase() + match[1].slice(1).toLowerCase();
+  const idx = MONTH_SHORT_NAMES.indexOf(monPrefix as (typeof MONTH_SHORT_NAMES)[number]);
+  if (idx < 0) return null;
+  return seasonFromMonth(idx + 1);
+}
+
+/**
+ * Returns true when `dateLabel` parses to a calendar month that belongs to `season`.
+ */
+export function isDateLabelConsistentWithSeason(
+  dateLabel: string | undefined,
+  season: Season
+): boolean {
+  const labelSeason = seasonFromDateLabel(dateLabel);
+  return labelSeason !== null && labelSeason === season;
 }
 
 /**

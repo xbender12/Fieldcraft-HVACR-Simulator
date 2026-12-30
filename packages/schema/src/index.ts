@@ -800,6 +800,17 @@ export interface ElectricalSnapshot {
   meterFuseBlown: boolean;
 }
 
+export interface SignOffGateItem {
+  id: string;
+  label: string;
+  passed: boolean;
+}
+
+export interface SignOffGate {
+  canSignOff: boolean;
+  items: SignOffGateItem[];
+}
+
 export interface WorkspaceSnapshot {
   bagPlaced: boolean;
   bagOpen: boolean;
@@ -828,6 +839,7 @@ export interface WorkspaceSnapshot {
   heldWireEnd: 'from' | 'to' | null;
   physicalParts: Record<SwappablePartKey, PhysicalPartState>;
   miswiredWireIds: string[];
+  requireManualDoorOpen: boolean;
 }
 
 export interface FryerSurfaceTemps {
@@ -890,13 +902,29 @@ export interface SimSnapshot {
   wastedParts: string[];
   safetyViolations: string[];
   environment?: ScenarioEnvironmentConfig;
+  signOffGate: SignOffGate;
 }
 
+export type SandboxEnvironmentPatch = Partial<
+  Pick<
+    ScenarioEnvironmentConfig,
+    | 'seed'
+    | 'season'
+    | 'timeOfDay'
+    | 'weather'
+    | 'layoutPreset'
+    | 'ambientTempF'
+    | 'calendarDateLabel'
+    | 'unitPlacementSlot'
+  >
+>;
+
 export type SimCommand =
-  | { type: 'LOAD_TICKET'; ticket: JobTicket; mode: 'career' | 'sandbox'; refrigerantOverride?: RefrigerantId; ownedToolIds?: string[]; equippedByCat?: Partial<Record<ToolCategory, string>> }
+  | { type: 'LOAD_TICKET'; ticket: JobTicket; mode: 'career' | 'sandbox'; refrigerantOverride?: RefrigerantId; ownedToolIds?: string[]; equippedByCat?: Partial<Record<ToolCategory, string>>; calendar?: CareerCalendarState }
   | { type: 'SET_TIME_LAPSE'; scale: 1 | 4 }
   | { type: 'SET_AMBIENT'; ambientTempF: number }
   | { type: 'SET_ENVIRONMENT'; environment: ScenarioEnvironmentConfig }
+  | { type: 'SET_SANDBOX_ENVIRONMENT'; patch: SandboxEnvironmentPatch }
   | { type: 'SET_ELEVATION'; elevationFt: number }
   | { type: 'SET_REFRIGERANT'; refrigerant: RefrigerantId }
   | { type: 'TOGGLE_FAULT'; faultId: string; enabled: boolean }
@@ -942,6 +970,7 @@ export type SimCommand =
   | { type: 'MARK_SCHEMATIC_OPENED' }
   | { type: 'MARK_PHOTO_TAKEN' }
   | { type: 'SUBMIT_DIAGNOSIS'; epaLog?: EpaLeakLogRecord; difficulty?: 'apprentice' | 'journeyman' | 'master' }
+  | { type: 'COMPLETE_TICKET'; epaLog?: EpaLeakLogRecord; difficulty?: 'apprentice' | 'journeyman' | 'master' }
   | { type: 'STEP_SIM'; dtMs: number }
   | { type: 'TOGGLE_FRYER_DOOR'; open: boolean }
   | { type: 'TOGGLE_GAS_SUPPLY'; open: boolean }

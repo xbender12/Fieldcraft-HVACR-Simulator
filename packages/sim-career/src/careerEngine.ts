@@ -11,7 +11,12 @@ import {
   WorkmanshipManifest
 } from '@hvac/schema';
 import { scheduleCallbacksFromManifest } from './callbackEngine.js';
-import { advanceCareerCalendar, createInitialCareerCalendar } from './calendar.js';
+import {
+  advanceCareerCalendar,
+  createInitialCareerCalendar,
+  formatCalendarDate,
+  seasonFromMonth
+} from './calendar.js';
 import { runWorkspaceIntegrityCheck } from './toolBag.js';
 
 const VALID_RANKS: readonly CareerRank[] = [
@@ -125,7 +130,13 @@ export function hydrateLegacyCareerProfile(
   // Backfill missing or incomplete calendar deterministically from inGameDay
   let calendar: CareerCalendarState;
   if (isValidCalendarState(raw.calendar)) {
-    calendar = { ...raw.calendar };
+    const derivedSeason = seasonFromMonth(raw.calendar.month);
+    const derivedLabel = formatCalendarDate(raw.calendar.year, raw.calendar.dayOfYear);
+    calendar = {
+      ...raw.calendar,
+      season: derivedSeason,
+      dateLabel: derivedLabel
+    };
   } else {
     const partialCal = isPlainRecord(raw.calendar)
       ? (raw.calendar as Partial<CareerCalendarState>)

@@ -15,6 +15,7 @@ import {
   createNewFsrsCard,
   DEFAULT_CLIMATE_REGION_ID,
   formatCalendarDate,
+  formatDateIsoLabel,
   fsrsRetrievability,
   generateDailyChallengeTicket,
   generateJobsiteVariation,
@@ -22,12 +23,15 @@ import {
   getClimateRegionProfile,
   getDailySeedForDate,
   hydrateLegacyCareerProfile,
+  isDateLabelConsistentWithSeason,
   KITCHEN_LAYOUT_PRESETS,
   purchaseTool,
   reviewFsrsCard,
   runWorkspaceIntegrityCheck,
   scheduleCallbacksFromManifest,
+  seasonFromDateIso,
   seasonFromDayOfYear,
+  seasonFromMonth,
   selectPostJobQuizItems,
   TUTORIAL_FIXED_ENVIRONMENTS,
   YARD_LAYOUT_PRESETS
@@ -842,5 +846,107 @@ describe('Legacy Career Profile Hydration & Migration', () => {
     expect(seasonFromDayOfYear(61, 2028)).toBe('spring');
     expect(seasonFromDayOfYear(152, 2028)).toBe('spring'); // May 31, 2028
     expect(seasonFromDayOfYear(153, 2028)).toBe('summer'); // Jun 1, 2028
+  });
+
+  it('derives season strictly from month/dateIso across all 4 seasonal boundaries and leap day', () => {
+    expect(seasonFromMonth(1)).toBe('winter');
+    expect(seasonFromMonth(2)).toBe('winter');
+    expect(seasonFromMonth(3)).toBe('spring');
+    expect(seasonFromMonth(5)).toBe('spring');
+    expect(seasonFromMonth(6)).toBe('summer');
+    expect(seasonFromMonth(8)).toBe('summer');
+    expect(seasonFromMonth(9)).toBe('fall');
+    expect(seasonFromMonth(11)).toBe('fall');
+    expect(seasonFromMonth(12)).toBe('winter');
+
+    // Exact boundary transitions + leap day Feb 29
+    expect(seasonFromDateIso('2026-02-28')).toBe('winter');
+    expect(seasonFromDateIso('2026-03-01')).toBe('spring');
+    expect(seasonFromDateIso('2026-05-31')).toBe('spring');
+    expect(seasonFromDateIso('2026-06-01')).toBe('summer');
+    expect(seasonFromDateIso('2026-08-31')).toBe('summer');
+    expect(seasonFromDateIso('2026-09-01')).toBe('fall');
+    expect(seasonFromDateIso('2026-11-30')).toBe('fall');
+    expect(seasonFromDateIso('2026-12-01')).toBe('winter');
+    expect(seasonFromDateIso('2028-02-29')).toBe('winter');
+    expect(formatDateIsoLabel('2028-02-29')).toBe('Feb 29');
+    expect(formatDateIsoLabel('2026-03-01')).toBe('Mar 1');
+    expect(formatDateIsoLabel('2026-09-01')).toBe('Sep 1');
+  });
+
+  it('never pairs mismatched calendarDateLabel with season across Career, Daily, and Random/Sandbox calls', () => {
+    // Regression guard for the "Jun 16 • Fall" bug
+    const jun16Cal = advanceCareerCalendar(createInitialCareerCalendar(), 1);
+    expect(jun16Cal.dateLabel).toBe('Jun 16');
+    expect(jun16Cal.season).toBe('summer');
+
+    // 1. Career calendar call on Jun 16 MUST stay Summer + Jun 16
+    const careerEnv = generateScenarioEnvironment({
+      applianceId: 'carrier_24sca536_3ton',
+      seedSource: 'career_calendar',
+      calendar: jun16Cal,
+      ticketId: 'DISP-CAREER-JUN16'
+    });
+    expect(careerEnv.season).toBe('summer');
+    expect(careerEnv.calendarDateLabel).toBe('Jun 16');
+    expect(isDateLabelConsistentWithSeason(careerEnv.calendarDateLabel, careerEnv.season)).toBe(true);
+
+    // 2. Daily calls across all 4 boundary dates + leap day ignore Jun 16 career calendar and match dateIso
+    const dailyCases: Array<{ dateIso: string; expectedSeason: 'spring' | 'summer' | 'fall' | 'winter'; expectedLabel: string }> = [
+      { dateIso: '2026-03-01', expectedSeason: 'spring', expectedLabel: 'Mar 1' },
+      { dateIso: '2026-06-01', expectedSeason: 'summer', expectedLabel: 'Jun 1' },
+      { dateIso: '2026-09-01', expectedSeason: 'fall', expectedLabel: 'Sep 1' },
+      { dateIso: '2026-12-01', expectedSeason: 'winter', expectedLabel: 'Dec 1' },
+      { dateIso: '2028-02-29', expectedSeason: 'winter', expectedLabel: 'Feb 29' }
+    ];
+    for (const c of dailyCases) {
+      const env = generateScenarioEnvironment({
+        applianceId: 'carrier_24sca536_3ton',
+        seedSource: 'daily_date',
+        dateIso: c.dateIso,
+        calendar: jun16Cal
+      });
+      expect(env.season).toBe(c.expectedSeason);
+      expect(env.calendarDateLabel).toBe(c.expectedLabel);
+      expect(isDateLabelConsistentWithSeason(env.calendarDateLabel, env.season)).toBe(true);
+    }
+
+    // 3. Random/Sandbox calls (even when career calendar is passed) NEVER emit Jun 16 + Fall/Winter/Spring
+    for (let i = 0; i < 32; i++) {
+      const envAc = generateScenarioEnvironment({
+        applianceId: 'carrier_24sca536_3ton',
+        seedSource: 'sandbox_rng',
+        seed: `RND-SYNC-AC-${i}`,
+        calendar: jun16Cal
+      });
+      expect(envAc.calendarDateLabel).toBeDefined();
+      expect(
+        isDateLabelConsistentWithSeason(envAc.calendarDateLabel, envAc.season),
+        `Mismatch on AC seed ${i}: ${envAc.calendarDateLabel} vs ${envAc.season}`
+      ).toBe(true);
+
+      const envFry = generateScenarioEnvironment({
+        applianceId: PITCO_SG14_APPLIANCE_ID,
+        seedSource: 'sandbox_rng',
+        seed: `RND-SYNC-FRY-${i}`,
+        calendar: jun16Cal
+      });
+      expect(envFry.calendarDateLabel).toBeDefined();
+      expect(
+        isDateLabelConsistentWithSeason(envFry.calendarDateLabel, envFry.season),
+        `Mismatch on Fryer seed ${i}: ${envFry.calendarDateLabel} vs ${envFry.season}`
+      ).toBe(true);
+    }
+
+    // 4. Explicit season override in Sandbox syncs calendarDateLabel to match the overridden season
+    const fallOverride = generateScenarioEnvironment({
+      applianceId: 'carrier_24sca536_3ton',
+      seedSource: 'sandbox_rng',
+      calendar: jun16Cal,
+      overrides: { season: 'fall' }
+    });
+    expect(fallOverride.season).toBe('fall');
+    expect(fallOverride.calendarDateLabel).not.toBe('Jun 16');
+    expect(isDateLabelConsistentWithSeason(fallOverride.calendarDateLabel, 'fall')).toBe(true);
   });
 });

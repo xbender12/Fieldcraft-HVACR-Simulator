@@ -9,6 +9,15 @@ import {
   WeatherMood,
   YardLayoutPreset
 } from '@hvac/schema';
+import {
+  defaultDateLabelForSeason,
+  formatCalendarDate,
+  formatDateIsoLabel,
+  isDateLabelConsistentWithSeason,
+  seasonFromDateIso,
+  seasonFromDateLabel,
+  seasonFromMonth
+} from './calendar.js';
 import { getClimateRegionProfile } from './climateProfiles.js';
 import { dateStringToSeed, mulberry32 } from './faultGenerator.js';
 
@@ -50,7 +59,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 84
+    ambientTempF: 84,
+    calendarDateLabel: 'Jun 15'
   },
   'OB-02': {
     seed: 'TUTORIAL-OB-02',
@@ -60,7 +70,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 88
+    ambientTempF: 88,
+    calendarDateLabel: 'Jun 15'
   },
   'OB-03': {
     seed: 'TUTORIAL-OB-03',
@@ -70,7 +81,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 94
+    ambientTempF: 94,
+    calendarDateLabel: 'Jun 15'
   },
   'OB-04': {
     seed: 'TUTORIAL-OB-04',
@@ -80,7 +92,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 95
+    ambientTempF: 95,
+    calendarDateLabel: 'Jun 15'
   },
   'FRY-01': {
     seed: 'TUTORIAL-FRY-01',
@@ -90,7 +103,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 86
+    ambientTempF: 86,
+    calendarDateLabel: 'Jun 15'
   },
   'FRY-02': {
     seed: 'TUTORIAL-FRY-02',
@@ -100,7 +114,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 88
+    ambientTempF: 88,
+    calendarDateLabel: 'Jun 15'
   },
   'FRY-03': {
     seed: 'TUTORIAL-FRY-03',
@@ -110,7 +125,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 90
+    ambientTempF: 90,
+    calendarDateLabel: 'Jun 15'
   },
   'LAB-01': {
     seed: 'TUTORIAL-LAB-01',
@@ -120,7 +136,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 82
+    ambientTempF: 82,
+    calendarDateLabel: 'Jun 15'
   },
   'LAB-02': {
     seed: 'TUTORIAL-LAB-02',
@@ -130,7 +147,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 88
+    ambientTempF: 88,
+    calendarDateLabel: 'Jun 15'
   },
   'LAB-03': {
     seed: 'TUTORIAL-LAB-03',
@@ -140,7 +158,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 85
+    ambientTempF: 85,
+    calendarDateLabel: 'Jun 15'
   },
   'LAB-04': {
     seed: 'TUTORIAL-LAB-04',
@@ -150,7 +169,8 @@ export const TUTORIAL_FIXED_ENVIRONMENTS: Record<string, ScenarioEnvironmentConf
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
-    ambientTempF: 86
+    ambientTempF: 86,
+    calendarDateLabel: 'Jun 15'
   }
 };
 
@@ -225,6 +245,13 @@ export function generateScenarioEnvironment(
       seed: opts.overrides?.seed ?? opts.seed ?? fixed.seed,
       seedSource: opts.overrides?.seedSource ?? fixed.seedSource
     };
+    if (!opts.overrides?.season && opts.overrides?.calendarDateLabel) {
+      const derivedSeason = seasonFromDateLabel(opts.overrides.calendarDateLabel);
+      if (derivedSeason) merged.season = derivedSeason;
+    }
+    if (!isDateLabelConsistentWithSeason(merged.calendarDateLabel, merged.season)) {
+      merged.calendarDateLabel = defaultDateLabelForSeason(merged.season);
+    }
     merged.ambientTempF = isKitchen
       ? clampKitchenTempF(merged.ambientTempF)
       : clampOutdoorTempF(merged.ambientTempF);
@@ -244,17 +271,28 @@ export function generateScenarioEnvironment(
       timeOfDay: 'midday',
       weather: 'clear',
       ambientTempF: isKitchen ? 86 : 88,
+      calendarDateLabel: 'Jun 15',
       ...opts.overrides
     };
+    if (!opts.overrides?.season && opts.overrides?.calendarDateLabel) {
+      const derivedSeason = seasonFromDateLabel(opts.overrides.calendarDateLabel);
+      if (derivedSeason) base.season = derivedSeason;
+    }
+    if (!isDateLabelConsistentWithSeason(base.calendarDateLabel, base.season)) {
+      base.calendarDateLabel = defaultDateLabelForSeason(base.season);
+    }
     base.ambientTempF = isKitchen
       ? clampKitchenTempF(base.ambientTempF)
       : clampOutdoorTempF(base.ambientTempF);
     return base;
   }
 
+  const effectiveDailyIso =
+    opts.dateIso && opts.dateIso.trim().length >= 10 ? opts.dateIso.trim().slice(0, 10) : '2026-12-26';
+
   const effectiveSeed =
     opts.seedSource === 'daily_date'
-      ? (opts.seed ?? getDailySeedForDate(opts.dateIso))
+      ? (opts.seed ?? getDailySeedForDate(effectiveDailyIso))
       : opts.seedSource === 'career_calendar'
         ? (opts.seed ??
           `CAREER-D${opts.calendar?.inGameDay ?? 1}-${opts.calendar?.dateLabel ?? 'Jun 15'}-${opts.ticketId ?? opts.applianceId}`)
@@ -272,11 +310,42 @@ export function generateScenarioEnvironment(
     : DEFAULT_YARD_PLACEMENT_SLOTS[layoutPreset as YardLayoutPreset];
 
   const seasonOrder: readonly Season[] = ['spring', 'summer', 'fall', 'winter'];
-  const season: Season =
-    opts.overrides?.season ??
-    (opts.seedSource === 'career_calendar' && opts.calendar
-      ? opts.calendar.season
-      : seasonOrder[Math.floor(rng() * seasonOrder.length)]);
+  const overrideLabelSeason = opts.overrides?.calendarDateLabel
+    ? seasonFromDateLabel(opts.overrides.calendarDateLabel)
+    : null;
+
+  let season: Season;
+  let calendarDateLabel: string;
+
+  if (opts.overrides?.season) {
+    season = opts.overrides.season;
+    calendarDateLabel = isDateLabelConsistentWithSeason(opts.overrides.calendarDateLabel, season)
+      ? opts.overrides.calendarDateLabel!
+      : opts.calendar && isDateLabelConsistentWithSeason(opts.calendar.dateLabel, season)
+        ? opts.calendar.dateLabel
+        : defaultDateLabelForSeason(season);
+  } else if (overrideLabelSeason && opts.overrides?.calendarDateLabel) {
+    season = overrideLabelSeason;
+    calendarDateLabel = opts.overrides.calendarDateLabel;
+  } else if (opts.seedSource === 'daily_date') {
+    season = seasonFromDateIso(effectiveDailyIso);
+    calendarDateLabel = formatDateIsoLabel(effectiveDailyIso) ?? defaultDateLabelForSeason(season);
+  } else if (opts.seedSource === 'career_calendar' && opts.calendar) {
+    season = seasonFromMonth(opts.calendar.month);
+    const derivedLabel =
+      opts.calendar.dateLabel && isDateLabelConsistentWithSeason(opts.calendar.dateLabel, season)
+        ? opts.calendar.dateLabel
+        : formatCalendarDate(opts.calendar.year, opts.calendar.dayOfYear);
+    calendarDateLabel = isDateLabelConsistentWithSeason(derivedLabel, season)
+      ? derivedLabel
+      : defaultDateLabelForSeason(season);
+  } else if (opts.dateIso) {
+    season = seasonFromDateIso(opts.dateIso);
+    calendarDateLabel = formatDateIsoLabel(opts.dateIso) ?? defaultDateLabelForSeason(season);
+  } else {
+    season = seasonOrder[Math.floor(rng() * seasonOrder.length)];
+    calendarDateLabel = defaultDateLabelForSeason(season);
+  }
 
   const seasonRange = climate.seasons[season];
   const rawAmbient = isKitchen
@@ -298,9 +367,13 @@ export function generateScenarioEnvironment(
     timeOfDay,
     weather,
     ambientTempF,
-    calendarDateLabel: opts.calendar?.dateLabel,
+    calendarDateLabel,
     ...opts.overrides
   };
+
+  if (!isDateLabelConsistentWithSeason(config.calendarDateLabel, config.season)) {
+    config.calendarDateLabel = defaultDateLabelForSeason(config.season);
+  }
 
   config.ambientTempF = isKitchen
     ? clampKitchenTempF(config.ambientTempF)

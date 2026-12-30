@@ -1,21 +1,26 @@
 import {
   ApplianceKind,
   BlackBoxEvent,
+  CareerCalendarState,
   FryerSnapshot,
   getApplianceKind,
   InvoiceBreakdown,
   JobTicket,
+  KitchenLayoutPreset,
   MeterMode,
   PhysicalPartState,
   PitcoGasKnobState,
   RefrigerantId,
   SafetyStrikeEvent,
   ScenarioEnvironmentConfig,
+  SignOffGate,
+  SignOffGateItem,
   SimCommand,
   SimSnapshot,
   SwappablePartKey,
   ToolCategory,
-  WorkmanshipManifest
+  WorkmanshipManifest,
+  YardLayoutPreset
 } from '@hvac/schema';
 import {
   APPLIANCE_PLUGIN_REGISTRY,
@@ -27,8 +32,12 @@ import {
 } from '@hvac/catalog';
 import {
   calculateJobInvoice,
+  defaultDateLabelForSeason,
   generateScenarioEnvironment,
-  TUTORIAL_FIXED_ENVIRONMENTS
+  isDateLabelConsistentWithSeason,
+  KITCHEN_LAYOUT_PRESETS,
+  TUTORIAL_FIXED_ENVIRONMENTS,
+  YARD_LAYOUT_PRESETS
 } from '@hvac/sim-career';
 import {
   CondenserElectricalParams,
@@ -66,6 +75,21 @@ const TOOL_MAP = new Map(TOOL_CATALOG.map((t) => [t.id, t]));
 const CARRIER_FAULT_ID_SET = new Set(SPLIT_AC_FAULTS.map((f) => f.id));
 const PITCO_FAULT_ID_SET = new Set(PITCO_SG14_FAULTS.map((f) => f.id));
 const PITCO_WIRE_ID_SET = new Set<string>(PITCO_WIRE_IDS);
+const YARD_LAYOUT_PRESET_SET = new Set<string>(YARD_LAYOUT_PRESETS);
+const KITCHEN_LAYOUT_PRESET_SET = new Set<string>(KITCHEN_LAYOUT_PRESETS);
+
+const YARD_PLACEMENT_SLOTS: Record<YardLayoutPreset, string> = {
+  open_patio: 'pad_center',
+  side_yard_alley: 'alley_center',
+  left_corner_alcove: 'alcove_left',
+  right_breezeway_shrubs: 'breezeway_right'
+};
+
+const KITCHEN_PLACEMENT_SLOTS: Record<KitchenLayoutPreset, string> = {
+  wide_chain_cookline: 'cookline_center',
+  tight_diner_corner: 'corner_left',
+  cluttered_prep_alcove: 'prep_alcove'
+};
 
 const PITCO_VALID_NODE_SET = new Set([
   'TP',
@@ -457,10 +481,15 @@ function createInitialFryerState(
 
 function resolveScenarioEnvironment(
   ticket: JobTicket,
-  mode: 'career' | 'sandbox'
+  mode: 'career' | 'sandbox',
+  calendar?: CareerCalendarState
 ): ScenarioEnvironmentConfig {
   if (ticket.environment) {
-    return { ...ticket.environment };
+    const copy = { ...ticket.environment };
+    if (!isDateLabelConsistentWithSeason(copy.calendarDateLabel, copy.season)) {
+      copy.calendarDateLabel = defaultDateLabelForSeason(copy.season);
+    }
+    return copy;
   }
   const isTutorialFixed =
     Boolean(ticket.isOnboarding) ||
@@ -478,6 +507,7 @@ function resolveScenarioEnvironment(
     seedSource,
     ticketId: ticket.ticketId,
     seed: ticket.ticketId,
+    calendar,
     dateIso: ticket.dailySeedDate
   });
   if (!isTutorialFixed && Number.isFinite(ticket.ambientTempF)) {
@@ -487,6 +517,65 @@ function resolveScenarioEnvironment(
       : Math.max(50, Math.min(112, Math.round(ticket.ambientTempF)));
   }
   return env;
+}
+
+function applyEnvironmentUpdate(
+  s: WorkerState,
+  incoming: ScenarioEnvironmentConfig
+): void {
+  const isPitco = isPitcoState(s);
+  const rawTemp = Number.isFinite(incoming.ambientTempF)
+    ? incoming.ambientTempF
+    : s.environment.ambientTempF;
+  const clampedAmbient = isPitco
+    ? Math.max(74, Math.min(104, Math.round(rawTemp)))
+    : Math.max(50, Math.min(115, Math.round(rawTemp)));
+
+  let layoutPreset = incoming.layoutPreset;
+  let unitPlacementSlot = incoming.unitPlacementSlot;
+
+  if (isPitco) {
+    if (!KITCHEN_LAYOUT_PRESET_SET.has(layoutPreset)) {
+      layoutPreset = KITCHEN_LAYOUT_PRESET_SET.has(s.environment.layoutPreset)
+        ? s.environment.layoutPreset
+        : 'wide_chain_cookline';
+      unitPlacementSlot =
+        KITCHEN_PLACEMENT_SLOTS[layoutPreset as KitchenLayoutPreset] ?? 'cookline_center';
+    } else if (!unitPlacementSlot) {
+      unitPlacementSlot =
+        KITCHEN_PLACEMENT_SLOTS[layoutPreset as KitchenLayoutPreset] ?? 'cookline_center';
+    }
+  } else {
+    if (!YARD_LAYOUT_PRESET_SET.has(layoutPreset)) {
+      layoutPreset = YARD_LAYOUT_PRESET_SET.has(s.environment.layoutPreset)
+        ? s.environment.layoutPreset
+        : 'open_patio';
+      unitPlacementSlot =
+        YARD_PLACEMENT_SLOTS[layoutPreset as YardLayoutPreset] ?? 'pad_center';
+    } else if (!unitPlacementSlot) {
+      unitPlacementSlot =
+        YARD_PLACEMENT_SLOTS[layoutPreset as YardLayoutPreset] ?? 'pad_center';
+    }
+  }
+
+  const season = incoming.season;
+  const calendarDateLabel = isDateLabelConsistentWithSeason(incoming.calendarDateLabel, season)
+    ? incoming.calendarDateLabel
+    : defaultDateLabelForSeason(season);
+
+  s.environment = {
+    ...incoming,
+    layoutPreset,
+    unitPlacementSlot,
+    season,
+    ambientTempF: clampedAmbient,
+    calendarDateLabel
+  };
+  s.thermoState.ambientTempF = clampedAmbient;
+  if (isPitco) {
+    s.fryer!.oilVat.ambientTempF = clampedAmbient;
+  }
+  recomputeSimulation(s, 0.2, true);
 }
 
 function recomputePitco(s: WorkerState, dtSec: number): void {
@@ -920,10 +1009,11 @@ function createWorkerState(
   mode: 'career' | 'sandbox',
   refrigerantOverride?: RefrigerantId,
   ownedToolIds?: string[],
-  equippedByCat?: Partial<Record<ToolCategory, string>>
+  equippedByCat?: Partial<Record<ToolCategory, string>>,
+  calendar?: CareerCalendarState
 ): WorkerState {
   const isPitco = getApplianceKind(ticket.applianceId) === 'pitco_sg14';
-  const environment = resolveScenarioEnvironment(ticket, mode);
+  const environment = resolveScenarioEnvironment(ticket, mode, calendar);
   const effectiveAmbientF = isPitco
     ? Math.max(74, Math.min(104, environment.ambientTempF))
     : Math.max(50, Math.min(115, environment.ambientTempF));
@@ -1350,7 +1440,226 @@ function recomputeCarrier(s: WorkerState, dtSec: number, immediateThermo = false
   checkOnboardingMilestones(s);
 }
 
+function isSignOffMetaStep(checkKey: string): boolean {
+  return /^(sign_off|work_order_signed_off|submit_diagnosis|complete_ticket)$/i.test(checkKey);
+}
+
+function computeRequireManualDoorOpen(s: WorkerState): boolean {
+  if (!isPitcoState(s)) return false;
+  if (!s.ticket.isOnboarding || !s.ticket.onboardingSteps?.length) return false;
+  return s.ticket.onboardingSteps.some(
+    (st) => st.checkKey === 'fry_door_opened' && !s.completedSteps.has('fry_door_opened')
+  );
+}
+
+function collectActiveUnstowedTools(s: WorkerState): string[] {
+  const leftSet = new Set<string>(s.leftInUnitToolIds);
+  if (s.activeToolId) leftSet.add(s.activeToolId);
+  if (s.redNode || s.blackNode || s.clampedWireId) {
+    leftSet.add(s.equippedByCat.meter ?? 'meter_klein_mm325');
+  }
+  if (
+    !isPitcoState(s) &&
+    (s.thermoState.manifoldConnected.suction || s.thermoState.manifoldConnected.liquid)
+  ) {
+    leftSet.add(s.equippedByCat.manifold ?? 'manifold_yj_42004');
+  }
+  return Array.from(leftSet);
+}
+
+/**
+ * Deterministic, appliance- and ticket-aware work-order sign-off gate.
+ * Prevents premature Step-1 cash-out exploits while keeping Mistake Labs and Sandbox lockout-free
+ * and strictly separating Carrier 24SCA536 AC rules from Pitco SG14 gas fryer rules.
+ */
+function evaluateSignOffGate(s: WorkerState): SignOffGate {
+  const items: SignOffGateItem[] = [];
+  const isPitco = isPitcoState(s);
+  const adapter = getWorkerApplianceAdapter(s.ticket.applianceId);
+
+  // Safe Mistake Labs (LAB-01..LAB-04): gate strictly on the lab's learning steps (no closeout lockout)
+  if (s.ticket.isMistakeLab) {
+    const labSteps = (s.ticket.onboardingSteps ?? []).filter((st) => !isSignOffMetaStep(st.checkKey));
+    for (const st of labSteps) {
+      items.push({
+        id: `lab_step_${st.id}`,
+        label: st.instruction,
+        passed: s.completedSteps.has(st.checkKey)
+      });
+    }
+    const canSignOff = s.mode === 'sandbox' ? true : items.every((item) => item.passed);
+    return { canSignOff, items };
+  }
+
+  // Guided Tutorials (OB-01..04, FRY-01..03): require all ticket onboarding steps (except any final sign-off meta-step)
+  if (s.ticket.isOnboarding && s.ticket.onboardingSteps && s.ticket.onboardingSteps.length > 0) {
+    const reqSteps = s.ticket.onboardingSteps.filter((st) => !isSignOffMetaStep(st.checkKey));
+    const doneCount = reqSteps.filter((st) => s.completedSteps.has(st.checkKey)).length;
+    const nextMissing = reqSteps.find((st) => !s.completedSteps.has(st.checkKey));
+    const allStepsDone = doneCount === reqSteps.length;
+    items.push({
+      id: 'tutorial_steps',
+      label: allStepsDone
+        ? `Guided tutorial steps completed (${doneCount}/${reqSteps.length})`
+        : `Complete guided steps (${doneCount}/${reqSteps.length}) — next: ${nextMissing?.instruction ?? 'finish remaining steps'}`,
+      passed: allStepsDone
+    });
+  }
+
+  // Active ticket faults resolved
+  if (s.ticket.activeFaultIds.length > 0 || s.activeFaultIds.size > 0) {
+    const remaining = Array.from(s.activeFaultIds);
+    items.push({
+      id: 'faults_resolved',
+      label:
+        remaining.length === 0
+          ? 'All active faults resolved'
+          : `Resolve active fault(s): ${remaining.map((id) => adapter.getFaultLabel(id)).join(', ')}`,
+      passed: remaining.length === 0
+    });
+  }
+
+  // Appliance-specific closeout checks
+  if (isPitco) {
+    const f = s.fryer!;
+    items.push({
+      id: 'pitco_door_closed',
+      label: f.doorOpen ? 'Close fryer front access door' : 'Front access door closed',
+      passed: !f.doorOpen
+    });
+
+    const gasIssues: string[] = [];
+    if (!f.drainValveClosed) gasIssues.push('close oil drain valve');
+    if (!f.gasSupplyOpen) gasIssues.push('open manual gas shutoff valve');
+    if (f.oilVat.hiLimitTripped) gasIssues.push('reset 450°F Hi-Limit (cool oil < 405°F)');
+    if (!f.pilotLit) gasIssues.push('relight standing pilot flame');
+    if (f.gasKnob !== 'ON') gasIssues.push('turn gas valve knob to ON');
+    items.push({
+      id: 'pitco_gas_pilot_ready',
+      label:
+        gasIssues.length === 0
+          ? 'Manual gas valve open, pilot lit & fryer ready for service'
+          : `Restore fryer operating state: ${gasIssues.join(', ')}`,
+      passed: gasIssues.length === 0
+    });
+
+    const detachedCount = PITCO_WIRE_IDS.filter(
+      (wid) => f.wireStates[wid]?.status === 'detached'
+    ).length;
+    const miswiredCount = computePitcoMiswiredIds(f).length;
+    if (detachedCount > 0 || miswiredCount > 0) {
+      const wireIssues: string[] = [];
+      if (detachedCount > 0) wireIssues.push(`${detachedCount} detached millivolt wire(s)`);
+      if (miswiredCount > 0) wireIssues.push(`${miswiredCount} miswired terminal(s)`);
+      items.push({
+        id: 'pitco_wiring_intact',
+        label: `Restore millivolt wiring: ${wireIssues.join(', ')}`,
+        passed: false
+      });
+    }
+
+    const leftTools = collectActiveUnstowedTools(s);
+    items.push({
+      id: 'tools_stowed',
+      label:
+        leftTools.length === 0
+          ? 'Tools stowed cleanly'
+          : `Stow active tools cleanly (${leftTools.length} remaining)`,
+      passed: leftTools.length === 0
+    });
+  } else {
+    const elecScrewsInstalled = 4 - s.elecScrewsRemoved.size;
+    const topScrewsInstalled = 4 - s.topScrewsRemoved.size;
+    const coverAndScrewsOk =
+      !s.elecPanelRemoved &&
+      s.elecScrewsRemoved.size === 0 &&
+      !s.topGrilleRemoved &&
+      s.topScrewsRemoved.size === 0;
+    let coverLabel = 'Electrical cover & 4/4 screws reinstalled';
+    if (!coverAndScrewsOk) {
+      const coverParts: string[] = [];
+      if (s.elecPanelRemoved) coverParts.push('reinstall electrical cover');
+      if (s.elecScrewsRemoved.size > 0) {
+        coverParts.push(`install electrical cover screws (${elecScrewsInstalled}/4)`);
+      }
+      if (s.topGrilleRemoved) coverParts.push('reinstall top fan grille');
+      if (s.topScrewsRemoved.size > 0) {
+        coverParts.push(`install top grille screws (${topScrewsInstalled}/4)`);
+      }
+      coverLabel = coverParts.join(', ');
+      coverLabel = coverLabel.charAt(0).toUpperCase() + coverLabel.slice(1);
+    }
+    items.push({
+      id: 'carrier_cover_screws',
+      label: coverLabel,
+      passed: coverAndScrewsOk
+    });
+
+    const uninstalledParts = (
+      Object.entries(s.physicalParts) as Array<[SwappablePartKey, PhysicalPartState]>
+    )
+      .filter(([, p]) => p.mountedState === 'removed')
+      .map(([k]) => k);
+    const missingMountScrews = (Object.values(s.physicalParts) as PhysicalPartState[]).reduce(
+      (sum, p) => sum + p.mountingScrewsRemoved.length,
+      0
+    );
+    const detachedWireCount =
+      Object.values(s.elec.wireStates).filter((w) => w.status === 'detached').length +
+      countStagedWires(s);
+    const miswiredCount = computeMiswiredWireIds(s).length;
+    if (
+      uninstalledParts.length > 0 ||
+      missingMountScrews > 0 ||
+      detachedWireCount > 0 ||
+      miswiredCount > 0
+    ) {
+      const hwIssues: string[] = [];
+      if (uninstalledParts.length > 0) hwIssues.push(`install removed part(s): ${uninstalledParts.join(', ')}`);
+      if (missingMountScrews > 0) hwIssues.push(`${missingMountScrews} mounting screw(s) missing`);
+      if (detachedWireCount > 0) hwIssues.push(`${detachedWireCount} detached wire(s)`);
+      if (miswiredCount > 0) hwIssues.push(`${miswiredCount} wire(s) on wrong terminal`);
+      items.push({
+        id: 'carrier_parts_wiring',
+        label: `Secure components & wiring: ${hwIssues.join(', ')}`,
+        passed: false
+      });
+    }
+
+    const powerIssues: string[] = [];
+    if (s.lotoInstalled) powerIssues.push('remove red LOTO padlock');
+    if (!s.elec.disconnectClosed) powerIssues.push('close 60A disconnect (ON)');
+    if (s.disconnectDoorOpen) powerIssues.push('close 60A disconnect box door');
+    items.push({
+      id: 'carrier_power_restored',
+      label:
+        powerIssues.length === 0
+          ? 'LOTO removed & 60A disconnect closed (ON)'
+          : `Restore power: ${powerIssues.join(', ')}`,
+      passed: powerIssues.length === 0
+    });
+
+    const leftTools = collectActiveUnstowedTools(s);
+    const jumpersCount = s.elec.activeJumpers.length;
+    const toolsOk = leftTools.length === 0 && jumpersCount === 0;
+    const toolIssues: string[] = [];
+    if (leftTools.length > 0) toolIssues.push(`stow active tools (${leftTools.length})`);
+    if (jumpersCount > 0) toolIssues.push(`remove test jumpers (${jumpersCount})`);
+    items.push({
+      id: 'tools_stowed',
+      label: toolsOk ? 'Tools stowed cleanly' : `Clean up workspace: ${toolIssues.join(', ')}`,
+      passed: toolsOk
+    });
+  }
+
+  // Sandbox free-play reports status transparently without soft-locking exploration
+  const canSignOff = s.mode === 'sandbox' ? true : items.every((item) => item.passed);
+  return { canSignOff, items };
+}
+
 function buildSnapshot(s: WorkerState): SimSnapshot {
+  const signOffGate = evaluateSignOffGate(s);
+  const requireManualDoorOpen = computeRequireManualDoorOpen(s);
   if (isPitcoState(s)) {
     const f = s.fryer!;
     const nodeVoltagesToGnd: Record<string, number> = {};
@@ -1466,7 +1775,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
           contactor: { ...s.physicalParts.contactor, mountingScrewsRemoved: [], requiredMountingScrews: [] },
           fan_motor: { ...s.physicalParts.fan_motor, mountingScrewsRemoved: [], requiredMountingScrews: [] }
         },
-        miswiredWireIds: computePitcoMiswiredIds(f)
+        miswiredWireIds: computePitcoMiswiredIds(f),
+        requireManualDoorOpen
       },
       pendingBlackBox: s.pendingBlackBox,
       safetyStrikes: s.safetyStrikes,
@@ -1476,7 +1786,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
       completedOnboardingSteps: Array.from(s.completedSteps),
       toolCallCounts: { ...s.toolCallCounts },
       wastedParts: [...s.wastedParts],
-      safetyViolations: [...s.safetyViolations]
+      safetyViolations: [...s.safetyViolations],
+      signOffGate
     };
   }
 
@@ -1622,7 +1933,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
         contactor: { ...s.physicalParts.contactor, mountingScrewsRemoved: [...s.physicalParts.contactor.mountingScrewsRemoved], requiredMountingScrews: [...s.physicalParts.contactor.requiredMountingScrews] },
         fan_motor: { ...s.physicalParts.fan_motor, mountingScrewsRemoved: [...s.physicalParts.fan_motor.mountingScrewsRemoved], requiredMountingScrews: [...s.physicalParts.fan_motor.requiredMountingScrews] }
       },
-      miswiredWireIds: computeMiswiredWireIds(s)
+      miswiredWireIds: computeMiswiredWireIds(s),
+      requireManualDoorOpen
     },
     pendingBlackBox: s.pendingBlackBox,
     safetyStrikes: s.safetyStrikes,
@@ -1632,7 +1944,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
     completedOnboardingSteps: Array.from(s.completedSteps),
     toolCallCounts: { ...s.toolCallCounts },
     wastedParts: [...s.wastedParts],
-    safetyViolations: [...s.safetyViolations]
+    safetyViolations: [...s.safetyViolations],
+    signOffGate
   };
 }
 
@@ -1677,7 +1990,8 @@ function createSimEngineImpl(
         cmd.mode,
         cmd.refrigerantOverride,
         cmd.ownedToolIds,
-        cmd.equippedByCat
+        cmd.equippedByCat,
+        cmd.calendar
       );
       return emitSnapshot();
 
@@ -1703,16 +2017,30 @@ function createSimEngineImpl(
 
     case 'SET_ENVIRONMENT': {
       if (!Number.isFinite(cmd.environment.ambientTempF)) return emitSnapshot();
-      const isPitco = isPitcoState(state);
-      const clampedAmbient = isPitco
-        ? Math.max(74, Math.min(104, Math.round(cmd.environment.ambientTempF)))
-        : Math.max(50, Math.min(115, Math.round(cmd.environment.ambientTempF)));
-      state.environment = { ...cmd.environment, ambientTempF: clampedAmbient };
-      state.thermoState.ambientTempF = clampedAmbient;
-      if (isPitco) {
-        state.fryer!.oilVat.ambientTempF = clampedAmbient;
+      applyEnvironmentUpdate(state, cmd.environment);
+      return emitSnapshot();
+    }
+
+    case 'SET_SANDBOX_ENVIRONMENT': {
+      const p = cmd.patch;
+      if (p.ambientTempF !== undefined && !Number.isFinite(p.ambientTempF)) {
+        return emitSnapshot();
       }
-      recomputeSimulation(state, 0.2, true);
+      const nextSeason = p.season ?? state.environment.season;
+      const nextDateLabel =
+        p.calendarDateLabel !== undefined
+          ? p.calendarDateLabel
+          : p.season && p.season !== state.environment.season
+            ? defaultDateLabelForSeason(nextSeason)
+            : state.environment.calendarDateLabel;
+      const merged: ScenarioEnvironmentConfig = {
+        ...state.environment,
+        ...p,
+        seedSource: 'sandbox_rng',
+        season: nextSeason,
+        calendarDateLabel: nextDateLabel
+      };
+      applyEnvironmentUpdate(state, merged);
       return emitSnapshot();
     }
 
@@ -2915,7 +3243,33 @@ function createSimEngineImpl(
       }
       break;
 
+    case 'COMPLETE_TICKET':
     case 'SUBMIT_DIAGNOSIS': {
+      const gate = evaluateSignOffGate(state);
+      if (!gate.canSignOff) {
+        const missingReasons = gate.items.filter((item) => !item.passed).map((item) => item.label);
+        pushMsg(state, `Cannot sign off yet — missing: ${missingReasons.join('; ')}`);
+        const blockedInvoice: InvoiceBreakdown = {
+          ticketId: state.ticket.ticketId,
+          basePayoutUsd: 0,
+          speedBonusUsd: 0,
+          precisionBonusUsd: 0,
+          safetyBonusUsd: 0,
+          wastedPartsDeductionUsd: 0,
+          loanerFeesUsd: 0,
+          epaFinesUsd: 0,
+          totalPayoutUsd: 0,
+          xpEarned: 0,
+          trustDelta: 0,
+          remainingFaults: Array.from(state.activeFaultIds),
+          integrityWarnings: [],
+          integrityBlocked: true,
+          integrityBlockReasons: missingReasons,
+          scheduledCallback: null
+        };
+        state.pendingInvoice = blockedInvoice;
+        return emitSnapshot(blockedInvoice);
+      }
       if (isPitcoState(state)) {
         const f = state.fryer!;
         const leftSet = new Set<string>(state.leftInUnitToolIds);
