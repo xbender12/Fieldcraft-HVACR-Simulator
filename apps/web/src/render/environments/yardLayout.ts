@@ -52,7 +52,7 @@ export const YARD_GROUND_LAYERS = {
   padSkirtTopY: -0.006,
   apronTopY: -0.002,
   padExclusionBox: { minX: -0.54, maxX: 0.54, minZ: -0.54, maxZ: 0.54 },
-  apronFootprint: { minX: -1.06, maxX: -0.14, minZ: 0.545, maxZ: 1.06 }
+  apronFootprint: { minX: -0.96, maxX: -0.02, minZ: 0.545, maxZ: 1.02 }
 } as const;
 
 /**
@@ -276,7 +276,6 @@ const BASE_HOUSE_AND_PAD: readonly YardModulePlacement[] = [
   { id: 'wall_main', modelKey: 'yard_house_wall', position: [0, -0.024, HOUSE_WALL_Z] },
   { id: 'wall_left', modelKey: 'yard_house_wall', position: [-3.0, -0.024, HOUSE_WALL_Z] },
   { id: 'wall_right', modelKey: 'yard_house_wall', position: [3.0, -0.024, HOUSE_WALL_Z] },
-  { id: 'wall_far_r', modelKey: 'yard_house_wall', position: [6.0, -0.024, HOUSE_WALL_Z] },
   { id: 'wall_accents', modelKey: 'yard_house_accents', position: [0, -0.024, HOUSE_WALL_Z] },
   // 4 mm drop prevents Z-fighting with Carrier's concretePad top surface (Y = 0.000)
   // Grass rim top of yard_ground_pad sits at Y = -0.026 m flush with fallbackLawnMesh!
@@ -295,7 +294,8 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     walkBoundsZ: [0.25, 4.2],
     fenceRuns: [
       { id: 'fence_r', start: [4.25, -0.58], end: [4.25, 4.65] },
-      { id: 'fence_b', start: [-3.40, 4.65], end: [4.25, 4.65], yOffset: 0.0005 }
+      { id: 'fence_l', start: [-4.45, -0.58], end: [-4.45, 4.65] },
+      { id: 'fence_b', start: [-4.45, 4.65], end: [4.25, 4.65], yOffset: 0.0005 }
     ],
     placements: [
       ...BASE_HOUSE_AND_PAD,
@@ -306,7 +306,8 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     ],
     propBoxes: [
       { id: 'fence_r', min: [4.19, 0, -0.58], max: [4.31, 1.85, 4.65] },
-      { id: 'fence_b', min: [-3.40, 0, 4.59], max: [4.25, 1.85, 4.71] },
+      { id: 'fence_l', min: [-4.51, 0, -0.58], max: [-4.39, 1.85, 4.65] },
+      { id: 'fence_b', min: [-4.45, 0, 4.59], max: [4.25, 1.85, 4.71] },
       { id: 'shrub_r0', min: [1.65, 0, -0.49], max: [2.85, 0.72, 0.21] },
       { id: 'shrub_l0', min: [-2.60, 0, -0.46], max: [-1.50, 0.70, 0.18] }
     ]
@@ -317,7 +318,9 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
     walkBoundsX: [-1.95, 3.4],
     walkBoundsZ: [0.25, 2.02],
     fenceRuns: [
-      { id: 'fence_alley', start: [-3.80, 2.35], end: [5.40, 2.35] }
+      { id: 'fence_r_wing', start: [4.25, -0.58], end: [4.25, 2.35] },
+      { id: 'fence_l_wing', start: [-3.80, -0.58], end: [-3.80, 2.35] },
+      { id: 'fence_alley', start: [-3.80, 2.35], end: [4.25, 2.35], yOffset: 0.0005 }
     ],
     placements: [
       ...BASE_HOUSE_AND_PAD,
@@ -327,7 +330,9 @@ export const YARD_LAYOUT_SPECS: Record<YardLayoutPreset, YardLayoutSpec> = {
       { id: 'shrub_alley_r', modelKey: 'yard_shrub_cluster', position: [2.55, SHRUB_Y, 1.92], rotationY: 2.9, scale: [0.92, 0.92, 0.92] }
     ],
     propBoxes: [
-      { id: 'fence_alley', min: [-3.80, 0, 2.29], max: [5.40, 1.85, 2.41] },
+      { id: 'fence_r_wing', min: [4.19, 0, -0.58], max: [4.31, 1.85, 2.35] },
+      { id: 'fence_l_wing', min: [-3.86, 0, -0.58], max: [-3.74, 1.85, 2.35] },
+      { id: 'fence_alley', min: [-3.80, 0, 2.29], max: [4.25, 1.85, 2.41] },
       { id: 'shrub_l0', min: [-2.60, 0, -0.45], max: [-1.50, 0.68, 0.17] },
       { id: 'shrub_r0', min: [1.58, 0, -0.46], max: [2.72, 0.70, 0.18] },
       { id: 'shrub_alley_l', min: [-2.26, 0, 1.63], max: [-1.24, 0.63, 2.21] },
@@ -553,6 +558,7 @@ export class YardLayout {
   private glbDynamicMeshes: THREE.Mesh[] = [];
   private glbDynamicGeos: THREE.BufferGeometry[] = [];
   private glbDynamicMats: THREE.Material[] = [];
+  private staticMat: THREE.MeshStandardMaterial | null = null;
   private foliageMat: THREE.MeshStandardMaterial | null = null;
 
   private persistentGeos: THREE.BufferGeometry[] = [];
@@ -666,6 +672,7 @@ export class YardLayout {
     this.glbDynamicMeshes = [];
     this.glbDynamicGeos = [];
     this.glbDynamicMats = [];
+    this.staticMat = null;
     this.foliageMat = null;
   }
 
@@ -698,6 +705,44 @@ export class YardLayout {
     const tmpScale = new THREE.Vector3(1, 1, 1);
     const yAxis = new THREE.Vector3(0, 1, 0);
     const tempGeosToDispose: THREE.BufferGeometry[] = [];
+
+    // Helper to add grounded static concrete/edging strips directly into YardStatic_Matte (+0 DC!)
+    const pushStaticBox = (
+      w: number,
+      h: number,
+      d: number,
+      cx: number,
+      topY: number,
+      cz: number,
+      color: number
+    ) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(cx, topY - h * 0.5, cz);
+      tempGeosToDispose.push(g);
+      staticParts.push({ geo: g, color, matrix: identityMat });
+    };
+
+    // Grounded concrete foundation skirt sealing bottom of house walls flush into lawn (zero gap under vents)
+    pushStaticBox(9.0, 0.044, 0.18, 0.0, 0.002, HOUSE_WALL_Z - 0.072, 0x4b5563);
+
+    // Non-overlapping gravel bed landscape edging rails (flush with house wall, interrupted cleanly at apron!)
+    const edgeCol = 0x2f353d;
+    const edgeTop = YARD_GROUND_LAYERS.edgingTopY;
+    const edgeH = 0.020;
+    const edgeT = 0.024;
+    // Right border (x=+0.75, z=-0.56..+0.76)
+    pushStaticBox(edgeT, edgeH, 1.32, 0.752, edgeTop, 0.10, edgeCol);
+    // Front border east of apron (x=-0.015..+0.76, z=+0.75)
+    pushStaticBox(0.775, edgeH, edgeT, 0.3725, edgeTop, 0.752, edgeCol);
+    // Left border north of apron (x=-0.75, z=-0.56..+0.54)
+    pushStaticBox(edgeT, edgeH, 1.10, -0.752, edgeTop, -0.01, edgeCol);
+
+    // Grounded concrete driveway apron beneath Career/Daily Call service_van (+0 DC, clear of shrub_l0!)
+    if (preset === 'open_patio' || preset === 'right_breezeway_shrubs') {
+      pushStaticBox(2.60, 0.030, 4.30, -3.12, -0.020, 2.47, 0x9aa3ae);
+      pushStaticBox(2.58, 0.004, 0.022, -3.12, -0.0185, 1.80, 0x64748b);
+      pushStaticBox(2.58, 0.004, 0.022, -3.12, -0.0185, 3.25, 0x64748b);
+    }
 
     // Dynamically measure yard_fence_panel.glb via THREE.Box3 so segments & 90° corners sit dead-flush!
     let fenceDims = { width: 2.408, depth: 0.108 };
@@ -791,9 +836,8 @@ export class YardLayout {
               targetTopY: YARD_GROUND_LAYERS.gravelBedTopY
             });
           } else if (matName === 'Landscape_Edging') {
-            processed = transformAndFilterGroundGeo(obj.geometry, combined, {
-              targetTopY: YARD_GROUND_LAYERS.edgingTopY
-            });
+            // Replaced above with non-overlapping edging rails interrupted cleanly at Concrete_Apron
+            return;
           } else if (matName === 'Pea_Pebble_Light' || matName === 'Pea_Pebble_Warm') {
             processed = transformAndFilterGroundGeo(obj.geometry, combined, {
               targetTopY: YARD_GROUND_LAYERS.pebbleTopY,
@@ -861,6 +905,7 @@ export class YardLayout {
       matteMesh.name = 'YardStatic_Matte';
       matteMesh.receiveShadow = true;
       matteMesh.castShadow = true;
+      this.staticMat = matteMat;
       this.glbGroup.add(matteMesh);
       this.occluderMeshes.push(matteMesh);
       this.glbDynamicMeshes.push(matteMesh);
@@ -899,6 +944,11 @@ export class YardLayout {
     const pal = SEASON_VISUAL_PALETTES[season];
     if (this.foliageMat) {
       this.foliageMat.color.setHex(pal.foliageTintHex);
+    }
+    if (this.staticMat) {
+      // Gently dampen bright summer midday glare on white house siding without darkening dusk/night or Pitco
+      const dampMidday = this.activeSeason === 'summer' && this.activeTimeOfDay === 'midday';
+      this.staticMat.color.setHex(dampMidday ? 0xe0ddd5 : 0xffffff);
     }
     const baseLawn = new THREE.Color(0x5a823c);
     const lawnTint = new THREE.Color(pal.lawnTintHex);

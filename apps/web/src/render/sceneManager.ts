@@ -319,6 +319,7 @@ export class SceneManager {
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
+    sun.shadow.radius = 3.5;
     this.sunLight = sun;
     this.jobsiteGroup.add(sun);
     // Lazy-loaded on entering Play mode so Main Menu boots cleanly with only 9 DC & minimal VRAM!
@@ -494,6 +495,7 @@ export class SceneManager {
 
   private reapplyCurrentAtmosphere(): void {
     const env = this.atmosphereCtrl.getEnvironment();
+    const isPitco = this.activeApplianceKind === 'pitco_sg14';
     this.atmosphereCtrl.apply(
       env,
       this.activeApplianceKind,
@@ -507,13 +509,14 @@ export class SceneManager {
         jobsiteFog: this.jobsiteFog
       },
       this.resolvedConfig,
-      this.yardLayout,
-      this.kitchenLayout
+      isPitco ? null : this.yardLayout,
+      isPitco ? this.kitchenLayout : null
     );
   }
 
   public applyScenarioEnvironment(env: ScenarioEnvironmentConfig): void {
     this.hasExplicitEnvironment = true;
+    const isPitco = this.activeApplianceKind === 'pitco_sg14';
     const layoutChanged = this.getActiveAdapter()?.applyEnvironment(env) ?? false;
 
     this.atmosphereCtrl.apply(
@@ -529,8 +532,8 @@ export class SceneManager {
         jobsiteFog: this.jobsiteFog
       },
       this.resolvedConfig,
-      this.yardLayout,
-      this.kitchenLayout
+      isPitco ? null : this.yardLayout,
+      isPitco ? this.kitchenLayout : null
     );
 
     if (layoutChanged) {
@@ -813,7 +816,12 @@ export class SceneManager {
       this.beacon.setStyle(spec.style ?? 'default');
       this.beacon.setCustomStyle(this.highlightColorHex, this.highlightBrightness);
       const activeAdapter = this.getActiveAdapter();
-      if (spec.kind === 'macro' && targetId && activeAdapter) {
+      if (
+        spec.kind === 'macro' &&
+        targetId &&
+        activeAdapter &&
+        !(targetId === 'bag_ring' && this.latestSnapshot?.workspace.bagPlaced)
+      ) {
         const found = activeAdapter.getBeaconWorldPos(targetId, this.beaconVec);
         this.beacon.setTarget(found ? this.beaconVec : null);
       } else {
@@ -849,7 +857,7 @@ export class SceneManager {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1212,6 +1220,17 @@ export class SceneManager {
         continue;
       }
 
+      // Guard open Pitco fryer door hitbox strictly to the swung-out left door panel (never lower-right bay/drain!)
+      if (
+        this.activeApplianceKind === 'pitco_sg14' &&
+        this.latestSnapshot?.fryer?.doorOpen &&
+        String(data.kind ?? '') === 'fryer_door' &&
+        h.point.x > -0.17 &&
+        h.point.z < 0.025
+      ) {
+        continue;
+      }
+
       // Resolve batched seated electrical harness wires to exact wireId for hover/jiggle
       if (data.kind === 'wire_batch' && this.rig) {
         if (!this.latestSnapshot?.workspace.elecPanelRemoved) continue;
@@ -1237,7 +1256,8 @@ export class SceneManager {
       const isFastenerTarget = kind === 'screw' || kind === 'screw_hole' || kind === 'tray_screw';
       const isSmallBayTarget = kind === 'terminal' || kind === 'mount_screw';
       if (firstSolidDist !== null) {
-        if (isFastenerTarget && h.distance <= firstSolidDist + 0.03) {
+        const fastenerTolerance = this.transitioningCam ? 0.05 : 0.032;
+        if (isFastenerTarget && h.distance <= firstSolidDist + fastenerTolerance) {
           return { data };
         }
         // Solid opaque wall is closer than this interactive hit — block completely!
@@ -2051,6 +2071,7 @@ export class SceneManager {
     this.fpsCtrl.clearKeys();
     this.clearWorkPanKeys();
     this.exitPointerLockSafe();
+    this.pointerLocked = false;
     this.controls.enabled = true;
     this.currentAim = null;
     this.lastAimKey = '';
@@ -2095,10 +2116,13 @@ export class SceneManager {
   public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | null {
     if (this.controlMode !== 'walk') return null;
     this.updateCenterAim();
-    const zone = this.currentAim?.zone ?? this.fpsCtrl.getNearestWorkZone();
+    const isPitco = this.activeApplianceKind === 'pitco_sg14';
+    const zone = this.currentAim?.zone ?? this.fpsCtrl.getNearestWorkZone({ isPitco });
     if (!zone) return null;
     if (zone === 'service_van') {
       this.exitPointerLockSafe();
+      this.pointerLocked = false;
+      this.emitControlState();
       this.callbacks.onOpenVanParts?.();
       return 'service_van';
     }
@@ -2107,11 +2131,37 @@ export class SceneManager {
   }
 
   public setCameraPreset(key: CameraPresetKey): void {
-    const p = this.getActivePresetTable()[key];
+    let targetKey: CameraPresetKey = key;
+    if (
+      this.activeApplianceKind === 'pitco_sg14' &&
+      key === 'burners' &&
+      this.latestSnapshot?.fryer &&
+      !this.latestSnapshot.fryer.doorOpen
+    ) {
+      if (this.latestSnapshot.workspace?.requireManualDoorOpen) {
+        // Respect onboarding manual door-open step: frame door handle & highlight instead of zooming into louvers
+        targetKey = 'control_bay';
+        this.setHighlightTarget({
+          kind: 'macro',
+          targetId: 'fryer_door',
+          label: 'Open Control Door First',
+          style: 'default',
+          camPreset: 'control_bay'
+        });
+      } else {
+        // Auto-open the Pitco door smoothly so the burners view sees straight inside the bay
+        this.callbacks.onClickObject(
+          { kind: 'fryer_door', label: 'Pitco SG14 Front Control Door' },
+          false,
+          0
+        );
+      }
+    }
+    const p = this.getActivePresetTable()[targetKey];
     if (!p) return;
-    this.activeWorkZone = key;
+    this.activeWorkZone = targetKey;
     if (this.controlMode === 'walk') {
-      this.enterWorkMode(key);
+      this.enterWorkMode(targetKey);
       return;
     }
     this.camPosGoal.set(p[0], p[1], p[2]);
@@ -2558,9 +2608,16 @@ export class SceneManager {
           }
         } else if (this.highlightSpec.kind === 'macro' && this.highlightSpec.targetId) {
           if (this.beacon) {
-            const ok = activeAdapter?.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec) ?? false;
-            this.beacon.setTarget(ok ? this.beaconVec : null);
-            hasProjPos = ok;
+            // Immediately clear cyan ring & green placement beacon cone the instant bagPlaced === true
+            const hideBagBeacon = this.highlightSpec.targetId === 'bag_ring' && ws.bagPlaced;
+            if (hideBagBeacon) {
+              this.beacon.setTarget(null);
+              hasProjPos = false;
+            } else {
+              const ok = activeAdapter?.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec) ?? false;
+              this.beacon.setTarget(ok ? this.beaconVec : null);
+              hasProjPos = ok;
+            }
           }
           this.partOverlay?.hide();
         } else if (this.highlightSpec.kind === 'micro' && this.highlightSpec.targetId) {

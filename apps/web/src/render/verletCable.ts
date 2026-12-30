@@ -987,6 +987,37 @@ export class VerletCable {
     return true;
   }
 
+  /**
+   * Replaces the full rest-state waypoint spine (resampled to match the existing node count)
+   * so GLB-anchored harnesses can follow clean perimeter bends instead of straight diagonals.
+   */
+  public setRouteWaypoints(waypoints: readonly THREE.Vector3[]): void {
+    if (waypoints.length < 2) return;
+    const n = this.restPoints.length;
+    const curve = new THREE.CatmullRomCurve3(waypoints.map((p) => p.clone()));
+    for (let i = 0; i < n; i++) {
+      const t = n <= 1 ? 0 : i / (n - 1);
+      curve.getPoint(t, this.restPoints[i]);
+      this.origRestPoints[i].copy(this.restPoints[i]);
+    }
+    this.startAnchor.copy(this.restPoints[0]);
+    this.endAnchor.copy(this.restPoints[n - 1]);
+    this.origStartAnchor.copy(this.startAnchor);
+    this.origEndAnchor.copy(this.endAnchor);
+    this.hasCustomEndpoints = false;
+    this.detachedSettled = false;
+    this.detachedAgeSec = 0;
+    this.slackBias.set(0, 0, 0);
+    this.recomputeSegLens();
+    if (!this.detachedEnd && !this.reconnectActive) {
+      for (let i = 0; i < this.points.length; i++) {
+        this.points[i].copy(this.restPoints[i]);
+        this.prevPoints[i].copy(this.restPoints[i]);
+      }
+    }
+    this.rebuildGeometry();
+  }
+
   public impulse(strength = 0.016, dir?: THREE.Vector3): void {
     if (this.detachedEnd || this.reconnectActive) return;
     const n = this.springVels.length;

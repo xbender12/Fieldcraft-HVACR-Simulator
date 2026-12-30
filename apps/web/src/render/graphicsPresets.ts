@@ -401,7 +401,7 @@ export class LightingAndMaterialRig {
       hemiLight.intensity = 0.70;
     }
 
-    // 4. Demand-driven shadow map resizing & enable state
+    // 4. Demand-driven shadow map resizing, soft PCF radius & enable state
     const shadowStateChanged =
       renderer.shadowMap.enabled !== config.shadowsEnabled ||
       sunLight.castShadow !== config.shadowsEnabled;
@@ -409,6 +409,8 @@ export class LightingAndMaterialRig {
     sunLight.castShadow = config.shadowsEnabled;
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.02;
+    sunLight.shadow.radius =
+      config.preset === 'max' ? 4.0 : config.preset === 'balanced' ? 3.5 : 2.75;
 
     const sizeChanged =
       sunLight.shadow.mapSize.x !== config.shadowMapSize ||
