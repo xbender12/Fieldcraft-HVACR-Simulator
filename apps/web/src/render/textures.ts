@@ -228,10 +228,10 @@ export function createDecalTextures(refrigerant: 'R-454B' | 'R-410A' = 'R-454B')
   wd.strokeStyle = lineInk;
   wd.beginPath(); wd.moveTo(406, 388); wd.lineTo(466, 388); wd.stroke();
   wd.fillText('BK', 438, 382);
-  // OFM S -> FAN Cap (PR)
-  wd.strokeStyle = '#6b21a8';
+  // OFM S -> FAN Cap (BR)
+  wd.strokeStyle = '#92400e';
   wd.beginPath(); wd.moveTo(406, 418); wd.lineTo(524, 418); wd.lineTo(524, 404); wd.lineTo(548, 404); wd.stroke();
-  wd.fillStyle = '#6b21a8'; wd.fillText('PR', 494, 412);
+  wd.fillStyle = '#92400e'; wd.fillText('BR', 494, 412);
 
   // Dashed DUAL-RUN CAPACITOR BOX (45/5 uF 440V)
   wd.save();

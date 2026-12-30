@@ -274,6 +274,11 @@ export class ToolBagActor {
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.85,
+      depthTest: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
       side: THREE.DoubleSide
     });
     this.placementRing = new THREE.Mesh(ringGeo, ringMat);
