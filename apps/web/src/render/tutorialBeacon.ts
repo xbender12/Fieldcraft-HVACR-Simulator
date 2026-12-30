@@ -3,7 +3,7 @@ import { mergeVertexColoredParts } from './meshBatcher.js';
 
 /**
  * Lightweight 3D Guided Tutorial target beacon (1 draw call when visible, 0 when hidden).
- * Drawn with depthTest: false so it stays gently readable above the exact next target
+ * Drawn with depthTest: true so it never bleeds through closed doors, cabinets, or walls,
  * without ever blocking raycasts (excluded from SceneManager.raycastTargets).
  */
 export class TutorialBeacon {
@@ -35,13 +35,13 @@ export class TutorialBeacon {
       vertexColors: true,
       transparent: true,
       opacity: 0.88,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false
     });
 
     this.mesh = new THREE.Mesh(merged, this.mat);
     this.mesh.name = 'TUTORIAL_BEACON';
-    this.mesh.renderOrder = 20;
+    this.mesh.renderOrder = 10;
     this.mesh.visible = false;
   }
 

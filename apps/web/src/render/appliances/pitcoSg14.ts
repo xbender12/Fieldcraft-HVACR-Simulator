@@ -39,42 +39,42 @@ const PITCO_WIRE_SPECS: readonly PitcoWireSpec[] = [
     color: 'RD',
     fromNode: 'TP_LEAD_POS',
     toNode: 'TP',
-    waypoints: [[0.035, 0.34, -0.27], [0.005, 0.39, -0.23], [-0.045, 0.44, -0.165]]
+    waypoints: [[0.035, 0.34, -0.27], [-0.095, 0.36, -0.22], [-0.095, 0.43, -0.165], [-0.045, 0.44, -0.165]]
   },
   {
     id: 'W_TP_VALVE_NEG',
     color: 'WH',
     fromNode: 'TP_LEAD_NEG',
     toNode: 'TH_TP',
-    waypoints: [[0.042, 0.34, -0.27], [0.018, 0.40, -0.22], [-0.015, 0.44, -0.165]]
+    waypoints: [[0.042, 0.34, -0.27], [-0.025, 0.35, -0.22], [-0.015, 0.40, -0.165], [-0.015, 0.44, -0.165]]
   },
   {
     id: 'W_TP_HL1',
     color: 'YL',
     fromNode: 'TP',
     toNode: 'HL_1',
-    waypoints: [[-0.045, 0.44, -0.165], [-0.075, 0.51, -0.15], [0.055, 0.585, -0.16]]
+    waypoints: [[-0.045, 0.44, -0.165], [-0.045, 0.53, -0.158], [0.055, 0.54, -0.158], [0.055, 0.585, -0.16]]
   },
   {
     id: 'W_HL2_DRAIN1',
     color: 'BL',
     fromNode: 'HL_2',
     toNode: 'DRAIN_1',
-    waypoints: [[0.085, 0.585, -0.16], [0.135, 0.50, -0.15], [0.11, 0.365, -0.158]]
+    waypoints: [[0.085, 0.585, -0.16], [0.145, 0.555, -0.152], [0.148, 0.375, -0.152], [0.11, 0.365, -0.158]]
   },
   {
     id: 'W_DRAIN2_TSTAT1',
     color: 'OR',
     fromNode: 'DRAIN_2',
     toNode: 'TSTAT_1',
-    waypoints: [[0.11, 0.345, -0.158], [0.14, 0.46, -0.145], [-0.085, 0.585, -0.16]]
+    waypoints: [[0.11, 0.345, -0.158], [0.132, 0.365, -0.148], [0.132, 0.525, -0.148], [-0.085, 0.535, -0.156], [-0.085, 0.585, -0.16]]
   },
   {
     id: 'W_TSTAT2_TH',
     color: 'RD',
     fromNode: 'TSTAT_2',
     toNode: 'TH',
-    waypoints: [[-0.055, 0.585, -0.16], [-0.025, 0.52, -0.145], [0.015, 0.44, -0.165]]
+    waypoints: [[-0.055, 0.585, -0.16], [-0.055, 0.515, -0.150], [0.015, 0.495, -0.150], [0.015, 0.44, -0.165]]
   }
 ];
 
@@ -225,10 +225,10 @@ export class PitcoSg14Rig {
     id: 'pitco_bay_interior',
     minX: -0.172,
     maxX: 0.172,
-    minY: 0.258,
+    minY: 0.292,
     maxY: 0.658,
     minZ: -0.345,
-    maxZ: -0.026
+    maxZ: -0.056
   };
   private glbPartsLoaded = false;
 
@@ -1009,38 +1009,41 @@ export class PitcoSg14Rig {
 
       const glbRoutes: Record<PitcoWireId, THREE.Vector3[] | null> = {
         W_TP_VALVE_POS: pTP
-          ? [tpSockPos.clone(), new THREE.Vector3(-0.122, 0.405, -0.22), new THREE.Vector3(-0.118, 0.416, -0.092), pTP]
+          ? [tpSockPos.clone(), new THREE.Vector3(-0.128, 0.398, -0.235), new THREE.Vector3(-0.128, 0.414, -0.088), pTP]
           : null,
         W_TP_VALVE_NEG: pTHTP
-          ? [tpSockPos.clone(), new THREE.Vector3(-0.116, 0.396, -0.22), new THREE.Vector3(-0.112, 0.406, -0.088), pTHTP]
+          ? [tpSockPos.clone(), new THREE.Vector3(-0.120, 0.386, -0.235), new THREE.Vector3(-0.118, 0.384, -0.086), new THREE.Vector3(-0.068, 0.390, -0.076), pTHTP]
           : null,
         W_TP_HL1: pTP && pHL1
-          ? [pTP, new THREE.Vector3(-0.118, 0.472, -0.082), new THREE.Vector3(-0.118, 0.548, -0.094), pHL1]
+          ? [pTP, new THREE.Vector3(-0.130, 0.456, -0.084), new THREE.Vector3(-0.136, 0.532, -0.098), new THREE.Vector3(-0.126, 0.576, -0.106), pHL1]
           : null,
         W_HL2_DRAIN1: pHL2 && pDR1
           ? [
               pHL2,
-              new THREE.Vector3(-0.048, 0.546, -0.088),
-              new THREE.Vector3(0.024, 0.534, -0.088),
-              new THREE.Vector3(0.116, 0.502, -0.102),
-              new THREE.Vector3(0.116, 0.378, -0.122),
+              new THREE.Vector3(-0.066, 0.556, -0.112),
+              new THREE.Vector3(0.000, 0.558, -0.116),
+              new THREE.Vector3(0.136, 0.554, -0.120),
+              new THREE.Vector3(0.150, 0.514, -0.124),
+              new THREE.Vector3(0.150, 0.360, -0.138),
               pDR1
             ]
           : null,
         W_DRAIN2_TSTAT1: pDR2 && pTS1
           ? [
               pDR2,
-              new THREE.Vector3(0.128, 0.386, -0.114),
-              new THREE.Vector3(0.128, 0.518, -0.098),
+              new THREE.Vector3(0.132, 0.356, -0.124),
+              new THREE.Vector3(0.134, 0.512, -0.112),
+              new THREE.Vector3(0.095, 0.532, -0.108),
+              new THREE.Vector3(0.065, 0.542, -0.106),
               pTS1
             ]
           : null,
         W_TSTAT2_TH: pTS2 && pTH
           ? [
               pTS2,
-              new THREE.Vector3(0.090, 0.540, -0.086),
-              new THREE.Vector3(0.008, 0.520, -0.082),
-              new THREE.Vector3(-0.020, 0.478, -0.076),
+              new THREE.Vector3(0.112, 0.542, -0.096),
+              new THREE.Vector3(0.112, 0.438, -0.084),
+              new THREE.Vector3(0.024, 0.432, -0.078),
               pTH
             ]
           : null
@@ -1100,6 +1103,21 @@ export class PitcoSg14Rig {
 
   public getGlbLoadedCount(): number {
     return this.glbAssets.length;
+  }
+
+  /**
+   * Restricts raycast hits on the open Pitco front control door strictly to the swung-out
+   * left door panel geometry so hovering over the open bay or drain switch never hits the door.
+   */
+  public isPointOnOpenDoor(worldPoint: THREE.Vector3): boolean {
+    return (
+      worldPoint.x <= -0.172 &&
+      worldPoint.x >= -0.48 &&
+      worldPoint.z >= -0.024 &&
+      worldPoint.z <= 0.34 &&
+      worldPoint.y >= 0.22 &&
+      worldPoint.y <= 0.73
+    );
   }
 
   public isWireDetached(wireId: string): boolean {

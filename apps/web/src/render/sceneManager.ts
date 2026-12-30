@@ -459,6 +459,7 @@ export class SceneManager {
 
   private setActiveApplianceKind(kind: ApplianceKind): void {
     if (kind === this.activeApplianceKind) return;
+    this.clearHoverState();
     this.cancelPartDrag();
     this.cancelWireDrag();
     this.callbacks.onPartSwapSelectChange?.(null);
@@ -638,8 +639,28 @@ export class SceneManager {
     this.clearWorkPanKeys();
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
+    this.clearHoverState();
     this.cancelPartDrag();
   };
+
+  private clearHoverState(): void {
+    this.lastHoveredWireId = null;
+    this.rig?.setHoveredKind(null);
+    this.callbacks.onHoverObject?.(null);
+  }
+
+  private isMacroBeaconOccludedByClosedDoor(targetId: string): boolean {
+    if (this.activeApplianceKind !== 'pitco_sg14') return false;
+    if (this.latestSnapshot?.fryer?.doorOpen) return false;
+    return (
+      targetId !== 'fryer_door' &&
+      targetId !== 'bag_ring' &&
+      targetId !== 'bag' &&
+      targetId !== 'bag_body' &&
+      targetId !== 'tablet' &&
+      targetId !== 'gas_supply_valve'
+    );
+  }
 
   private getActiveSwapController():
     | {
@@ -712,6 +733,7 @@ export class SceneManager {
   }
 
   public focusPartSwapView(): void {
+    this.clearHoverState();
     this.controlMode = 'work';
     this.fpsCtrl.clearKeys();
     this.clearWorkPanKeys();
@@ -871,7 +893,8 @@ export class SceneManager {
         spec.kind === 'macro' &&
         targetId &&
         activeAdapter &&
-        !(targetId === 'bag_ring' && this.latestSnapshot?.workspace.bagPlaced)
+        !((targetId === 'bag_ring' || targetId === 'bag') && this.latestSnapshot?.workspace.bagPlaced) &&
+        !this.isMacroBeaconOccludedByClosedDoor(targetId)
       ) {
         const found = activeAdapter.getBeaconWorldPos(targetId, this.beaconVec);
         this.beacon.setTarget(found ? this.beaconVec : null);
@@ -981,6 +1004,7 @@ export class SceneManager {
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointercancel', this.handlePointerCancel);
+    dom.addEventListener('pointerleave', this.handlePointerLeave);
     dom.addEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -991,6 +1015,7 @@ export class SceneManager {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointercancel', this.handlePointerCancel);
+    dom.removeEventListener('pointerleave', this.handlePointerLeave);
     dom.removeEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -1279,8 +1304,9 @@ export class SceneManager {
         this.activeApplianceKind === 'pitco_sg14' &&
         this.latestSnapshot?.fryer?.doorOpen &&
         String(data.kind ?? '') === 'fryer_door' &&
-        h.point.x > -0.17 &&
-        h.point.z < 0.025
+        !(this.pitcoRig
+          ? this.pitcoRig.isPointOnOpenDoor(h.point)
+          : h.point.x <= -0.172 && h.point.z >= -0.024)
       ) {
         continue;
       }
@@ -1451,7 +1477,7 @@ export class SceneManager {
       this.controls.enabled = false;
       this.isDraggingLook = false;
       this.hasPreClickSnapshot = false;
-      this.callbacks.onHoverObject(null);
+      this.clearHoverState();
     } else {
       this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
     }
@@ -1675,10 +1701,15 @@ export class SceneManager {
     this.renderer.domElement.style.cursor = 'grab';
   }
 
+  private handlePointerLeave = (): void => {
+    this.clearHoverState();
+  };
+
   private handlePointerCancel = (): void => {
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
     this.walkLockConsumedClick = false;
+    this.clearHoverState();
     this.cancelPartDrag();
     this.cancelWireDrag();
   };
@@ -1789,7 +1820,7 @@ export class SceneManager {
   private handlePointerLockChange = (): void => {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
     if (this.pointerLocked) {
-      this.callbacks.onHoverObject(null);
+      this.clearHoverState();
       this.renderer.domElement.style.cursor = 'none';
     } else if (this.controlMode === 'walk') {
       this.renderer.domElement.style.cursor = 'crosshair';
@@ -2012,6 +2043,7 @@ export class SceneManager {
 
   public setSceneMode(mode: SceneMode): void {
     if (mode === 'play') this.ensureJobsiteReady();
+    this.clearHoverState();
     this.sceneMode = mode;
     const isMenu = mode === 'menu';
     this.menuEnv.root.visible = isMenu;
@@ -2145,6 +2177,7 @@ export class SceneManager {
   }
 
   public enterWorkMode(preset?: CameraPresetKey): void {
+    this.clearHoverState();
     this.controlMode = 'work';
     this.fpsCtrl.clearKeys();
     this.clearWorkPanKeys();
@@ -2176,7 +2209,7 @@ export class SceneManager {
     this.controlMode = 'walk';
     this.transitioningCam = false;
     this.controls.enabled = false;
-    this.callbacks.onHoverObject(null);
+    this.clearHoverState();
     const activeAdapter = this.getActiveAdapter();
     const walkBounds = activeAdapter?.getWalkBounds() ?? null;
     const isOutdoor = this.activeApplianceKind !== 'pitco_sg14';
@@ -2208,7 +2241,8 @@ export class SceneManager {
     return zone;
   }
 
-  public setCameraPreset(key: CameraPresetKey): void {
+  public setCameraPreset(key: CameraPresetKey): CameraPresetKey {
+    this.clearHoverState();
     let targetKey: CameraPresetKey = key;
     if (
       this.activeApplianceKind === 'pitco_sg14' &&
@@ -2219,6 +2253,7 @@ export class SceneManager {
       if (this.latestSnapshot.workspace?.requireManualDoorOpen) {
         // Respect onboarding manual door-open step: frame door handle & highlight instead of zooming into louvers
         targetKey = 'control_bay';
+        this.activeWorkZone = 'control_bay';
         this.setHighlightTarget({
           kind: 'macro',
           targetId: 'fryer_door',
@@ -2236,15 +2271,16 @@ export class SceneManager {
       }
     }
     const p = this.getActivePresetTable()[targetKey];
-    if (!p) return;
+    if (!p) return this.activeWorkZone ?? targetKey;
     this.activeWorkZone = targetKey;
     if (this.controlMode === 'walk') {
       this.enterWorkMode(targetKey);
-      return;
+      return targetKey;
     }
     this.camPosGoal.set(p[0], p[1], p[2]);
     this.camTargetGoal.set(p[3], p[4], p[5]);
     this.transitioningCam = true;
+    return targetKey;
   }
 
   public getStats(): DebugStats {
@@ -2688,12 +2724,14 @@ export class SceneManager {
         } else if (this.highlightSpec.kind === 'macro' && this.highlightSpec.targetId) {
           if (this.beacon) {
             // Immediately clear cyan ring & green placement beacon cone the instant bagPlaced === true
-            const hideBagBeacon = this.highlightSpec.targetId === 'bag_ring' && ws.bagPlaced;
-            if (hideBagBeacon) {
+            const tid = this.highlightSpec.targetId;
+            const hideBagBeacon = (tid === 'bag_ring' || tid === 'bag') && ws.bagPlaced;
+            const hideClosedPitcoInteriorBeacon = this.isMacroBeaconOccludedByClosedDoor(tid);
+            if (hideBagBeacon || hideClosedPitcoInteriorBeacon) {
               this.beacon.setTarget(null);
               hasProjPos = false;
             } else {
-              const ok = activeAdapter?.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec) ?? false;
+              const ok = activeAdapter?.getBeaconWorldPos(tid, this.beaconVec) ?? false;
               this.beacon.setTarget(ok ? this.beaconVec : null);
               hasProjPos = ok;
             }
