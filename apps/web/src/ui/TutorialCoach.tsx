@@ -258,6 +258,7 @@ export function TutorialCoach({
   const [answeredHypIds, setAnsweredHypIds] = useState<string[]>([]);
   const [hypFeedback, setHypFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [pinnedExplain, setPinnedExplain] = useState<{ title: string; text: string } | null>(null);
+  const [whyWorkedExpanded, setWhyWorkedExpanded] = useState(false);
   const lastLiveMsgRef = useRef<string | null>(null);
   const prevDoneKeysRef = useRef<Set<string>>(new Set());
   const prevCheckKeyRef = useRef<string | null>(null);
@@ -271,6 +272,7 @@ export function TutorialCoach({
     setAnsweredHypIds([]);
     setHypFeedback(null);
     setPinnedExplain(null);
+    setWhyWorkedExpanded(false);
     lastLiveMsgRef.current = null;
     prevDoneKeysRef.current = new Set(snapshot.completedOnboardingSteps);
     prevCheckKeyRef.current = null;
@@ -360,12 +362,13 @@ export function TutorialCoach({
   const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
   const terms = isOnboarding && current && guidedHints && scaffoldLevel >= 1 ? getTermsForStep(current.checkKey, isPitco) : [];
 
-  // Reset tutorial scroll & clear stale LIVE READING TRANSLATOR when step advances
+  // Reset tutorial scroll, clear stale LIVE READING TRANSLATOR & auto-collapse WHY THAT WORKED when step advances
   useEffect(() => {
     const nextKey = current?.checkKey ?? (allDone ? '__ALL_DONE__' : null);
     if (prevCheckKeyRef.current !== null && prevCheckKeyRef.current !== nextKey) {
       if (bodyRef.current) bodyRef.current.scrollTop = 0;
       setPinnedExplain((cur) => (cur?.title === 'LIVE READING TRANSLATOR' ? null : cur));
+      setWhyWorkedExpanded(false);
       lastLiveMsgRef.current = null;
     }
     prevCheckKeyRef.current = nextKey;
@@ -404,6 +407,7 @@ export function TutorialCoach({
       }
       if (newlyDoneWhy) {
         setPinnedExplain(newlyDoneWhy);
+        setWhyWorkedExpanded(false);
       }
     }
     prevDoneKeysRef.current = next;
@@ -570,26 +574,47 @@ export function TutorialCoach({
                   </div>
                 )}
 
-                {activeObj?.substepCallout && guidedHints && scaffoldLevel >= 2 && (
-                  <div class="tutorial-substep-callout">
-                    {activeObj.substepCallout}
-                  </div>
-                )}
+                {(() => {
+                  const norm = (s: string) => s.trim().toLowerCase().replace(/[.!]+$/, '');
+                  const instrNorm = norm(current.instruction);
+                  const callout = activeObj?.substepCallout?.trim();
+                  const showCallout =
+                    Boolean(callout) &&
+                    guidedHints &&
+                    scaffoldLevel >= 2 &&
+                    norm(callout!) !== instrNorm &&
+                    !instrNorm.includes(norm(callout!));
+                  const hint = current.actionHint?.trim();
+                  const showHint =
+                    Boolean(hint) &&
+                    (scaffoldLevel >= 2 || isLab) &&
+                    norm(hint!) !== instrNorm &&
+                    (!showCallout || norm(hint!) !== norm(callout!));
+                  return (
+                    <>
+                      {showCallout && (
+                        <div class="tutorial-substep-callout">
+                          {callout}
+                        </div>
+                      )}
 
-                {microSteps.length > 0 && (
-                  <div class="tutorial-micro-list">
-                    {microSteps.map((ms, i) => (
-                      <div key={i} class={`tutorial-micro-item ${ms.done ? 'done' : ''}`}>
-                        <span>{ms.done ? '✓' : '○'}</span>
-                        <span>{ms.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      {microSteps.length > 0 && (
+                        <div class="tutorial-micro-list">
+                          {microSteps.map((ms, i) => (
+                            <div key={i} class={`tutorial-micro-item ${ms.done ? 'done' : ''}`}>
+                              <span>{ms.done ? '✓' : '○'}</span>
+                              <span>{ms.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
-                {current.actionHint && (scaffoldLevel >= 2 || isLab) && (
-                  <div class="tutorial-hint">{current.actionHint}</div>
-                )}
+                      {showHint && (
+                        <div class="tutorial-hint">{hint}</div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {current.checkKey === 'cap_discharged' && (
                   <div class="tutorial-translator" role="status">
@@ -603,19 +628,51 @@ export function TutorialCoach({
                 )}
 
                 {pinnedExplain && (
-                  <div class="tutorial-translator" role="status">
-                    <div class="tutorial-explain-head">
-                      <span class="tutorial-translator-label">{pinnedExplain.title}</span>
+                  pinnedExplain.title === 'WHY THAT WORKED' && !whyWorkedExpanded ? (
+                    <div class="tutorial-why-collapsed" role="status">
+                      <button
+                        type="button"
+                        class="why-collapsed-toggle"
+                        aria-expanded="false"
+                        onClick={() => setWhyWorkedExpanded(true)}
+                      >
+                        ▸ Why that worked
+                      </button>
                       <button
                         type="button"
                         class="explain-dismiss-btn"
+                        aria-label="Dismiss why that worked"
                         onClick={() => setPinnedExplain(null)}
                       >
-                        Got It
+                        ×
                       </button>
                     </div>
-                    <p class="tutorial-why-text">{pinnedExplain.text}</p>
-                  </div>
+                  ) : (
+                    <div class="tutorial-translator" role="status">
+                      <div class="tutorial-explain-head">
+                        <span class="tutorial-translator-label">{pinnedExplain.title}</span>
+                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                          {pinnedExplain.title === 'WHY THAT WORKED' && (
+                            <button
+                              type="button"
+                              class="explain-dismiss-btn"
+                              onClick={() => setWhyWorkedExpanded(false)}
+                            >
+                              Hide
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            class="explain-dismiss-btn"
+                            onClick={() => setPinnedExplain(null)}
+                          >
+                            Got It
+                          </button>
+                        </div>
+                      </div>
+                      <p class="tutorial-why-text">{pinnedExplain.text}</p>
+                    </div>
+                  )
                 )}
 
                 {current.why && (

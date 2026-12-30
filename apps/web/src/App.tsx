@@ -169,6 +169,7 @@ export function App() {
     pointerLocked: false,
     aimTarget: null
   });
+  const [activeCamPreset, setActiveCamPreset] = useState<CameraPresetKey>('exterior');
   const controlStateRef = useRef<ControlStateInfo>(controlState);
   controlStateRef.current = controlState;
   const prevPointerLockedRef = useRef(false);
@@ -456,7 +457,13 @@ export function App() {
   useEffect(() => {
     const onResize = () => setPinnedRect((cur) => clampPinnedRect(cur));
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return () => window.removeEventListener('resize', onResize);
   }, []);
 
   useEffect(() => {
@@ -588,7 +595,15 @@ export function App() {
     audioRef.current?.stopShockSequence();
   };
 
+  const closeBagIfOpen = () => {
+    if (simRef.current?.getSnapshot()?.workspace.bagOpen) {
+      send({ type: 'TOGGLE_BAG_OPEN', open: false });
+    }
+  };
+
   const focusCam = (preset: CameraPresetKey) => {
+    closeBagIfOpen();
+    setActiveCamPreset(preset);
     sceneRef.current?.setCameraPreset(preset);
   };
 
@@ -1289,7 +1304,13 @@ export function App() {
       win.__SIM_DEBUG__ = mergedDebug;
     }
 
-    return () => {
+    const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return () => {
       unsub();
       sceneRef.current?.dispose();
       sim.dispose();
@@ -1494,6 +1515,7 @@ export function App() {
         else send({ type: 'TOGGLE_BAG_OPEN' });
       } else if (k === '1' && !overlayModalOpen) {
         send({ type: 'EQUIP_TOOL', toolId: equippedDriverId });
+        closeBagIfOpen();
       } else if (k === '2') {
         if (msNow.showSchematic) {
           ev.preventDefault();
@@ -1503,7 +1525,7 @@ export function App() {
             if (!cur?.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
             setMeterDeployed(true);
             send({ type: 'EQUIP_TOOL', toolId: meterId });
-            if (cur?.workspace.bagOpen) send({ type: 'TOGGLE_BAG_OPEN', open: false });
+            closeBagIfOpen();
           }
         } else if (!overlayModalOpen) {
           equipAndFocusMeter();
@@ -1515,13 +1537,20 @@ export function App() {
         equipAndFocusManifold();
       } else if (k === '4' && !overlayModalOpen) {
         send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' });
+        closeBagIfOpen();
       } else if (k === 'x' && !overlayModalOpen) {
         ev.preventDefault();
         handleStowAll(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return () => window.removeEventListener('keydown', onKeyDown);
   }, [showPatchNotes, showSchematic, showTablet, showSettings, invoice, snapshot?.pendingBlackBox, equippedDriverId]);
 
   // Capture runtime errors into Dev Mode log ring buffer
@@ -1531,7 +1560,13 @@ export function App() {
     const onRej = (ev: PromiseRejectionEvent) => pushDevLog('err', String(ev.reason));
     window.addEventListener('error', onErr);
     window.addEventListener('unhandledrejection', onRej);
-    return () => {
+    const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return () => {
       window.removeEventListener('error', onErr);
       window.removeEventListener('unhandledrejection', onRej);
     };
@@ -1556,6 +1591,7 @@ export function App() {
     setManifoldDeployed(false);
     setSelectedSwapPart(null);
     setTapProbeTarget('red');
+    setActiveCamPreset('exterior');
     setXray(false);
     setFlir(false);
     setTicketLoadSeq((n) => n + 1);
@@ -1641,6 +1677,7 @@ export function App() {
     setManifoldDeployed(false);
     setSelectedSwapPart(null);
     setTapProbeTarget('red');
+    setActiveCamPreset('exterior');
     setXray(false);
     setFlir(false);
     setTicketLoadSeq((n) => n + 1);
@@ -1793,6 +1830,12 @@ export function App() {
   const envTimeLabel = formatTimeLabel(snapshot?.environment?.timeOfDay ?? 'midday');
   const envTempF = Math.round(snapshot?.environment?.ambientTempF ?? snapshot?.thermo.ambientTempF ?? 84);
 
+  const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
   return (
     <div
       class={`app-shell ${screen === 'menu' ? 'menu-screen' : 'play-screen'}`}
@@ -1822,25 +1865,25 @@ export function App() {
                     </button>
                     {isPitco ? (
                       <>
-                        <button class={highlightProj.offScreenPreset === 'exterior' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('exterior')}>Unit</button>
-                        <button class={highlightProj.offScreenPreset === 'bag' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('bag')}>Bag</button>
-                        <button class={highlightProj.offScreenPreset === 'vat' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('vat')}>Vat</button>
-                        <button class={highlightProj.offScreenPreset === 'control_bay' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('control_bay')}>Control Bay</button>
-                        <button class={highlightProj.offScreenPreset === 'gas_valve' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('gas_valve')}>Gas Valve</button>
-                        <button class={highlightProj.offScreenPreset === 'burners' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('burners')}>Burners</button>
-                        <button class={highlightProj.offScreenPreset === 'meter' ? 'cam-btn-pulse' : ''} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
+                        <button class={camBtnClass('exterior')} onClick={() => focusCam('exterior')}>Unit</button>
+                        <button class={camBtnClass('bag')} onClick={() => focusCam('bag')}>Bag</button>
+                        <button class={camBtnClass('vat')} onClick={() => focusCam('vat')}>Vat</button>
+                        <button class={camBtnClass('control_bay')} onClick={() => focusCam('control_bay')}>Control Bay</button>
+                        <button class={camBtnClass('gas_valve')} onClick={() => focusCam('gas_valve')}>Gas Valve</button>
+                        <button class={camBtnClass('burners')} onClick={() => focusCam('burners')}>Burners</button>
+                        <button class={camBtnClass('meter')} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
                       </>
                     ) : (
                       <>
-                        <button class={highlightProj.offScreenPreset === 'exterior' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('exterior')}>Unit</button>
-                        <button class={highlightProj.offScreenPreset === 'bag' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('bag')}>Bag</button>
-                        <button class={highlightProj.offScreenPreset === 'disconnect' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('disconnect')}>Disc</button>
-                        <button class={highlightProj.offScreenPreset === 'electrical' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('electrical')}>Elec Bay</button>
-                        <button class={highlightProj.offScreenPreset === 'meter' ? 'cam-btn-pulse' : ''} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
-                        <button class={highlightProj.offScreenPreset === 'valves' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('valves')}>Valves</button>
-                        <button class={highlightProj.offScreenPreset === 'gauges' ? 'cam-btn-pulse' : ''} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
-                        <button class={highlightProj.offScreenPreset === 'compressor' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('compressor')}>Comp</button>
-                        <button class={highlightProj.offScreenPreset === 'top_fan' ? 'cam-btn-pulse' : ''} onClick={() => focusCam('top_fan')}>Top Fan</button>
+                        <button class={camBtnClass('exterior')} onClick={() => focusCam('exterior')}>Unit</button>
+                        <button class={camBtnClass('bag')} onClick={() => focusCam('bag')}>Bag</button>
+                        <button class={camBtnClass('disconnect')} onClick={() => focusCam('disconnect')}>Disc</button>
+                        <button class={camBtnClass('electrical')} onClick={() => focusCam('electrical')}>Elec Bay</button>
+                        <button class={camBtnClass('meter')} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
+                        <button class={camBtnClass('valves')} onClick={() => focusCam('valves')}>Valves</button>
+                        <button class={camBtnClass('gauges')} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
+                        <button class={camBtnClass('compressor')} onClick={() => focusCam('compressor')}>Comp</button>
+                        <button class={camBtnClass('top_fan')} onClick={() => focusCam('top_fan')}>Top Fan</button>
                       </>
                     )}
                   </div>
@@ -1983,15 +2026,20 @@ export function App() {
                     <button onClick={() => { setShowTablet(true); send({ type: 'TOGGLE_BAG_OPEN', open: false }); }}>
                       Service Tablet
                     </button>
-                    <button onClick={() => handleStowAll(true)}>
-                      Stow All
-                    </button>
+                  </div>
+                )}
+
+                {controlState.mode === 'walk' && controlState.pointerLocked && !showTablet && !showSchematic && !showSettings && !invoice && (
+                  <div class="mode-hint-pill pointer-lock-pill" data-testid="pointer-lock-hint-pill">
+                    Press ESC for menu/camera buttons • Press E for Work Mode
                   </div>
                 )}
 
                 {controlState.mode === 'walk' && !controlState.pointerLocked && !showTablet && !showSchematic && !showSettings && !invoice && (
                   <div class="mode-hint-pill">
-                    Click yard to look • ESC to unlock cursor
+                    {isPitco
+                      ? 'Click kitchen to look • ESC to unlock cursor'
+                      : 'Click yard to look • ESC to unlock cursor'}
                   </div>
                 )}
 
@@ -2016,7 +2064,7 @@ export function App() {
                       </button>
                       <button
                         class={`${snapshot.workspace.activeToolId?.startsWith('driver_') ? 'active' : ''} ${requiredDockTool === 'driver' ? 'dock-btn-pulse' : ''}`.trim()}
-                        onClick={() => send({ type: 'EQUIP_TOOL', toolId: equippedDriverId })}
+                        onClick={() => { send({ type: 'EQUIP_TOOL', toolId: equippedDriverId }); closeBagIfOpen(); }}
                       >
                         1: Driver
                       </button>
@@ -2036,7 +2084,7 @@ export function App() {
                       )}
                       <button
                         class={`${snapshot.workspace.activeToolId === 'leak_big_blu' ? 'active' : ''} ${requiredDockTool === 'soap' ? 'dock-btn-pulse' : ''}`.trim()}
-                        onClick={() => send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' })}
+                        onClick={() => { send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' }); closeBagIfOpen(); }}
                       >
                         4: Soap
                       </button>
@@ -2115,7 +2163,7 @@ export function App() {
         </section>
       </div>
 
-      {/* NON-BLOCKING 3D TARGET MICRO-LABEL (click-through pill offset beside glowing micro-part) */}
+      {/* NON-BLOCKING 3D TARGET MICRO-LABEL (clamped away from .tutorial-coach bounding box) */}
       {screen === 'play' &&
         settings.guidedHints &&
         highlightProj.active &&
@@ -2126,29 +2174,46 @@ export function App() {
         !showSchematic &&
         !showSettings &&
         !invoice &&
-        !snapshot?.pendingBlackBox && (
-          <div
-            class={`target-micro-label ${highlightProj.anchorMode === 'above' ? 'above' : ''}`}
-            style={{
-              left: `${Math.max(
-                64,
-                Math.min(
-                  (typeof window !== 'undefined' ? window.innerWidth : 1280) - 64,
-                  highlightProj.anchorMode === 'above' ? highlightProj.screenX : highlightProj.screenX + 18
-                )
-              )}px`,
-              top: `${Math.max(
-                60,
-                Math.min(
-                  (typeof window !== 'undefined' ? window.innerHeight : 800) - 82,
-                  highlightProj.anchorMode === 'above' ? highlightProj.screenY - 12 : highlightProj.screenY - 22
-                )
-              )}px`
-            }}
-          >
-            {highlightProj.label}
-          </div>
-        )}
+        !snapshot?.pendingBlackBox &&
+        (() => {
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+          const isAbove = highlightProj.anchorMode === 'above';
+          const estW = Math.min(270, Math.max(84, highlightProj.label.length * 6.7 + 20));
+          const estH = 24;
+          let left = isAbove ? highlightProj.screenX - estW / 2 : highlightProj.screenX + 18;
+          let top = isAbove ? highlightProj.screenY - 12 - estH : highlightProj.screenY - 22 - estH / 2;
+
+          // Clamp away from the live .tutorial-coach bounding box so labels never collide with its border
+          const coachEl = typeof document !== 'undefined' ? document.querySelector('.tutorial-coach') : null;
+          if (coachEl) {
+            const cr = coachEl.getBoundingClientRect();
+            const pad = 8;
+            const overlapsCoach =
+              left < cr.right + pad &&
+              left + estW > cr.left - pad &&
+              top < cr.bottom + pad &&
+              top + estH > cr.top - pad;
+            if (overlapsCoach) {
+              if (cr.right + pad + estW <= vw - 8) {
+                left = cr.right + pad;
+              } else {
+                top = cr.bottom + pad;
+              }
+            }
+          }
+
+          left = Math.max(8, Math.min(Math.max(8, vw - estW - 8), left));
+          top = Math.max(50, Math.min(Math.max(50, vh - estH - 82), top));
+          return (
+            <div
+              class={`target-micro-label ${isAbove ? 'above' : ''}`}
+              style={{ left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, transform: 'none' }}
+            >
+              {highlightProj.label}
+            </div>
+          );
+        })()}
 
       {/* HOVER TOOLTIP */}
       {screen === 'play' && hoverInfo && (
@@ -2176,7 +2241,13 @@ export function App() {
           const pp = snapshot?.workspace.physicalParts?.[activeKey];
           if (!pp?.stagedNew) return null;
           const spec = CARRIER_SWAP_SPECS[activeKey];
-          return (
+          const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return (
             <div class="part-in-hand-pill" role="status" data-testid="part-in-hand-chip">
               <span class="part-in-hand-dot" aria-hidden="true" />
               <span>
@@ -2191,7 +2262,13 @@ export function App() {
       {/* HELD WIRE INDICATOR */}
       {screen === 'play' && snapshot?.workspace.heldWireId && !showTablet && !showSchematic && !showSettings && (() => {
         const cue = getWireTargetCue(snapshot.workspace.heldWireId);
-        return (
+        const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return (
           <div class="held-wire-pill" role="status">
             <span>
               {cue
@@ -2210,7 +2287,13 @@ export function App() {
       {screen === 'play' && pinnedPhotoId && !showSettings && !snapshot?.safetyGameOver && (() => {
         const ph = sessionPhotos.find((p) => p.id === pinnedPhotoId);
         if (!ph) return null;
-        return (
+        const camBtnClass = (preset: CameraPresetKey) => {
+    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
+    const isSuggested = highlightProj.offScreenPreset === preset;
+    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
+  };
+
+  return (
           <div
             class={`pinned-photo-card ${pinnedCollapsed ? 'collapsed' : ''}`}
             data-testid="pinned-photo-card"

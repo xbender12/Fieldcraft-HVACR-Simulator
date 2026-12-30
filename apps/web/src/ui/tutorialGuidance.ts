@@ -1824,9 +1824,8 @@ export function getTabletTutorialTarget(snap: SimSnapshot): TabletTutorialTarget
       }
       return null;
     case 'fry_door_opened':
-      return snap.fryer?.doorOpen
-        ? null
-        : { tab: 'workorder', action: 'toggle_fryer_door', label: 'Open Front Door' };
+      // Prompt players to open the physical 3D stainless front door rather than pulsing the Tablet Work Order tab
+      return null;
     case 'fry_gas_off':
       return snap.fryer && snap.fryer.gasSupplyOpen && snap.fryer.gasKnob !== 'OFF'
         ? { tab: 'workorder', action: 'toggle_gas_supply', label: 'Gas Supply OFF' }

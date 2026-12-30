@@ -151,7 +151,7 @@ export function SettingsModal({
             {inGame && (
               <button onClick={onReturnToMenu}>Main Menu</button>
             )}
-            <button class="primary" onClick={onClose}>Resume (Esc)</button>
+            <button class="primary" onClick={onClose}>{inGame ? 'Resume (Esc)' : 'Close (Esc)'}</button>
           </div>
         </div>
 
@@ -367,22 +367,32 @@ export function SettingsModal({
                   <div class="setting-row">
                     <span>LOD Detail Multiplier</span>
                     <div class="setting-slider-wrap">
-                      <input
-                        type="range"
-                        min={50}
-                        max={200}
-                        step={5}
-                        value={Math.round(settings.lodDistanceScale * 100)}
-                        onInput={(ev) =>
-                          onUpdate({
-                            lodMode: 'custom',
-                            lodDistanceScale: Number((ev.target as HTMLInputElement).value) / 100
-                          })
-                        }
-                      />
-                      <span class="setting-pct" style={{ minWidth: '52px' }}>
-                        {settings.lodDistanceScale >= 1.98 ? 'Full' : `${Math.round(settings.lodDistanceScale * 100)}%`}
-                      </span>
+                      {(() => {
+                        const displayedLodScale =
+                          settings.lodMode === 'auto' && hardwareProfile
+                            ? hardwareProfile.recommendedLodScale
+                            : settings.lodDistanceScale;
+                        return (
+                          <>
+                            <input
+                              type="range"
+                              min={50}
+                              max={200}
+                              step={5}
+                              value={Math.round(displayedLodScale * 100)}
+                              onInput={(ev) =>
+                                onUpdate({
+                                  lodMode: 'custom',
+                                  lodDistanceScale: Number((ev.target as HTMLInputElement).value) / 100
+                                })
+                              }
+                            />
+                            <span class="setting-pct" style={{ minWidth: '52px' }}>
+                              {displayedLodScale >= 1.98 ? 'Full' : `${Math.round(displayedLodScale * 100)}%`}
+                            </span>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                   <p class="settings-help">
@@ -434,6 +444,7 @@ export function SettingsModal({
                     <div><kbd>C / Shift</kbd><span>Crouch / Sprint in Walk Mode</span></div>
                     <div><kbd>Q / Tab / E</kbd><span>Walk Mode / Enter Work Mode</span></div>
                     <div><kbd>B / 1–4 / X / T / L</kbd><span>Bag / Tools / Stow / Tablet / Ladder</span></div>
+                    <div><kbd>P</kbd><span>Before Wiring Photo (session reference)</span></div>
                   </div>
                 </div>
               </div>
