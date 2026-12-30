@@ -215,14 +215,16 @@ export class MeterActor {
 
   private buildFaceAndLcd(): void {
     // Combined printed faceplate + live backlit LCD (1 draw call, 1 texture!)
+    // Anti-glare matte olive LCD balance keeps readings razor-sharp even under summer midday sun
     const faceGeo = new THREE.PlaneGeometry(0.082, 0.158);
     const faceMat = new THREE.MeshStandardMaterial({
       map: this.faceTex,
-      emissive: new THREE.Color(0xffffff),
+      emissive: new THREE.Color(0xdce8d5),
       emissiveMap: this.faceTex,
-      emissiveIntensity: 0,
-      roughness: 0.45,
-      metalness: 0.05
+      emissiveIntensity: 0.36,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.08
     });
     this.faceMat = faceMat;
     const face = new THREE.Mesh(faceGeo, faceMat);
@@ -376,17 +378,18 @@ export class MeterActor {
     const alert = m.fuseBlown || m.isGhostVoltageWarning;
 
     // Paint directly into faceplate LCD bay (x=36, y=76, w=440, h=222)
+    // Classic muted olive-green LCD + dark high-contrast digit ink for razor-sharp Elec Bay legibility
     ctx.save();
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(28, 68, 456, 238);
-    ctx.fillStyle = alert ? '#f5a5a5' : '#9fb38e';
+    ctx.fillStyle = alert ? '#f29b9b' : '#8fa382';
     ctx.fillRect(36, 76, 440, 222);
-    ctx.strokeStyle = '#1e293b';
+    ctx.strokeStyle = '#1c2618';
     ctx.lineWidth = 6;
     ctx.strokeRect(39, 79, 434, 216);
 
     // Top status strip
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#111820';
     ctx.font = 'bold 22px monospace';
     ctx.textAlign = 'left';
     const shortModel = meterId.includes('sc680') ? 'SC680' : meterId.includes('117') ? 'F117' : 'MM325';
@@ -407,12 +410,14 @@ export class MeterActor {
 
     // Main digital readout
     ctx.textAlign = 'right';
-    ctx.font = 'bold 74px monospace';
-    ctx.fillText(m.displayText.slice(0, 10), 454, 206);
+    ctx.fillStyle = '#111820';
+    ctx.font = 'bold 78px monospace';
+    ctx.fillText(m.displayText.slice(0, 10), 454, 208);
 
     // Bottom probe / clamp line
     ctx.textAlign = 'left';
-    ctx.font = 'bold 21px monospace';
+    ctx.fillStyle = '#111820';
+    ctx.font = 'bold 22px monospace';
     if (m.mode === 'AMPS_CLAMP') {
       ctx.fillText(`CLAMP: ${m.clampedWireId ?? 'NONE'}`, 54, 272);
     } else {
@@ -800,10 +805,10 @@ export class MeterActor {
     this.envMapIntensity = config.envMapIntensity;
     for (const m of this.materials) {
       if (m instanceof THREE.MeshStandardMaterial) {
-        m.envMapIntensity = config.envMapIntensity;
+        m.envMapIntensity = m === this.faceMat ? 0.08 : config.envMapIntensity;
       }
     }
-    this.faceMat.emissiveIntensity = config.useEmissiveGlow ? 0.22 : 0;
+    this.faceMat.emissiveIntensity = config.useEmissiveGlow ? 0.48 : 0.36;
   }
 
   public dispose(): void {

@@ -138,10 +138,10 @@ export class ManifoldActor {
     addLocal(new THREE.BoxGeometry(0.012, 0.142, 0.042), 0xeab308, -0.126, -0.008, 0.004);
     addLocal(new THREE.BoxGeometry(0.012, 0.142, 0.042), 0xeab308, 0.126, -0.008, 0.004);
     addLocal(new THREE.BoxGeometry(0.264, 0.012, 0.040), 0x1e293b, 0, 0.068, 0.004);
-    // Forged brass lower manifold block, steel hanging hook, ribbed sight-glass collar, and 3 bottom 1/4" SAE ports
+    // Forged brass lower manifold block, compact trimmed hanger hook, ribbed sight-glass collar, and 3 bottom 1/4" SAE ports
     addLocal(new THREE.BoxGeometry(0.19, 0.036, 0.036), 0xd9a441, 0, -0.088, 0);
-    addLocal(new THREE.CylinderGeometry(0.004, 0.004, 0.18, 8), 0xcbd5e1, 0, 0.12, -0.015);
-    addLocal(new THREE.BoxGeometry(0.016, 0.012, 0.05), 0xcbd5e1, 0, 0.20, -0.035);
+    addLocal(new THREE.CylinderGeometry(0.004, 0.004, 0.048, 8), 0xcbd5e1, 0, 0.092, -0.015);
+    addLocal(new THREE.BoxGeometry(0.018, 0.010, 0.042), 0xcbd5e1, 0, 0.116, -0.030);
     addLocal(new THREE.CylinderGeometry(0.014, 0.014, 0.014, 6), 0xd9a441, 0, -0.088, 0.020, Math.PI / 2, 0, 0);
     addLocal(new THREE.CylinderGeometry(0.010, 0.010, 0.026, 6), 0xd97706, -0.064, -0.114, 0);
     addLocal(new THREE.CylinderGeometry(0.010, 0.010, 0.026, 6), 0xd97706, 0, -0.114, 0);
@@ -241,10 +241,10 @@ export class ManifoldActor {
       parts.push({ geo, color, matrix: m });
     };
 
-    // Manifold block, ribbed brass sight-glass collar, steel hanging hook, rubber gauge boots, lower digital bar, hex flare ports
+    // Manifold block, ribbed brass sight-glass collar, compact trimmed hanger hook, rubber gauge boots, lower digital bar, hex flare ports
     addLocal(new THREE.BoxGeometry(0.19, 0.036, 0.036), 0xd9a441, 0, -0.056, 0);
-    addLocal(new THREE.CylinderGeometry(0.004, 0.004, 0.25, 8), 0xcbd5e1, 0, 0.08, -0.015);
-    addLocal(new THREE.BoxGeometry(0.016, 0.012, 0.05), 0xcbd5e1, 0, 0.20, -0.035);
+    addLocal(new THREE.CylinderGeometry(0.004, 0.004, 0.068, 8), 0xcbd5e1, 0, 0.078, -0.015);
+    addLocal(new THREE.BoxGeometry(0.018, 0.010, 0.042), 0xcbd5e1, 0, 0.112, -0.030);
     addLocal(new THREE.CylinderGeometry(0.054, 0.054, 0.034, 20), 0x1d4ed8, -0.064, 0.018, 0.002, Math.PI / 2, 0, 0);
     addLocal(new THREE.CylinderGeometry(0.054, 0.054, 0.034, 20), 0xb91c1c, 0.064, 0.018, 0.002, Math.PI / 2, 0, 0);
     // Crisp chrome bezel rings framing the blue & red analog gauge faces
@@ -722,10 +722,13 @@ export class ManifoldActor {
       );
     }
 
+    // Route yellow center charging hose downward behind the 7/8" suction valve box toward the pad rig
     addHose(
       [
         new THREE.Vector3(0.44, 0.37, -0.28),
-        new THREE.Vector3(0.66, 0.14, -0.14),
+        new THREE.Vector3(0.55, 0.27, -0.30),
+        new THREE.Vector3(0.64, 0.055, -0.26),
+        new THREE.Vector3(0.75, 0.032, -0.10),
         new THREE.Vector3(0.84, -0.069 + 0.141, -0.04)
       ],
       yelCol
@@ -870,6 +873,24 @@ export class ManifoldActor {
           envMapIntensity: this.envMapIntensity
         });
         for (const m of res.meshes) {
+          // Trim/cap tall thin hanger rod neatly inside frame (max local Y = 0.114 m above block center)
+          const posAttr = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          if (posAttr) {
+            let trimmed = false;
+            const maxLocalY = 0.114;
+            for (let i = 0; i < posAttr.count; i++) {
+              if (posAttr.getY(i) > maxLocalY) {
+                posAttr.setY(i, maxLocalY);
+                trimmed = true;
+              }
+            }
+            if (trimmed) {
+              posAttr.needsUpdate = true;
+              m.geometry.computeVertexNormals();
+              m.geometry.computeBoundingBox();
+              m.geometry.computeBoundingSphere();
+            }
+          }
           m.userData = { kind: 'manifold_body', label: '3D Manifold Gauges & Pad Rig (Click to zoom onto dials)' };
           this.interactiveMeshes.push(m);
           added.push(m);

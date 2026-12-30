@@ -775,7 +775,7 @@ export class CarrierSplitAcRig {
       new THREE.MeshStandardMaterial({ map: vanDoorTex, roughness: 0.44, metalness: 0.14 })
     );
     vanDoorMesh.rotation.y = Math.PI / 2;
-    vanDoorMesh.position.set(-2.14, 1.12, vz - 0.35);
+    vanDoorMesh.position.set(-2.14, 1.136, vz - 0.35);
     this.registerInteractive(vanDoorMesh, {
       kind: 'service_van',
       label: 'Service Van Parts Stock (Click or press E for Van Parts)'
@@ -888,10 +888,10 @@ export class CarrierSplitAcRig {
     });
     this.elecPanelPivot.add(diagInner);
 
-    // NFPA 70E warning on OUTER face (forwards clicks straight to PANEL_ELEC!)
+    // NFPA 70E warning on OUTER face (matte paper/vinyl roughness resists summer midday glare!)
     const nfpaOuter = new THREE.Mesh(
       new THREE.PlaneGeometry(0.11, 0.07),
-      new THREE.MeshStandardMaterial({ map: this.textures.nfpaLabel, roughness: 0.5 })
+      new THREE.MeshStandardMaterial({ map: this.textures.nfpaLabel, roughness: 0.80, metalness: 0.0, envMapIntensity: 0.35 })
     );
     nfpaOuter.position.set(0, 0.14, 0.009);
     this.nfpaOuterMesh = nfpaOuter;
@@ -1778,7 +1778,7 @@ export class CarrierSplitAcRig {
     boxGroup.add(this.discDoorPivot);
 
     // Clickable LOTO hasp tab mounted at bottom lip meeting the steel padlock hasp loop
-    this.lotoHaspMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.5 });
+    this.lotoHaspMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.52, metalness: 0.45 });
     const lotoHasp = new THREE.Mesh(
       new THREE.BoxGeometry(0.024, 0.018, 0.016),
       this.lotoHaspMat
@@ -4021,7 +4021,7 @@ export class CarrierSplitAcRig {
     if (vanAsset) {
       this.glbAssets.push(vanAsset);
       this.glbPropLoadedCount += 1;
-      vanAsset.scene.position.set(-3.15, -0.036, 2.82);
+      vanAsset.scene.position.set(-3.15, -0.020, 2.82);
       vanAsset.scene.name = 'GLB_SERVICE_VAN';
       collapseGlbNodeToTwoBucketMeshes(vanAsset.scene, {
         namePrefix: 'ServiceVan',

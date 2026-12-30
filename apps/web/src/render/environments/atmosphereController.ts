@@ -73,12 +73,12 @@ const TIME_OF_DAY_OUTDOOR_SPECS: Record<TimeOfDay, TimeOfDayLightSpec> = {
     skyHex: 0xcde2f3,
     fogHex: 0xcde2f3,
     sunPos: [2.6, 4.4, 2.8],
-    sunColorHex: 0xfffbeb,
-    sunIntensity: 1.56,
-    hemiSkyHex: 0xf8fafc,
+    sunColorHex: 0xfff8e6,
+    sunIntensity: 1.42,
+    hemiSkyHex: 0xeef5fc,
     hemiGroundHex: 0x4b5c4d,
-    hemiIntensity: 1.08,
-    exposureMult: 0.98,
+    hemiIntensity: 0.90,
+    exposureMult: 0.91,
     sconceOn: false,
     sconceLightIntensity: 0,
     sconceEmissiveIntensity: 0,
@@ -245,16 +245,7 @@ export class AtmosphereController {
         refs.renderer.toneMappingExposure = baseExposure;
       }
 
-      outdoorHooks?.setSeasonAndLighting({
-        season,
-        timeOfDay,
-        weather,
-        sconceOn: false,
-        sconceLightIntensity: 0,
-        sconceEmissiveIntensity: 0,
-        workFillIntensity: 0
-      });
-
+      // Safe indoor no-op: do NOT mutate outdoor yard hooks while Pitco SG14 is active.
       const hoodMult = timeOfDay === 'dusk_night' ? 1.12 : timeOfDay === 'golden_hour' ? 1.05 : 1.0;
       const fillMult = timeOfDay === 'dusk_night' ? 1.16 : 1.0;
       kitchenHooks?.setAtmosphere({
@@ -344,7 +335,9 @@ export class AtmosphereController {
     if (sceneMode === 'play') {
       refs.scene.background = refs.jobsiteBg;
       refs.scene.fog = gfx?.useFog ? refs.jobsiteFog : null;
-      refs.renderer.toneMappingExposure = baseExposure * tod.exposureMult;
+      // Extra gentle glare trim strictly on summer midday outdoor scenes without darkening dusk/night or Pitco
+      const summerMiddayTrim = season === 'summer' && timeOfDay === 'midday' ? 0.94 : 1.0;
+      refs.renderer.toneMappingExposure = baseExposure * tod.exposureMult * summerMiddayTrim;
     }
 
     outdoorHooks?.setSeasonAndLighting({

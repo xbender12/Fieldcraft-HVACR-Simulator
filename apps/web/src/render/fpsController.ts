@@ -286,25 +286,41 @@ export class FpsController {
   }
 
   /**
-   * Returns the nearest interactive work zone within 2.6 m when pressing E without a direct raycast hit.
+   * Returns the nearest interactive work zone when pressing E without a direct raycast hit.
+   * Always falls back to the closest appliance work zone even beyond 2.6 m (e.g. default spawn)
+   * so pressing E in Walk Mode seamlessly transitions to Work Mode.
    */
-  public getNearestWorkZone(): CameraPresetKey | 'service_van' | null {
-    const zones: Array<{ key: CameraPresetKey | 'service_van'; x: number; z: number }> = [
-      { key: 'electrical', x: 0.23, z: 0.39 },
-      { key: 'valves', x: 0.48, z: -0.28 },
-      { key: 'disconnect', x: -0.66, z: -0.34 },
-      { key: 'bag', x: -0.58, z: 0.72 },
-      { key: 'service_van', x: -2.05, z: 2.05 }
-    ];
+  public getNearestWorkZone(opts?: {
+    isPitco?: boolean;
+    maxDist?: number;
+  }): CameraPresetKey | 'service_van' | null {
+    const isPitco = Boolean(opts?.isPitco);
+    const maxDist = opts?.maxDist ?? Infinity;
+    const zones: Array<{ key: CameraPresetKey | 'service_van'; x: number; z: number; maxOnlyDist?: number }> = isPitco
+      ? [
+          { key: 'control_bay', x: 0.0, z: -0.18 },
+          { key: 'gas_valve', x: -0.015, z: -0.18 },
+          { key: 'vat', x: 0.0, z: -0.36 },
+          { key: 'bag', x: -0.58, z: 0.72 }
+        ]
+      : [
+          { key: 'electrical', x: 0.23, z: 0.39 },
+          { key: 'valves', x: 0.48, z: -0.28 },
+          { key: 'disconnect', x: -0.66, z: -0.34 },
+          { key: 'bag', x: -0.58, z: 0.72 },
+          // Only enter Van Parts when standing right beside the cargo door
+          { key: 'service_van', x: -2.05, z: 2.05, maxOnlyDist: 2.2 }
+        ];
     let best: CameraPresetKey | 'service_van' | null = null;
-    let bestDist = 2.6;
+    let bestDist = maxDist;
     for (const z of zones) {
       const d = Math.hypot(this.position.x - z.x, this.position.z - z.z);
+      if (z.maxOnlyDist !== undefined && d > z.maxOnlyDist) continue;
       if (d < bestDist) {
         bestDist = d;
         best = z.key;
       }
     }
-    return best;
+    return best ?? (isPitco ? 'control_bay' : 'electrical');
   }
 }

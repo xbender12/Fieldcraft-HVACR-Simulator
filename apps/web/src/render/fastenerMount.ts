@@ -46,6 +46,7 @@ interface ScrewAnimState {
 export class FastenerMountManager {
   public readonly group = new THREE.Group();
   public readonly screwInstMesh: THREE.InstancedMesh;
+  public readonly screwHitInstMesh: THREE.InstancedMesh;
   public readonly holeHitInstMesh: THREE.InstancedMesh;
 
   private readonly placements: FastenerMountPlacement[];
@@ -68,6 +69,7 @@ export class FastenerMountManager {
   private lastTicketId = '';
   private lastRemovedKey = '';
   private lastHoleKey = '';
+  private lastScrewHitKey = '';
   private settledTrayMask = 0;
   private readonly traySlotScrewIds: Array<string | null> = Array.from({ length: 8 }, () => null);
 
@@ -95,6 +97,18 @@ export class FastenerMountManager {
     this.screwInstMesh = new THREE.InstancedMesh(screwGeo, screwMat, Math.max(1, placements.length));
     this.screwInstMesh.name = 'FASTENER_SCREW_INST';
     this.screwInstMesh.frustumCulled = false;
+
+    // Forgiving invisible click-proxy colliders for seated cover screws (+0 visible tris/DC)
+    const screwHitGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.026, 8);
+    const screwHitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false
+    });
+    this.screwHitInstMesh = new THREE.InstancedMesh(screwHitGeo, screwHitMat, Math.max(1, placements.length));
+    this.screwHitInstMesh.name = 'FASTENER_SCREW_HIT_INST';
+    this.screwHitInstMesh.frustumCulled = false;
 
     // Forgiving invisible hitboxes slightly proud of the panel face so reinstalled panels never occlude empty holes
     const holeGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.028, 8);
@@ -127,6 +141,7 @@ export class FastenerMountManager {
       const holePos = basePos.clone().addScaledVector(normal, 0.010);
       const holeMatrix = new THREE.Matrix4().compose(holePos, baseQuat, this._unitScale);
 
+      this.screwHitInstMesh.setMatrixAt(idx, p.panelKey === 'elec' ? holeMatrix : this.zeroMatrix);
       this.holeHitInstMesh.setMatrixAt(idx, this.zeroMatrix);
 
       this.screwAnims.push({
@@ -162,16 +177,19 @@ export class FastenerMountManager {
     });
 
     this.screwInstMesh.instanceMatrix.needsUpdate = true;
+    this.screwHitInstMesh.instanceMatrix.needsUpdate = true;
     this.holeHitInstMesh.instanceMatrix.needsUpdate = true;
     this.screwInstMesh.userData = { instanceMeta: screwMeta };
+    this.screwHitInstMesh.userData = { instanceMeta: screwMeta };
     this.holeHitInstMesh.userData = { instanceMeta: holeMeta };
 
     this.group.add(this.screwInstMesh);
+    this.group.add(this.screwHitInstMesh);
     this.group.add(this.holeHitInstMesh);
   }
 
   public getInteractiveMeshes(): THREE.Object3D[] {
-    return [this.screwInstMesh, this.holeHitInstMesh];
+    return [this.screwInstMesh, this.screwHitInstMesh, this.holeHitInstMesh];
   }
 
   public getSettledTrayMask(): number {
@@ -415,6 +433,28 @@ export class FastenerMountManager {
       this.holeHitInstMesh.visible = anyHoleActive;
     }
 
+    // Sync generous invisible click-proxy colliders strictly for seated electrical cover screws
+    if (holeKey !== this.lastScrewHitKey) {
+      this.lastScrewHitKey = holeKey;
+      let anyProxyActive = false;
+      for (let i = 0; i < this.placements.length; i++) {
+        const p = this.placements[i];
+        const showProxy =
+          p.panelKey === 'elec' &&
+          !removedScrewIds.has(p.screwId) &&
+          (panelSeatedByKey[p.panelKey] ?? true);
+        if (showProxy) {
+          anyProxyActive = true;
+          this.screwHitInstMesh.setMatrixAt(i, this.screwAnims[i].holeMatrix);
+        } else {
+          this.screwHitInstMesh.setMatrixAt(i, this.zeroMatrix);
+        }
+      }
+      this.screwHitInstMesh.instanceMatrix.needsUpdate = true;
+      this.screwHitInstMesh.computeBoundingSphere();
+      this.screwHitInstMesh.visible = anyProxyActive;
+    }
+
     const camDist = cameraPos ? cameraPos.distanceTo(this.screwAnims[0]?.basePos ?? this._tmpPos.set(0, 0.36, 0)) : 1.0;
     const alwaysFull = lodScale >= 1.95 || camDist < 1.2;
     // Keep interactive panel screws visible & clickable across the full work/yard viewing range (+1 DC total for all 8 screws)
@@ -438,6 +478,8 @@ export class FastenerMountManager {
   public dispose(): void {
     this.screwInstMesh.geometry.dispose();
     (this.screwInstMesh.material as THREE.Material).dispose();
+    this.screwHitInstMesh.geometry.dispose();
+    (this.screwHitInstMesh.material as THREE.Material).dispose();
     this.holeHitInstMesh.geometry.dispose();
     (this.holeHitInstMesh.material as THREE.Material).dispose();
   }

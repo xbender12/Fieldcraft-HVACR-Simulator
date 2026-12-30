@@ -715,6 +715,18 @@ export class PitcoSg14Rig {
         envMapIntensity: this.envMapIntensity
       });
       if (glbDoor) {
+        // Detach old procedural door/handle from interactive/occluder lists so only the GLB door panel raycasts
+        const oldDoorPivot = this.doorPivot;
+        this.interactiveMeshes.splice(
+          0,
+          this.interactiveMeshes.length,
+          ...this.interactiveMeshes.filter((o) => o.parent !== oldDoorPivot)
+        );
+        this.occluderMeshes.splice(
+          0,
+          this.occluderMeshes.length,
+          ...this.occluderMeshes.filter((o) => o.parent !== oldDoorPivot)
+        );
         // Explicit left-hinge pin pivot (`#51`) — subtract pivot instead of zeroing so quantized GLB stays flush!
         this.doorPivot = new THREE.Group();
         this.doorPivot.position.set(-0.192, 0.475, -0.004);
@@ -726,6 +738,8 @@ export class PitcoSg14Rig {
           envMapIntensity: this.envMapIntensity
         });
         for (const m of res.meshes) {
+          m.geometry.computeBoundingBox();
+          m.geometry.computeBoundingSphere();
           m.userData = { kind: 'fryer_door', label: 'Pitco SG14 Front Control Door (Click to open / close)' };
           this.interactiveMeshes.push(m);
           this.occluderMeshes.push(m);
@@ -832,7 +846,8 @@ export class PitcoSg14Rig {
       this.terminalInst.instanceMatrix.needsUpdate = true;
       this.terminalInst.computeBoundingSphere();
 
-      // Re-anchor all 6 VerletCable endpoints directly to live GLB SOCK_TERM_* / SOCK_PART_THERMOPILE positions!
+      // Re-anchor all 6 VerletCable endpoints along clean Robertshaw valve perimeter bends
+      // (eliminating the stiff diagonal X across the valve body & front tubing!)
       const tpSockPos = new THREE.Vector3(0, 0.41, -0.30);
       const glbTpPart =
         partsAsset.scene.getObjectByName(PITCO_SOCKETS.parts.THERMOPILE) ??
@@ -844,18 +859,101 @@ export class PitcoSg14Rig {
       }
       const getTermPos = (nodeId: string): THREE.Vector3 | null =>
         this.terminalAnchors.get(nodeId)?.position.clone() ?? null;
+      const pTP = getTermPos('TP');
+      const pTHTP = getTermPos('TH_TP');
+      const pTH = getTermPos('TH');
+      const pHL1 = getTermPos('HL_1');
+      const pHL2 = getTermPos('HL_2');
+      const pTS1 = getTermPos('TSTAT_1');
+      const pTS2 = getTermPos('TSTAT_2');
+      const pDR1 = getTermPos('DRAIN_1');
+      const pDR2 = getTermPos('DRAIN_2');
+
+      const glbRoutes: Record<string, THREE.Vector3[] | null> = {
+        W_TP_VALVE_POS: pTP
+          ? [tpSockPos.clone(), new THREE.Vector3(-0.118, 0.405, -0.22), new THREE.Vector3(-0.118, 0.416, -0.108), pTP]
+          : null,
+        W_TP_VALVE_NEG: pTHTP
+          ? [tpSockPos.clone(), new THREE.Vector3(-0.112, 0.396, -0.22), new THREE.Vector3(-0.112, 0.406, -0.104), pTHTP]
+          : null,
+        W_TP_HL1: pTP && pHL1
+          ? [pTP, new THREE.Vector3(-0.118, 0.472, -0.092), new THREE.Vector3(-0.118, 0.548, -0.104), pHL1]
+          : null,
+        W_HL2_DRAIN1: pHL2 && pDR1
+          ? [
+              pHL2,
+              new THREE.Vector3(-0.048, 0.546, -0.098),
+              new THREE.Vector3(0.024, 0.534, -0.098),
+              new THREE.Vector3(0.116, 0.502, -0.112),
+              new THREE.Vector3(0.116, 0.378, -0.132),
+              pDR1
+            ]
+          : null,
+        W_DRAIN2_TSTAT1: pDR2 && pTS1
+          ? [
+              pDR2,
+              new THREE.Vector3(0.128, 0.386, -0.122),
+              new THREE.Vector3(0.128, 0.518, -0.108),
+              pTS1
+            ]
+          : null,
+        W_TSTAT2_TH: pTS2 && pTH
+          ? [
+              pTS2,
+              new THREE.Vector3(0.090, 0.540, -0.094),
+              new THREE.Vector3(0.008, 0.520, -0.090),
+              new THREE.Vector3(-0.020, 0.478, -0.084),
+              pTH
+            ]
+          : null
+      };
+
       for (const spec of PITCO_WIRE_SPECS) {
         const cable = this.wires.get(spec.id);
         if (!cable) continue;
-        const startPos =
-          spec.id === 'W_TP_VALVE_POS' || spec.id === 'W_TP_VALVE_NEG'
-            ? tpSockPos.clone()
-            : getTermPos(spec.fromNode);
-        const endPos = getTermPos(spec.toNode);
-        if (startPos && endPos) {
-          cable.setDynamicEndpoints(startPos, endPos);
+        const route = glbRoutes[spec.id];
+        if (route) {
+          cable.setRouteWaypoints(route);
+        } else {
+          const startPos =
+            spec.id === 'W_TP_VALVE_POS' || spec.id === 'W_TP_VALVE_NEG'
+              ? tpSockPos.clone()
+              : getTermPos(spec.fromNode);
+          const endPos = getTermPos(spec.toNode);
+          if (startPos && endPos) {
+            cable.setDynamicEndpoints(startPos, endPos);
+          }
         }
       }
+
+      // Seat the red drain-switch arm onto a grounded steel mounting bracket & actuator plunger linkage (+1 DC)
+      const bracketParts: VertexColoredPart[] = [];
+      const bTmp: THREE.BufferGeometry[] = [];
+      const addB = (w: number, h: number, d: number, x: number, y: number, z: number, col: number) => {
+        const g = new THREE.BoxGeometry(w, h, d);
+        g.translate(x, y, z);
+        bTmp.push(g);
+        bracketParts.push({ geo: g, color: col });
+      };
+      // L-bracket anchored against drain valve collar (x=0.027) supporting the black microswitch (x=0.056..0.088, y=0.346)
+      addB(0.006, 0.044, 0.026, 0.032, 0.344, -0.140, 0x94a3b8);
+      addB(0.060, 0.005, 0.026, 0.060, 0.324, -0.140, 0x94a3b8);
+      // Plunger stem & hinge collar seating the red drain-switch lever arm (0.047..0.057, 0.359..0.365) cleanly onto switch body
+      addB(0.012, 0.016, 0.012, 0.053, 0.352, -0.140, 0xcbd5e1);
+      addB(0.022, 0.004, 0.008, 0.064, 0.359, -0.140, 0xd9a441);
+      const bracketGeo = mergeVertexColoredParts(bracketParts);
+      bTmp.forEach((g) => g.dispose());
+      const bracketMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.36,
+        metalness: 0.78,
+        envMapIntensity: this.envMapIntensity
+      });
+      const bracketMesh = new THREE.Mesh(bracketGeo, bracketMat);
+      bracketMesh.name = 'DrainSwitchBracket';
+      partsAsset.scene.add(bracketMesh);
+      this.geometries.push(bracketGeo);
+      this.materials.push(bracketMat);
 
       this.proceduralPartsGroup.visible = false;
       this.glbPartsGroup.add(partsAsset.scene);
