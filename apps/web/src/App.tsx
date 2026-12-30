@@ -5,7 +5,9 @@ import {
   getApplianceKind,
   InvoiceBreakdown,
   JobTicket,
+  PITCO_SWAP_PART_KEYS,
   PitcoGasKnobState,
+  PitcoSwapPartKey,
   RefrigerantId,
   SafetyStrikeEvent,
   SimCommand,
@@ -45,14 +47,22 @@ import {
   CARRIER_SWAP_SPECS,
   type CarrierSwapPartKey
 } from './render/appliances/carrierPartSwapController.js';
-import { WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
+import {
+  PITCO_PART_TERMINALS,
+  PITCO_PART_WIRES,
+  PITCO_WIRE_ENDPOINT_SPECS,
+  WIRE_ENDPOINT_SPECS
+} from '@hvac/sim-electrical';
 import { METER_MODE_ORDER } from './render/meterActor.js';
 import {
   formatGuidedHoverTooltip,
   getActiveObjective,
   getGeneralWrongRangeWarning,
   getTabletTutorialTarget,
+  getWireEndpointSpec,
   getWireTargetCue,
+  isPitcoSwapPartKey,
+  PITCO_SWAP_PART_META,
   shortNodeLabel
 } from './ui/tutorialGuidance.js';
 import { ProceduralAudioEngine } from './audio/synthEngine.js';
@@ -67,6 +77,7 @@ import {
   saveCareerProfile
 } from './storage/careerDb.js';
 import { ServiceTabletModal, SessionPhoto, TabletTab } from './ui/ServiceTabletModal.js';
+import { HotSidePocketCardModal } from './ui/HotSidePocketCardModal.js';
 import { SchematicModal } from './ui/SchematicModal.js';
 import { TutorialCoach } from './ui/TutorialCoach.js';
 import { LoadingScreen } from './ui/LoadingScreen.js';
@@ -126,11 +137,12 @@ export function App() {
   const [activeShockOverlay, setActiveShockOverlay] = useState<{ key: string; strike: SafetyStrikeEvent } | null>(null);
   const shockTimerRef = useRef<number | null>(null);
   const lastHandledStrikeIdRef = useRef<string | null>(null);
-  const [selectedSwapPart, setSelectedSwapPart] = useState<CarrierSwapPartKey | null>(null);
-  const selectedSwapPartRef = useRef<CarrierSwapPartKey | null>(null);
+  const [selectedSwapPart, setSelectedSwapPart] = useState<SwappablePartKey | null>(null);
+  const selectedSwapPartRef = useRef<SwappablePartKey | null>(null);
   selectedSwapPartRef.current = selectedSwapPart;
   const [showSchematic, setShowSchematic] = useState(false);
-  const modalStateRef = useRef({ showPatchNotes: false, showSchematic: false, showTablet: false, showSettings: false, hasInvoice: false });
+  const [showHotCard, setShowHotCard] = useState(false);
+  const modalStateRef = useRef({ showPatchNotes: false, showSchematic: false, showHotCard: false, showTablet: false, showSettings: false, hasInvoice: false });
   const [coachMinimized, setCoachMinimized] = useState(false);
   const [loadingInfo, setLoadingInfo] = useState<{ visible: boolean; title: string; subtitle?: string }>({
     visible: false,
@@ -814,29 +826,41 @@ export function App() {
       const manager = new SceneManager(mountRef.current, {
         onHoverObject: (info) => setHoverInfo(info),
         onHighlightProjection: (st) => setHighlightProj(st),
-        onPartSwapInstall: (part) => {
+        onPartSwapInstall: (part: SwappablePartKey) => {
           send({ type: 'INSTALL_STAGED_PART', part });
           audioRef.current?.playCue('switch_on');
           setSelectedSwapPart(null);
         },
-        onPartSwapSelectChange: (part) => {
+        onPartSwapSelectChange: (part: SwappablePartKey | null) => {
           setSelectedSwapPart(part);
         },
-        onPartSwapCue: (cue, part) => {
+        onPartSwapCue: (cue: 'snap' | 'drop' | 'blocked', part: SwappablePartKey) => {
           if (cue === 'snap') {
             audioRef.current?.playCue('switch_on');
           } else if (cue === 'drop') {
             audioRef.current?.playCue('bag_place');
           } else if (cue === 'blocked') {
-            flashToast(`Pull the old ${CARRIER_SWAP_SPECS[part].shortName} out first before installing the new one.`);
+            const shortName = isPitcoSwapPartKey(part)
+              ? PITCO_SWAP_PART_META[part].shortName
+              : part in CARRIER_SWAP_SPECS
+                ? CARRIER_SWAP_SPECS[part as CarrierSwapPartKey].shortName
+                : part;
+            flashToast(`Pull the old ${shortName} out first before installing the new one.`);
           }
         },
         onWireDropLand: (wireId, targetNodeId) => {
           const cur = simRef.current?.getSnapshot();
-          const spec = WIRE_ENDPOINT_SPECS[wireId];
+          const spec = getWireEndpointSpec(wireId);
           const ws = cur?.electrical.wires[wireId];
           if (!spec || !ws) return;
-          const end: 'from' | 'to' = ws.fromNodeId === null ? 'from' : 'to';
+          const end: 'from' | 'to' =
+            ws.fromNodeId === null
+              ? 'from'
+              : ws.toNodeId === null
+                ? 'to'
+                : spec.movableEnd === 'from'
+                  ? 'from'
+                  : 'to';
           send({ type: 'LAND_WIRE', wireId, targetNodeId, end });
           audioRef.current?.playCue('switch_on');
           setHoverInfo(null);
@@ -1036,6 +1060,84 @@ export function App() {
                 end: cur.workspace.heldWireEnd ?? undefined
               });
             } else {
+              // Pitco SG14 millivolt wire pulling/reconnecting when meter [2] is NOT probing
+              if (getApplianceKind(cur.applianceId) === 'pitco_sg14') {
+                const meterEquipped = Boolean(cur.workspace.activeToolId?.startsWith('meter_'));
+                if (!meterEquipped && cur.fryer?.doorOpen) {
+                  const owningParts = PITCO_SWAP_PART_KEYS.filter((pk) => {
+                    const terms = PITCO_PART_TERMINALS[pk] as readonly string[];
+                    if (terms.includes(nid)) return true;
+                    return pk === 'thermopile' && (nid === 'TP' || nid === 'TH_TP');
+                  });
+                  const candidateWireIds = Array.from(
+                    new Set(owningParts.flatMap((pk) => [...PITCO_PART_WIRES[pk]]))
+                  );
+                  const hasNewInstalled = owningParts.some(
+                    (pk) => cur.workspace.physicalParts?.[pk]?.mountedState === 'new_installed'
+                  );
+                  if (hasNewInstalled) {
+                    const wrongWire = candidateWireIds.find((wid) => {
+                      const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+                      const ws = cur.electrical.wires[wid];
+                      if (!spec || !ws || ws.status === 'detached') return false;
+                      const fNode = ws.fromNodeId ?? spec.fromDefault;
+                      const tNode = ws.toNodeId ?? spec.toDefault;
+                      if (fNode !== nid && tNode !== nid) return false;
+                      const isExpected =
+                        (fNode === spec.fromDefault && tNode === spec.toDefault) ||
+                        (fNode === spec.toDefault && tNode === spec.fromDefault);
+                      return !isExpected;
+                    });
+                    if (wrongWire) {
+                      const spec = PITCO_WIRE_ENDPOINT_SPECS[wrongWire];
+                      const ws = cur.electrical.wires[wrongWire];
+                      const fNode = ws?.fromNodeId ?? spec.fromDefault;
+                      const end: 'from' | 'to' = fNode === nid ? 'from' : 'to';
+                      send({ type: 'DETACH_WIRE', wireId: wrongWire, end, hold: true });
+                      audioRef.current?.playCue('switch_off');
+                      setHoverInfo(null);
+                      return;
+                    }
+                    const missingWire = candidateWireIds.find((wid) => {
+                      const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+                      const ws = cur.electrical.wires[wid];
+                      if (!spec || !ws || ws.status !== 'detached') return false;
+                      return spec.fromDefault === nid || spec.toDefault === nid;
+                    });
+                    if (missingWire) {
+                      const spec = PITCO_WIRE_ENDPOINT_SPECS[missingWire];
+                      const end: 'from' | 'to' = spec.fromDefault === nid ? 'from' : 'to';
+                      send({ type: 'LAND_WIRE', wireId: missingWire, targetNodeId: nid, end });
+                      audioRef.current?.playCue('switch_on');
+                      setHoverInfo(null);
+                      return;
+                    }
+                  }
+                  const attachedPitcoWire = candidateWireIds.find((wid) => {
+                    const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+                    const ws = cur.electrical.wires[wid];
+                    if (!spec || !ws || ws.status === 'detached') return false;
+                    const fNode = ws.fromNodeId ?? spec.fromDefault;
+                    const tNode = ws.toNodeId ?? spec.toDefault;
+                    return fNode === nid || tNode === nid;
+                  });
+                  if (attachedPitcoWire) {
+                    const spec = PITCO_WIRE_ENDPOINT_SPECS[attachedPitcoWire];
+                    const ws = cur.electrical.wires[attachedPitcoWire];
+                    const fNode = ws?.fromNodeId ?? spec.fromDefault;
+                    const end: 'from' | 'to' =
+                      spec.movableEnd === 'to' ? 'to' : fNode === nid ? 'from' : 'to';
+                    send({ type: 'DETACH_WIRE', wireId: attachedPitcoWire, end, hold: false });
+                    audioRef.current?.playCue('switch_off');
+                    setHoverInfo(null);
+                    return;
+                  }
+                }
+                const explicitLead = shiftKey || button === 2 ? 'black' : undefined;
+                handlePlaceProbe(nid, explicitLead);
+                return;
+              }
+
               // Carrier AC Wires-First teardown/reconnect helper on cap_dual & contactor terminals
               const isCarrier = getApplianceKind(cur.applianceId) === 'carrier_24sca536';
               const swapObj = settingsRef.current.guidedHints
@@ -1159,16 +1261,24 @@ export function App() {
           } else if (data.kind === 'staged_part' && typeof data.part === 'string') {
             send({ type: 'INSTALL_STAGED_PART', part: data.part as SwappablePartKey });
           } else if (data.kind === 'part_ghost_socket' || data.kind === 'fuse_ghost_socket') {
-            const pk = (typeof data.part === 'string' ? data.part : 'fuse_3a') as CarrierSwapPartKey;
-            const spec = CARRIER_SWAP_SPECS[pk];
+            const rawPart = typeof data.part === 'string' ? data.part : 'fuse_3a';
+            const pk = rawPart as SwappablePartKey;
+            const shortName = isPitcoSwapPartKey(pk)
+              ? PITCO_SWAP_PART_META[pk].shortName
+              : pk in CARRIER_SWAP_SPECS
+                ? CARRIER_SWAP_SPECS[pk as CarrierSwapPartKey].shortName
+                : pk;
             if (cur.workspace.physicalParts?.[pk]?.stagedNew) {
-              const started = sceneRef.current?.triggerClickSnapPart(pk);
+              const started = isPitcoSwapPartKey(pk)
+                ? false
+                : sceneRef.current?.triggerClickSnapPart(pk as CarrierSwapPartKey);
               if (!started) {
                 send({ type: 'INSTALL_STAGED_PART', part: pk });
                 audioRef.current?.playCue('switch_on');
+                setSelectedSwapPart(null);
               }
             } else {
-              flashToast(`Order a new ${spec.shortName} from Tablet [T] → Van Parts first (spawns beside your Tool Bag).`);
+              flashToast(`Order a new ${shortName} from Tablet [T] → Van Parts first (spawns beside your Tool Bag).`);
             }
           } else if (data.kind === 'mount_screw' && typeof data.part === 'string' && typeof data.screwId === 'string') {
             if (!cur.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
@@ -1192,8 +1302,15 @@ export function App() {
               send({ type: 'SELECT_WIRE', wireId: data.wireId });
             } else {
               const isCarrier = getApplianceKind(cur.applianceId) === 'carrier_24sca536';
+              const isPitcoWire = data.wireId in PITCO_WIRE_ENDPOINT_SPECS;
               const spec = WIRE_ENDPOINT_SPECS[data.wireId];
-              if (isCarrier && spec && !cur.electrical.disconnectClosed) {
+              if (isPitcoWire) {
+                const pSpec = PITCO_WIRE_ENDPOINT_SPECS[data.wireId as keyof typeof PITCO_WIRE_ENDPOINT_SPECS];
+                const detachEnd: 'from' | 'to' = pSpec.movableEnd === 'from' ? 'from' : 'to';
+                send({ type: 'DETACH_WIRE', wireId: data.wireId, end: detachEnd, hold: false });
+                audioRef.current?.playCue('switch_off');
+                setHoverInfo(null);
+              } else if (isCarrier && spec && !cur.electrical.disconnectClosed) {
                 const capOrig = cur.workspace.physicalParts?.cap_dual?.mountedState === 'original';
                 const conOrig = cur.workspace.physicalParts?.contactor?.mountedState === 'original';
                 const detachEnd: 'from' | 'to' =
@@ -1227,9 +1344,15 @@ export function App() {
             send({ type: 'MANIFOLD_CONNECT', side, connected: !connected, withLhAdapter: true });
           } else if (data.kind === 'fryer_door') {
             send({ type: 'TOGGLE_FRYER_DOOR', open: !(cur.fryer?.doorOpen ?? false) });
+          } else if (data.kind === 'gas_valve_union') {
+            if (cur.workspace.activeToolId === 'leak_big_blu') {
+              send({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' });
+            } else {
+              flashToast('Equip [4] Big Blu Soap first, then click the gas valve union for the NFPA 54 leak check.');
+            }
           } else if (data.kind === 'gas_supply_valve') {
             if (cur.workspace.activeToolId === 'leak_big_blu') {
-              send({ type: 'APPLY_SOAP_BUBBLES' });
+              send({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' });
             } else {
               send({ type: 'TOGGLE_GAS_SUPPLY', open: !(cur.fryer?.gasSupplyOpen ?? true) });
             }
@@ -1257,12 +1380,15 @@ export function App() {
           } else if (data.kind === 'condenser_coil') {
             send({ type: 'CLEAN_CONDENSER' });
           } else if (data.kind === 'part' && typeof data.partId === 'string') {
+            const lowerPart = data.partId.toLowerCase();
             if (data.partId === 'fuse_3a_atc') {
               send({ type: 'REMOVE_MOUNTED_PART', part: 'fuse_3a' });
             } else if (data.partId === 'cap_dual_45_5') {
               send({ type: 'REMOVE_MOUNTED_PART', part: 'cap_dual' });
             } else if (data.partId === 'contactor_c25') {
               send({ type: 'REMOVE_MOUNTED_PART', part: 'contactor' });
+            } else if (isPitcoSwapPartKey(lowerPart)) {
+              send({ type: 'REMOVE_MOUNTED_PART', part: lowerPart as PitcoSwapPartKey });
             } else {
               setShowTablet(true);
             }
@@ -1380,10 +1506,10 @@ export function App() {
       sceneRef.current?.setMeterDialAlert(false);
       return;
     }
-    const obj = getActiveObjective(snapshot, tapProbeTarget);
+    const obj = getActiveObjective(snapshot, tapProbeTarget, selectedSwapPart);
     const hasWarn = !!(obj?.wrongModeWarning ?? getGeneralWrongRangeWarning(snapshot));
     sceneRef.current?.setMeterDialAlert(hasWarn);
-  }, [snapshot, settings.guidedHints, tapProbeTarget]);
+  }, [snapshot, settings.guidedHints, tapProbeTarget, selectedSwapPart]);
 
   useEffect(() => {
     audioRef.current?.setMenuMode(screen === 'menu');
@@ -1399,20 +1525,21 @@ export function App() {
       setHoverInfo(null);
       setShowTablet(false);
       setShowSchematic(false);
+      setShowHotCard(false);
     }
     sceneRef.current?.setSceneMode(screen);
     requestAnimationFrame(() => sceneRef.current?.resize());
   }, [screen]);
 
   useEffect(() => {
-    const anyModal = showSettings || showPatchNotes || showTablet || showSchematic || !!invoice || !!snapshot?.pendingBlackBox;
+    const anyModal = showSettings || showPatchNotes || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
     sceneRef.current?.setMovementInputEnabled(screen === 'play' && !anyModal);
     // Arm 180 ms world-click cooldown when ANY modal closes so click/Esc/backdrop never clicks through to 3D world
     if (prevAnyModalRef.current && !anyModal && screen === 'play') {
       sceneRef.current?.armWorldClickGuard(180);
     }
     prevAnyModalRef.current = anyModal;
-  }, [screen, showSettings, showPatchNotes, showTablet, showSchematic, invoice, snapshot?.pendingBlackBox]);
+  }, [screen, showSettings, showPatchNotes, showTablet, showSchematic, showHotCard, invoice, snapshot?.pendingBlackBox]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1438,6 +1565,7 @@ export function App() {
         const ms = modalStateRef.current;
         // Priority chain: close active modal first -> drop held wire -> exit Pointer Lock without opening Settings -> toggle Settings
         if (ms.showPatchNotes) setShowPatchNotes(false);
+        else if (ms.showHotCard) setShowHotCard(false);
         else if (ms.showSchematic) setShowSchematic(false);
         else if (ms.showTablet) setShowTablet(false);
         else if (ms.showSettings) setShowSettings(false);
@@ -1462,7 +1590,7 @@ export function App() {
       const msNow = modalStateRef.current;
       const blockingModal = msNow.showSettings || msNow.showPatchNotes || !!snapshot?.pendingBlackBox;
       if (screenRef.current !== 'play' || blockingModal) return;
-      const overlayModalOpen = msNow.showSchematic || msNow.showTablet || msNow.hasInvoice;
+      const overlayModalOpen = msNow.showSchematic || msNow.showHotCard || msNow.showTablet || msNow.hasInvoice;
       const k = ev.key.toLowerCase();
       if (ev.key === 'Tab') {
         ev.preventDefault();
@@ -1585,6 +1713,7 @@ export function App() {
     setInvoice(null);
     setPrevInvoiceProfile(null);
     setShowSchematic(false);
+    setShowHotCard(false);
     setShowTablet(false);
     setHoverInfo(null);
     setMeterDeployed(false);
@@ -1671,6 +1800,7 @@ export function App() {
     setShowSettings(false);
     setShowTablet(false);
     setShowSchematic(false);
+    setShowHotCard(false);
     setShowPatchNotes(false);
     setHoverInfo(null);
     setMeterDeployed(false);
@@ -1758,12 +1888,13 @@ export function App() {
     snapshot.ticket.onboardingSteps.every((s) => snapshot.completedOnboardingSteps.includes(s.checkKey))
   );
   const requiredDockTool =
-    snapshot && settings.guidedHints ? getActiveObjective(snapshot, tapProbeTarget)?.requiredDockTool ?? null : null;
+    snapshot && settings.guidedHints ? getActiveObjective(snapshot, tapProbeTarget, selectedSwapPart)?.requiredDockTool ?? null : null;
   const shouldPulseStow = requiredDockTool === 'stow' || (anyToolOut && allOnboardingStepsDone);
   const coachModalOpen = showSchematic || showTablet;
   modalStateRef.current = {
     showPatchNotes,
     showSchematic,
+    showHotCard,
     showTablet,
     showSettings,
     hasInvoice: !!invoice
@@ -1904,11 +2035,21 @@ export function App() {
                     )}
                     {snapshot && (
                       isPitco && snapshot.fryer ? (
-                        <span class={`badge ${snapshot.fryer.hiLimitTripped ? 'danger' : snapshot.fryer.pilotLit ? 'ok' : 'warn'}`}>
-                          {snapshot.fryer.hiLimitTripped
-                            ? 'HI-LIMIT TRIP'
-                            : `${snapshot.fryer.gasSupplyOpen ? 'GAS ON' : 'GAS OFF'} • ${snapshot.fryer.pilotLit ? 'PILOT LIT' : 'PILOT OUT'} • ${Math.round(snapshot.fryer.oilTempF)}°F`}
-                        </span>
+                        <>
+                          <span class={`badge ${snapshot.fryer.hiLimitTripped ? 'danger' : snapshot.fryer.pilotLit ? 'ok' : 'warn'}`}>
+                            {snapshot.fryer.hiLimitTripped
+                              ? 'HI-LIMIT TRIP'
+                              : `${snapshot.fryer.gasSupplyOpen ? 'GAS ON' : 'GAS OFF'} • ${snapshot.fryer.pilotLit ? 'PILOT LIT' : 'PILOT OUT'} • ${Math.round(snapshot.fryer.oilTempF)}°F`}
+                          </span>
+                          {snapshot.fryer.gasFittingsDisturbed && !snapshot.fryer.gasLeakSoapChecked && (
+                            <span
+                              class="badge warn soap-hud-badge"
+                              title="NFPA 54: Gas valve union disturbed — soap-bubble leak test required before closeout"
+                            >
+                              ⚠ SOAP DUE
+                            </span>
+                          )}
+                        </>
                       ) : (
                         <span class={`badge ${snapshot.electrical.disconnectClosed ? 'danger' : snapshot.electrical.lotoInstalled ? 'ok' : 'warn'}`}>
                           {snapshot.electrical.disconnectClosed ? '240V LIVE' : snapshot.electrical.lotoInstalled ? '🔒 LOTO' : 'DISC OFF'}
@@ -2152,6 +2293,21 @@ export function App() {
                           L: Schematic
                         </button>
                       )}
+                      {isPitco && (
+                        <button
+                          type="button"
+                          class={showHotCard ? 'active' : ''}
+                          data-testid="hot-card-toolbar-btn"
+                          title={
+                            snapshot.ticket.examConstraints?.disableCheatSheet
+                              ? 'Hot-Side Pocket Card is locked during this practical exam.'
+                              : 'Open compact Hot-Side Pocket Reference Card (Pitco SG14)'
+                          }
+                          onClick={() => setShowHotCard((prev) => !prev)}
+                        >
+                          {snapshot.ticket.examConstraints?.disableCheatSheet ? '🔒 Hot Card' : 'Hot Card'}
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -2228,32 +2384,40 @@ export function App() {
         </div>
       )}
 
-      {/* PART IN HAND HUD CHIP (unified for 3A Fuse, 45/5 µF Cap & Eaton C25 Contactor) */}
+      {/* PART IN HAND HUD CHIP (Carrier AC & Pitco SG14 swappable parts) */}
       {screen === 'play' &&
         !showTablet &&
         !showSchematic &&
+        !showHotCard &&
         !showSettings &&
         !invoice && (() => {
-          const activeKey: CarrierSwapPartKey | null =
-            selectedSwapPart ??
-            (snapshot?.workspace.physicalParts?.fuse_3a?.stagedNew ? 'fuse_3a' : null);
+          const fallbackStaged: SwappablePartKey | null = isPitco
+            ? PITCO_SWAP_PART_KEYS.find((k) => snapshot?.workspace.physicalParts?.[k]?.stagedNew) ?? null
+            : snapshot?.workspace.physicalParts?.fuse_3a?.stagedNew
+              ? 'fuse_3a'
+              : null;
+          const activeKey: SwappablePartKey | null = selectedSwapPart ?? fallbackStaged;
           if (!activeKey) return null;
           const pp = snapshot?.workspace.physicalParts?.[activeKey];
           if (!pp?.stagedNew) return null;
-          const spec = CARRIER_SWAP_SPECS[activeKey];
-          const camBtnClass = (preset: CameraPresetKey) => {
-    const isActive = controlState.mode === 'work' && activeCamPreset === preset;
-    const isSuggested = highlightProj.offScreenPreset === preset;
-    return `${isActive ? 'cam-btn-active' : ''} ${isSuggested ? 'cam-btn-pulse' : ''}`.trim();
-  };
+          const displayName = isPitcoSwapPartKey(activeKey)
+            ? PITCO_SWAP_PART_META[activeKey].displayName
+            : activeKey in CARRIER_SWAP_SPECS
+              ? CARRIER_SWAP_SPECS[activeKey as CarrierSwapPartKey].displayName
+              : activeKey;
+          const shortName = isPitcoSwapPartKey(activeKey)
+            ? PITCO_SWAP_PART_META[activeKey].shortName
+            : activeKey in CARRIER_SWAP_SPECS
+              ? CARRIER_SWAP_SPECS[activeKey as CarrierSwapPartKey].shortName
+              : activeKey;
 
-  return (
+          return (
             <div class="part-in-hand-pill" role="status" data-testid="part-in-hand-chip">
               <span class="part-in-hand-dot" aria-hidden="true" />
               <span>
                 {pp.mountedState === 'removed'
-                  ? `Holding: ${spec.displayName} — Drag or click glowing green socket to install`
-                  : `Staged beside bag: ${spec.displayName} — Unplug wires & pull old ${spec.shortName} first`}
+                  ? `Holding: ${displayName} — Drag or click glowing green socket to install`
+                  : `Staged beside bag: ${displayName} — Unplug leads & pull old ${shortName} first`}
               </span>
             </div>
           );
@@ -2541,7 +2705,9 @@ export function App() {
           onDeletePhoto={(id) => setSessionPhotos((prev) => prev.filter((p) => p.id !== id))}
           onStagePart={(part) => {
             send({ type: 'STAGE_PART', part });
-            if (part === 'fan_motor') {
+            if (isPitcoSwapPartKey(part)) {
+              focusCam(PITCO_SWAP_PART_META[part].camPreset);
+            } else if (part === 'fan_motor') {
               focusCam('top_fan');
             } else {
               sceneRef.current?.focusPartSwapView();
@@ -2554,6 +2720,19 @@ export function App() {
           onQuizAudioCue={(cue) => audioRef.current?.playCue(cue)}
           onExportCareer={handleExportCareer}
           onClose={() => setShowTablet(false)}
+        />
+      )}
+
+      {/* COMPACT HOT-SIDE POCKET CARD (Pitco SG14 bottom toolbar quick access) */}
+      {showHotCard && snapshot && isPitco && (
+        <HotSidePocketCardModal
+          fryer={snapshot.fryer}
+          locked={Boolean(snapshot.ticket.examConstraints?.disableCheatSheet)}
+          onEquipSoap={() => {
+            send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' });
+            closeBagIfOpen();
+          }}
+          onClose={() => setShowHotCard(false)}
         />
       )}
 

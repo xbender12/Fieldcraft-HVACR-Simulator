@@ -36,9 +36,11 @@ import {
 } from '@hvac/sim-thermo';
 import {
   getTabletTutorialTarget,
+  PITCO_SWAP_PART_META,
   TabletTargetAction,
   TabletTargetTab
 } from './tutorialGuidance.js';
+import { HotSidePocketCardContent } from './HotSidePocketCardModal.js';
 
 export type TabletTab = 'workorder' | 'parts' | 'photos' | 'ptchart' | 'pocket' | 'dispatch' | 'shop';
 
@@ -620,6 +622,17 @@ export function ServiceTabletModal({
                       <span>Main Coil: <b>{Math.round(f.gasValveCoilMv)} mV</b></span>
                       <span>Drops: HL <b>{Math.round(f.hiLimitDropMv)}</b> / TS <b>{Math.round(f.tstatDropMv)}</b> / DR <b>{Math.round(f.drainSwitchDropMv)} mV</b></span>
                     </div>
+                    {f.gasFittingsDisturbed && !f.gasLeakSoapChecked && (
+                      <div class="soap-alert-strip" role="alert" data-testid="workorder-soap-reminder">
+                        <span>⚠ <b>NFPA 54 Leak Check Due:</b> Gas fittings were disturbed. Equip <b>[4] Big Blu Soap</b> and soap-test the gas valve union before closeout.</span>
+                        <button
+                          type="button"
+                          onClick={() => onSend({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' })}
+                        >
+                          Soap-Check Now
+                        </button>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
@@ -759,58 +772,75 @@ export function ServiceTabletModal({
                     >
                       Reset 450°F Hi-Limit{isActionTarget('reset_hi_limit') && clickHereBadge}
                     </button>
-                    <button onClick={() => onSend({ type: 'APPLY_SOAP_BUBBLES' })}>
+                    <button
+                      class={f?.gasFittingsDisturbed && !f?.gasLeakSoapChecked ? 'soap-btn-due' : f?.gasLeakSoapChecked ? 'success' : undefined}
+                      data-testid="pitco-soap-check-btn"
+                      onClick={() => onSend({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' })}
+                    >
                       Soap-Check Gas Union
+                      {f?.gasFittingsDisturbed && !f?.gasLeakSoapChecked && (
+                        <span class="soap-reminder-badge">DUE • NFPA 54</span>
+                      )}
+                      {f?.gasLeakSoapChecked && (
+                        <span class="pitco-part-status installed">Leak-Tight ✓</span>
+                      )}
                     </button>
                   </div>
                 </div>
                 <div class="card">
-                  <h4>Pitco SG14 Van Stock &amp; Repairs</h4>
-                  <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px' }}>
-                    Always shut off manual gas supply before replacing gas valves, thermopiles, or pilot orifices. Soap-test all disturbed unions (NFPA 54).
+                  <h4>Pitco SG14 Van Stock — Staged Physical Swaps (Beside Tool Bag)</h4>
+                  <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px', lineHeight: 1.4 }}>
+                    Shut off manual gas supply before servicing gas valves or thermopiles. Ordered parts spawn in the <b>New Part Box beside your Tool Bag</b> — snap a Before Wiring Photo <b>[P]</b>, unplug leads, pull the old part, then drag/click the new part into the glowing green Ghost Socket. Soap-test all disturbed unions (NFPA 54).
                   </p>
-                  <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))' }}>
-                    <button
-                      class={isActionTarget('replace_thermopile') ? 'tablet-tut-target' : undefined}
-                      data-tut-target={isActionTarget('replace_thermopile') ? 'true' : undefined}
-                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'thermopile' })}
-                    >
-                      Replace Thermopile (60125501){isActionTarget('replace_thermopile') && clickHereBadge}
-                    </button>
-                    <button
-                      class={isActionTarget('reset_hi_limit') && snapshot.activeFaultIds.includes('pitco_tripped_hi_limit') ? 'tablet-tut-target' : undefined}
-                      data-tut-target={isActionTarget('reset_hi_limit') && snapshot.activeFaultIds.includes('pitco_tripped_hi_limit') ? 'true' : undefined}
-                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'hi_limit' })}
-                    >
-                      Replace 450°F Hi-Limit (PP10084)
-                    </button>
-                    <button
-                      class={isActionTarget('replace_operating_tstat') ? 'tablet-tut-target' : undefined}
-                      data-tut-target={isActionTarget('replace_operating_tstat') ? 'true' : undefined}
-                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'operating_tstat' })}
-                    >
-                      Replace Operating Tstat (P5047588){isActionTarget('replace_operating_tstat') && clickHereBadge}
-                    </button>
-                    <button
-                      class={isActionTarget('replace_gas_valve') ? 'tablet-tut-target' : undefined}
-                      data-tut-target={isActionTarget('replace_gas_valve') ? 'true' : undefined}
-                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'gas_valve' })}
-                    >
-                      Replace Gas Valve (7000MVRLC){isActionTarget('replace_gas_valve') && clickHereBadge}
-                    </button>
+                  <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))' }}>
+                    {(
+                      [
+                        { key: 'thermopile', action: 'replace_thermopile', label: 'Grab / Stage New Thermopile (60125501)' },
+                        { key: 'hi_limit', action: 'reset_hi_limit', label: 'Grab / Stage New 450°F Hi-Limit (PP10084)' },
+                        { key: 'operating_tstat', action: 'replace_operating_tstat', label: 'Grab / Stage New Operating Tstat (P5047588)' },
+                        { key: 'gas_valve', action: 'replace_gas_valve', label: 'Grab / Stage New Gas Valve (7000MVRLC)' },
+                        { key: 'drain_switch', action: 'replace_drain_switch', label: 'Grab / Stage New Drain Interlock Switch' }
+                      ] as const
+                    ).map((item) => {
+                      const pp = snapshot.workspace.physicalParts?.[item.key];
+                      const staged = Boolean(pp?.stagedNew);
+                      const pulled = pp?.mountedState === 'removed';
+                      const installed = pp?.mountedState === 'new_installed';
+                      const isTut =
+                        item.key === 'hi_limit'
+                          ? isActionTarget('reset_hi_limit') && snapshot.activeFaultIds.includes('pitco_tripped_hi_limit')
+                          : isActionTarget(item.action);
+                      return (
+                        <button
+                          key={item.key}
+                          data-part-btn={item.key}
+                          class={`pitco-part-btn ${staged ? 'active' : installed ? 'success' : ''} ${isTut ? 'tablet-tut-target' : ''}`.trim()}
+                          data-tut-target={isTut ? 'true' : undefined}
+                          title={`Stage ${PITCO_SWAP_PART_META[item.key].displayName} beside Tool Bag`}
+                          onClick={() => {
+                            onStagePart(item.key);
+                            onClose();
+                          }}
+                        >
+                          <span>{item.label}</span>
+                          {staged && <span class="pitco-part-status staged">Staged in Box</span>}
+                          {!staged && pulled && <span class="pitco-part-status pulled">Pulled</span>}
+                          {!staged && installed && <span class="pitco-part-status installed">Installed</span>}
+                          {isTut && clickHereBadge}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div class="card">
+                  <h4>Direct Cleaning &amp; Service Actions</h4>
+                  <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))' }}>
                     <button
                       class={isActionTarget('replace_pilot_orifice') ? 'tablet-tut-target' : undefined}
                       data-tut-target={isActionTarget('replace_pilot_orifice') ? 'true' : undefined}
                       onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'pilot_orifice' })}
                     >
                       Clean Pilot Orifice / Air Shutter{isActionTarget('replace_pilot_orifice') && clickHereBadge}
-                    </button>
-                    <button
-                      class={isActionTarget('replace_drain_switch') ? 'tablet-tut-target' : undefined}
-                      data-tut-target={isActionTarget('replace_drain_switch') ? 'true' : undefined}
-                      onClick={() => onSend({ type: 'REPLACE_FRYER_PART', part: 'drain_switch' })}
-                    >
-                      Replace Drain Interlock Switch{isActionTarget('replace_drain_switch') && clickHereBadge}
                     </button>
                     <button
                       class={isActionTarget('clean_spades') ? 'tablet-tut-target' : undefined}
@@ -1262,23 +1292,13 @@ export function ServiceTabletModal({
                     </ol>
                   </div>
 
-                  {/* 6. Pitco SG14 Millivolt Gas Fryer Reference */}
+                  {/* 6. Pitco SG14 Millivolt Gas Fryer Reference (sourced from PITCO_DIAGNOSTIC_THRESHOLDS) */}
                   <div class="pocket-card pocket-card-wide">
                     <div class="pocket-card-head">
                       <span>6. Millivolt Gas Fryer (Pitco SG14)</span>
                       <span class="chip amber">HOT SIDE</span>
                     </div>
-                    <div class="pocket-formulas" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px' }}>
-                      <div><b>OC (TP↔TH-TP):</b> <span>550–750 mV DC</span></div>
-                      <div><b>Under Load:</b> <span>≥ 325 mV (Collapse &lt; 200 mV)</span></div>
-                      <div><b>NG / LP:</b> <span>4.0" W.C. NG / 10.0" W.C. LP</span></div>
-                    </div>
-                    <ul class="pocket-notes">
-                      <li><b>Series Drop Check:</b> Across closed Hi-Limit, Drain Sw, or Tstat: <code>&lt; 25 mV</code> clean • <b><code>&gt; 50–100 mV</code> = corroded spades!</b></li>
-                      <li><b>Coils (Isolated, Pilot Off):</b> Pilot Holding Coil <code>10.4 Ω</code> • Main Gas Valve Coil <code>2.0 Ω</code> (<code>TH ↔ TH-TP</code>).</li>
-                      <li><b>PP10084 Hi-Limit:</b> Trips <code>450°F ±15°F</code> — requires <code>~45°F</code> cooldown (<code>&lt; 405°F</code>). <b>Always diagnose root cause</b> (welded tstat / low oil)!</li>
-                      <li><b>NFPA 54 Gas Leak Check:</b> Non-corrosive soap solution (Big Blu) on every disturbed union; crisp blue pilot cone enveloping top 3/8"–1/2" of thermopile.</li>
-                    </ul>
+                    <HotSidePocketCardContent compact fryer={f} />
                   </div>
                 </div>
               </>
