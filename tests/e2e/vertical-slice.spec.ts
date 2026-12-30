@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.8 — Playtest Polish Patches A–C', () => {
+test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side Pocket Card', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.8 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.8');
+    // Assert v0.12.0 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.0');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.8');
+    expect(appVersion).toBe('0.12.0');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2209,7 +2209,7 @@ test.describe('FieldCraft 3D v0.11.8 — Playtest Polish Patches A–C', () => {
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.8');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.0');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2995,16 +2995,84 @@ test.describe('FieldCraft 3D v0.11.8 — Playtest Polish Patches A–C', () => {
     expect(thReading3d?.unit).toBe('mV');
     expect(Number.isFinite(thReading3d?.value)).toBe(true);
 
-    // 5. Repair weak thermopile safely via Tablet -> Van Parts (shut off gas supply first, replace thermopile, reopen gas, relight pilot, turn knob ON)
+    // 5. Repair weak thermopile via real physical swap lifecycle (Gas OFF -> unplug TP/TH_TP leads -> pull old thermopile -> stage new part beside bag -> click-snap into Ghost Socket -> reconnect leads -> Gas ON -> relight)
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await expect(page.locator('.tablet-shell')).toBeVisible();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body').getByRole('button', { name: 'Shut Off Gas Valve', exact: true }).click();
-    await page.waitForTimeout(120);
-    await page.locator('.tablet-body').getByRole('button', { name: /Replace Thermopile/ }).click();
-    await page.waitForTimeout(120);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.gasSupplyOpen === false))
+      .toBe(true);
+    await page.locator('.tablet-body button[data-part-btn="thermopile"]').click();
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Unplug thermopile leads & pull old thermopile -> Ghost Socket + salvage mat appear
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_POS', end: 'to', hold: false }, 30);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_NEG', end: 'to', hold: false }, 30);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'thermopile' }, 40);
+
+    await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { focusPartSwapView?: () => void })?.focusPartSwapView?.());
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+          let stable = 0;
+          const step = () => {
+            const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0008) {
+              stable += 1;
+              if (stable >= 4) return resolve();
+            } else {
+              stable = 0;
+            }
+            prev = cur;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })
+    );
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const st = (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => { newBoxVisible: boolean; oldMatVisible: boolean; ghostSocketsVisible: string[] } | null })?.getPartSwapState?.();
+          return Boolean(st?.newBoxVisible && st?.oldMatVisible && st?.ghostSocketsVisible?.includes('thermopile'));
+        })
+      )
+      .toBe(true);
+
+    // Click-snap new thermopile from bag-side box into pulsing green Ghost Socket
+    const tpNewPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_thermopile') ?? null);
+    const tpGhostPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('thermopile_ghost_socket') ?? null);
+    expect(tpNewPt?.visible && tpGhostPt?.visible).toBe(true);
+    await page.mouse.click(tpNewPt!.x, tpNewPt!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => { selectedPart: string | null } | null })?.getPartSwapState?.()?.selectedPart)
+      )
+      .toBe('thermopile');
+    await page.mouse.click(tpGhostPt!.x, tpGhostPt!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.thermopile?.mountedState)
+      )
+      .toBe('new_installed');
+
+    // Reconnect thermopile leads & verify zero wire violations
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP', end: 'to' }, 30);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP', end: 'to' }, 30);
+    const pitcoWireAudit = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { getBayWireAudit?: () => { totalViolations: number } })?.getBayWireAudit?.() ?? null
+    );
+    expect(pitcoWireAudit?.totalViolations).toBe(0);
+
+    // Reopen gas supply & relight standing pilot via Tablet
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body').getByRole('button', { name: 'Open Gas Supply', exact: true }).click();
-    await page.waitForTimeout(120);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.gasSupplyOpen === true))
+      .toBe(true);
 
     // Relight standing pilot & arm main burners via Work Order tab
     await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
@@ -3319,25 +3387,132 @@ test.describe('FieldCraft 3D v0.11.8 — Playtest Polish Patches A–C', () => {
     await coach.locator('.hyp-btn', { hasText: /Shut gas off/ }).click();
     await coach.getByRole('button', { name: 'Got It / Next →', exact: true }).click();
 
-    // Shut off gas supply safely via Tablet -> Van Parts -> replace Operating Tstat & Thermopile
+    // [P] Before Wiring Photo (required before unplugging FRY-03 leads)
+    await page.locator('.bag-controls').getByRole('button', { name: 'Photo [P]', exact: true }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
+      .toContain('wiring_photo_snapped');
+
+    // Shut off gas supply safely via Tablet -> Van Parts
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body').getByRole('button', { name: /Shut Off Gas Valve/ }).click();
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
       .toContain('fry_gas_off');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
 
-    await page.locator('.tablet-body').getByRole('button', { name: /Replace Operating Tstat/ }).click();
-    await page.locator('.tablet-body').getByRole('button', { name: /Replace Thermopile/ }).click();
+    // Unplug millivolt leads & pull failed operating_tstat and thermopile
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_DRAIN2_TSTAT1', end: 'to', hold: false }, 25);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TSTAT2_TH', end: 'from', hold: false }, 25);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_POS', end: 'to', hold: false }, 25);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_NEG', end: 'to', hold: false }, 25);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'operating_tstat' }, 30);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'thermopile' }, 30);
+
+    // Verify Tablet -> Van Parts displays live "Pulled" badges, then stage both replacements beside Tool Bag
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await expect(page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.pulled')).toHaveText('Pulled');
+    await expect(page.locator('.tablet-body button[data-part-btn="thermopile"] .pitco-part-status.pulled')).toHaveText('Pulled');
+    await page.locator('.tablet-body button[data-part-btn="operating_tstat"]').click();
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Reopen Van Parts to confirm "Staged in Box" badge for operating_tstat and stage thermopile too
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await expect(page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.staged')).toHaveText('Staged in Box');
+    await page.locator('.tablet-body button[data-part-btn="thermopile"]').click();
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Focus Pitco swap view and drag/click-snap both new parts into their glowing green Ghost Sockets
+    await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { focusPartSwapView?: () => void })?.focusPartSwapView?.());
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+          let stable = 0;
+          const step = () => {
+            const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0008) {
+              stable += 1;
+              if (stable >= 4) return resolve();
+            } else {
+              stable = 0;
+            }
+            prev = cur;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })
+    );
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const st = (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => { newBoxVisible: boolean; oldMatVisible: boolean; ghostSocketsVisible: string[] } | null })?.getPartSwapState?.();
+          return Boolean(
+            st?.newBoxVisible &&
+              st?.oldMatVisible &&
+              st?.ghostSocketsVisible?.includes('operating_tstat') &&
+              st?.ghostSocketsVisible?.includes('thermopile')
+          );
+        })
+      )
+      .toBe(true);
+
+    // Drag-snap Operating Thermostat into its green Ghost Socket
+    const tstatStart = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_operating_tstat') ?? null);
+    const tstatGhost = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('operating_tstat_ghost_socket') ?? null);
+    expect(tstatStart?.visible && tstatGhost?.visible).toBe(true);
+    await page.mouse.move(tstatStart!.x, tstatStart!.y);
+    await page.mouse.down({ button: 'left' });
+    await page.mouse.move(tstatGhost!.x, tstatGhost!.y, { steps: 10 });
+    await page.mouse.up({ button: 'left' });
+    await expect
+      .poll(async () =>
+        page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.operating_tstat?.mountedState)
+      )
+      .toBe('new_installed');
+
+    // Click-snap Thermopile into its green Ghost Socket
+    const fry3TpStart = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_thermopile') ?? null);
+    const fry3TpGhost = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('thermopile_ghost_socket') ?? null);
+    expect(fry3TpStart?.visible && fry3TpGhost?.visible).toBe(true);
+    await page.mouse.click(fry3TpStart!.x, fry3TpStart!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => { selectedPart: string | null } | null })?.getPartSwapState?.()?.selectedPart)
+      )
+      .toBe('thermopile');
+    await page.mouse.click(fry3TpGhost!.x, fry3TpGhost!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.thermopile?.mountedState)
+      )
+      .toBe('new_installed');
+
+    // Reconnect all 4 millivolt leads & confirm zero bay wire clipping violations
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_DRAIN2_TSTAT1', targetNodeId: 'TSTAT_1', end: 'to' }, 25);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TSTAT2_TH', targetNodeId: 'TSTAT_2', end: 'from' }, 25);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP', end: 'to' }, 25);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP', end: 'to' }, 25);
     await expect
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []))
       .toContain('fry_fault_repaired');
+    const fry3WireAudit = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { getBayWireAudit?: () => { totalViolations: number } })?.getBayWireAudit?.() ?? null
+    );
+    expect(fry3WireAudit?.totalViolations).toBe(0);
 
-    // Cool oil below 405°F if tripped, reset Hi-Limit if tripped, reopen gas, relight pilot, verify healthy firing
+    // Cool oil below 405°F if tripped, reopen Van Parts to verify "Installed" badges & reopen gas, reset Hi-Limit, relight pilot
     await page.evaluate(() => {
       for (let i = 0; i < 6; i++) window.__SIM_DEBUG__?.stepSim?.(15_000);
     });
-    await page.waitForTimeout(200);
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await expect(page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.installed')).toHaveText('Installed');
+    await expect(page.locator('.tablet-body button[data-part-btn="thermopile"] .pitco-part-status.installed')).toHaveText('Installed');
     await page.locator('.tablet-body').getByRole('button', { name: /Open Gas Supply/ }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
     const hiLimitTripped = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.hiLimitTripped === true);
@@ -4639,6 +4814,257 @@ test.describe('FieldCraft 3D v0.11.8 — Playtest Polish Patches A–C', () => {
     expect(pcfWarnings, 'Zero THREE.PCFSoftShadowMap deprecation warnings allowed').toEqual([]);
     const finalStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
     expect(finalStats!.drawCalls).toBeLessThanOrEqual(45);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 25 — v0.12.0 Pitco Gas-Valve Soap-Check Gate & Hot-Side Pocket Card (Desktop & Mobile)', async ({ page }) => {
+    test.setTimeout(90_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    const failedRequests: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    const waitCameraSettle = async () => {
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const started = performance.now();
+            let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            let stable = 0;
+            const step = () => {
+              const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+              if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0008) {
+                stable += 1;
+              } else {
+                stable = 0;
+              }
+              prev = cur;
+              if (stable >= 4 && performance.now() - started > 250) return resolve();
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          })
+      );
+    };
+
+    const assertHotCardThresholds = async (locator: ReturnType<Page['locator']>, label: string) => {
+      await expect(locator, `${label} visible`).toBeVisible();
+      for (const expectedText of ['550–750', '325', '4.0"', '10.0"', '450', '405']) {
+        await expect(locator, `${label} must include ${expectedText}`).toContainText(expectedText);
+      }
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Load PITCO-01 in career mode and switch active fault to pitco_failed_gas_valve
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('PITCO-01', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('PITCO-01');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    await sendAndStep(page, { type: 'TOGGLE_FAULT', faultId: 'pitco_weak_thermopile', enabled: false }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_FAULT', faultId: 'pitco_failed_gas_valve', enabled: true }, 20);
+
+    // -------------------------------------------------------------------------
+    // 1. Hot-Side Pocket Card via Bottom Toolbar & Tablet Pocket Card #6 (Desktop 1280x800 & Mobile 390x844)
+    // -------------------------------------------------------------------------
+    const hotCardToolbarBtn = page.getByTestId('hot-card-toolbar-btn');
+    await expect(hotCardToolbarBtn).toBeVisible();
+    await hotCardToolbarBtn.click();
+    const hotCardModal = page.getByTestId('hot-side-pocket-card-modal');
+    await assertHotCardThresholds(hotCardModal, 'Desktop Hot Card Modal');
+    const deskModalOverflow = await page.evaluate(() => {
+      const m = document.querySelector('[data-testid="hot-side-pocket-card-modal"]') as HTMLElement | null;
+      return {
+        modalOverflow: m ? m.scrollWidth > m.clientWidth + 1 : true,
+        winOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
+    expect(deskModalOverflow).toEqual({ modalOverflow: false, winOverflow: false });
+
+    // Resize to Mobile 390x844 while Hot Card modal is open and confirm zero overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertHotCardThresholds(hotCardModal, 'Mobile Hot Card Modal');
+    const mobModalOverflow = await page.evaluate(() => {
+      const m = document.querySelector('[data-testid="hot-side-pocket-card-modal"]') as HTMLElement | null;
+      return {
+        modalOverflow: m ? m.scrollWidth > m.clientWidth + 1 : true,
+        winOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
+    expect(mobModalOverflow).toEqual({ modalOverflow: false, winOverflow: false });
+    await page.keyboard.press('Escape');
+    await expect(hotCardModal).toBeHidden();
+
+    // Open Tablet -> Pocket Cards and verify Pocket Card #6 on Mobile 390x844 AND Desktop 1280x800
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: 'Pocket Cards' }).click();
+    const tabletHotCard = page.locator('.tablet-body .hot-card-content');
+    await assertHotCardThresholds(tabletHotCard, 'Mobile Tablet Pocket Card #6');
+    const mobTabletOverflow = await page.evaluate(() => {
+      const b = document.querySelector('.tablet-body') as HTMLElement | null;
+      return {
+        bodyOverflow: b ? b.scrollWidth > b.clientWidth + 1 : true,
+        winOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
+    expect(mobTabletOverflow).toEqual({ bodyOverflow: false, winOverflow: false });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await assertHotCardThresholds(tabletHotCard, 'Desktop Tablet Pocket Card #6');
+    const deskTabletOverflow = await page.evaluate(() => {
+      const b = document.querySelector('.tablet-body') as HTMLElement | null;
+      return {
+        bodyOverflow: b ? b.scrollWidth > b.clientWidth + 1 : true,
+        winOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
+    expect(deskTabletOverflow).toEqual({ bodyOverflow: false, winOverflow: false });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // -------------------------------------------------------------------------
+    // 2. Physical Gas-Valve Swap -> NFPA 54 Soap-Check Gate Blocks Sign-Off -> Tool [4] Soap Clears Gate
+    // -------------------------------------------------------------------------
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: true }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_GAS_SUPPLY', open: false }, 30);
+
+    // Unplug all 4 gas-valve millivolt wires, pull failed gas_valve, stage new gas_valve beside bag
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_POS', end: 'to', hold: false }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_NEG', end: 'to', hold: false }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_HL1', end: 'from', hold: false }, 20);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TSTAT2_TH', end: 'to', hold: false }, 20);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'gas_valve' }, 30);
+    await sendAndStep(page, { type: 'STAGE_PART', part: 'gas_valve' }, 30);
+
+    await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { focusPartSwapView?: () => void })?.focusPartSwapView?.());
+    await waitCameraSettle();
+
+    // Verify bag-side New Part Box, Old Salvage Mat, and green Gas Valve Ghost Socket
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const st = (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => { newBoxVisible: boolean; oldMatVisible: boolean; ghostSocketsVisible: string[] } | null })?.getPartSwapState?.();
+          return Boolean(st?.newBoxVisible && st?.oldMatVisible && st?.ghostSocketsVisible?.includes('gas_valve'));
+        })
+      )
+      .toBe(true);
+
+    // Click-snap new gas_valve into glowing green Ghost Socket
+    const gvNewPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('new_part_gas_valve') ?? null);
+    const gvGhostPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('gas_valve_ghost_socket') ?? null);
+    expect(gvNewPt?.visible && gvGhostPt?.visible).toBe(true);
+    await page.mouse.click(gvNewPt!.x, gvNewPt!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { getPartSwapState?: () => { selectedPart: string | null } | null })?.getPartSwapState?.()?.selectedPart)
+      )
+      .toBe('gas_valve');
+    await page.mouse.click(gvGhostPt!.x, gvGhostPt!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.gas_valve?.mountedState)
+      )
+      .toBe('new_installed');
+
+    // Reconnect all 4 gas-valve leads, reopen gas, relight pilot, turn knob ON, close door, stow tools
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_HL1', targetNodeId: 'TP', end: 'from' }, 20);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TSTAT2_TH', targetNodeId: 'TH', end: 'to' }, 20);
+    await sendAndStep(page, { type: 'TOGGLE_GAS_SUPPLY', open: true }, 25);
+    await sendAndStep(page, { type: 'SET_GAS_KNOB', position: 'PILOT' }, 25);
+    await sendAndStep(page, { type: 'HOLD_PILOT_IGNITE', holdSec: 1.5 }, 40);
+    await sendAndStep(page, { type: 'SET_GAS_KNOB', position: 'ON' }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: false }, 25);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 25);
+
+    // Assert gasFittingsDisturbed === true, ONLY pitco_soap_leak_check is failing in signOffGate, and signoff button disabled!
+    const preSoapGate = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      const items = (snap?.signOffGate?.items ?? []) as Array<{ id: string; passed: boolean }>;
+      const soapItem = items.find((it) => it.id === 'pitco_soap_leak_check');
+      return {
+        activeFaults: snap?.activeFaultIds ?? [],
+        gasFittingsDisturbed: snap?.fryer?.gasFittingsDisturbed,
+        gasLeakSoapChecked: snap?.fryer?.gasLeakSoapChecked,
+        canSignOff: snap?.signOffGate?.canSignOff,
+        soapItemPassed: soapItem?.passed ?? null,
+        failingIds: items.filter((it) => !it.passed).map((it) => it.id)
+      };
+    });
+    expect(preSoapGate.activeFaults).toEqual([]);
+    expect(preSoapGate.gasFittingsDisturbed).toBe(true);
+    expect(preSoapGate.gasLeakSoapChecked).toBe(false);
+    expect(preSoapGate.canSignOff).toBe(false);
+    expect(preSoapGate.soapItemPassed).toBe(false);
+    expect(preSoapGate.failingIds).toEqual(['pitco_soap_leak_check']);
+
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await expect(page.getByTestId('signoff-submit-btn')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Open door, equip Tool [4] Soap, apply soap bubbles onto gas_valve_union, close door & stow tools
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: true }, 25);
+    await page.locator('.bag-controls').getByRole('button', { name: '4: Soap', exact: true }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.activeToolId))
+      .toBe('leak_big_blu');
+    await sendAndStep(page, { type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' }, 40);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.gasLeakSoapChecked))
+      .toBe(true);
+
+    // Verify draw calls <= 45 with soap bubbles active on gas_valve_union
+    const soapStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(soapStats?.drawCalls ?? 999, 'Pitco open bay with soap bubbles must stay <= 45 DC').toBeLessThanOrEqual(45);
+    expect(soapStats?.glbFallbackCount ?? 99).toBe(0);
+
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: false }, 25);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 25);
+
+    // Verify soap check passes & signOffGate clears cleanly!
+    const postSoapGate = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      const soapItem = (snap?.signOffGate?.items ?? []).find((it: { id: string }) => it.id === 'pitco_soap_leak_check');
+      return {
+        canSignOff: snap?.signOffGate?.canSignOff,
+        soapItemPassed: soapItem?.passed ?? null
+      };
+    });
+    expect(postSoapGate).toEqual({ canSignOff: true, soapItemPassed: true });
+
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await expect(page.getByTestId('signoff-submit-btn')).toBeEnabled();
+    await page.getByTestId('signoff-submit-btn').click();
+    await expect(page.locator('.job-complete-shell.success.stage-rewards')).toBeVisible({ timeout: 12_000 });
+    const gvInv = await page.evaluate(() => window.__SIM_DEBUG__?.getInvoice?.());
+    expect(gvInv?.integrityBlocked).toBe(false);
+    expect(gvInv?.remainingFaults).toEqual([]);
+    expect(gvInv?.totalPayoutUsd).toBeGreaterThan(0);
+
+    const pcfWarnings = consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w));
+    expect(pcfWarnings).toEqual([]);
+    expect(failedRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });

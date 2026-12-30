@@ -721,8 +721,8 @@ export class SceneManager {
     this.lastAimKey = '';
     if (this.activeApplianceKind === 'pitco_sg14') {
       this.activeWorkZone = 'control_bay';
-      this.camPosGoal.set(-0.08, 0.72, 1.38);
-      this.camTargetGoal.set(-0.10, 0.28, 0.14);
+      this.camPosGoal.set(-0.14, 0.88, 1.88);
+      this.camTargetGoal.set(-0.10, 0.24, 0.24);
     } else {
       this.activeWorkZone = 'electrical';
       this.camPosGoal.set(0.06, 0.62, 1.88);

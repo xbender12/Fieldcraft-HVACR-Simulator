@@ -651,28 +651,29 @@ export class PitcoSg14Rig {
     this.materials.push(this.gasValveUnionMat);
 
     // Instanced soap-bubble ring (+1 DC ONLY while gasLeakSoapChecked || gasLeakSoapBubbles, 0 DC idle)
-    const bGeo = new THREE.SphereGeometry(0.0065, 8, 6);
+    const bGeo = new THREE.SphereGeometry(0.0085, 8, 6);
     const bMat = new THREE.MeshStandardMaterial({
-      color: 0xdcfce7,
+      color: 0xe0f2fe,
       emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.42,
       roughness: 0.08,
       metalness: 0.05,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.88,
       depthWrite: false
     });
     this.soapBubbleInst = new THREE.InstancedMesh(bGeo, bMat, SOAP_BUBBLE_COUNT);
     this.soapBubbleInst.name = 'PITCO_SOAP_BUBBLES_INST';
     this.soapBubbleInst.visible = false;
     this.soapBubbleInst.frustumCulled = false;
+    this.soapBubbleInst.renderOrder = 5;
     for (let i = 0; i < SOAP_BUBBLE_COUNT; i++) {
       this.soapBubbleSeeds.push({
         angle: (i / SOAP_BUBBLE_COUNT) * Math.PI * 2,
-        r: 0.019 + (i % 3) * 0.0035,
-        oy: ((i % 4) - 1.5) * 0.006,
+        r: 0.017 + (i % 3) * 0.004,
+        oy: ((i % 4) - 1.5) * 0.007,
         phase: i * 0.71,
-        baseScale: 0.65 + (i % 3) * 0.32
+        baseScale: 0.75 + (i % 3) * 0.32
       });
       this._dummy.position.set(0, 0, 0);
       this._dummy.scale.setScalar(0.0001);
@@ -951,8 +952,8 @@ export class PitcoSg14Rig {
         added.push(glbHlBtn);
       }
 
-      // Snap the tactile brass gas valve union target flush to the GLB Robertshaw valve inlet
-      this.gasValveUnionMesh.position.set(-0.114, 0.436, -0.156);
+      // Snap the tactile brass gas valve union target flush to the exposed front-left Robertshaw valve inlet
+      this.gasValveUnionMesh.position.set(-0.098, 0.440, -0.114);
 
       // Reposition InstancedMesh terminal pins & anchors onto exact GLB SOCK_TERM_* empties
       partsAsset.scene.updateMatrixWorld(true);
@@ -1378,11 +1379,18 @@ export class PitcoSg14Rig {
     this.doorPivot.rotation.y = this.doorAngle;
 
     const showInterior = doorOpen || opts.xray || this.doorAngle < -0.05;
+    const pp = snap.workspace.physicalParts;
+    const tstatMounted = pp?.operating_tstat?.mountedState !== 'removed';
+    const hiLimitMounted = pp?.hi_limit?.mountedState !== 'removed';
+    const gasValveMounted = pp?.gas_valve?.mountedState !== 'removed';
     this.glbPartsGroup.visible = showInterior && this.glbPartsGroup.children.length > 0;
     this.proceduralPartsGroup.visible = showInterior && this.glbPartsGroup.children.length === 0;
+    this.tstatDialPivot.visible = showInterior && tstatMounted;
+    if (this.hiLimitBtnMesh) this.hiLimitBtnMesh.visible = showInterior && hiLimitMounted;
+    this.gasKnobPivot.visible = showInterior && gasValveMounted;
     this.cablesGroup.visible = showInterior;
     this.terminalInst.visible = showInterior;
-    this.gasValveUnionMesh.visible = showInterior;
+    this.gasValveUnionMesh.visible = showInterior && gasValveMounted;
 
     // Physical part-swap staging trays, old-part salvage mat & pulsing emerald Ghost Sockets
     this.partSwapController.syncFromSnapshot(snap, showInterior, dt, elapsedSec);

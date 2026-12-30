@@ -2,6 +2,28 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.12.0] - 2026-12-30
+
+### Added
+- **Pitco SG14 Physical Part-Swap Parity (`packages/schema`, `packages/sim-electrical`, `apps/web/src/worker/simEngine.ts`, `partSwapController.ts`, `pitcoPartSwapController.ts`, `pitcoSg14.ts`, `sceneManager.ts`)**:
+  - Generalized `SwappablePartKey = CarrierSwapPartKey | PitcoSwapPartKey` (`thermopile`, `hi_limit`, `operating_tstat`, `gas_valve`, `drain_switch`) with shared `STAGE_PART`, `REMOVE_MOUNTED_PART`, `INSTALL_STAGED_PART`, `DETACH_WIRE`, and `LAND_WIRE` across Carrier AC and Pitco SG14 with strict appliance isolation, fuel-side gas-OFF guards (`thermopile`, `gas_valve`), and wires-first removal guards.
+  - Extracted shared `PhysicalPartSwapController` and built `PitcoPartSwapController` spawning a grounded **New Part Box** and amber **Old Parts Salvage Mat** inside `bag_drop_zone` beside the Tool Bag (1-DC merged `PITCO_SWAP_TRAYS_MERGED`, `0` DC idle), hiding removed animated dials/knobs (`tstatDialPivot`, `hiLimitBtnMesh`, `gasKnobPivot`, `gasValveUnionMesh`) to reveal crisp pulsing emerald **Ghost Sockets**, with collider-clamped Hold-LMB drag-to-snap, kinematic gravity drop, click-to-snap fallback, and clean `focusPartSwapView()` framing clear of top/bottom HUD rails.
+  - Upgraded all 6 Pitco millivolt `VerletCable` leads (`W_TP_VALVE_POS`, `W_TP_VALVE_NEG`, `W_TP_HL1`, `W_HL2_DRAIN1`, `W_DRAIN2_TSTAT1`, `W_TSTAT2_TH`) with strict fryer bay interior bounds, solid Robertshaw gas-valve/control colliders, always-visible dangling insulated female spades, interactive drag-to-snap/tucking, wrong-terminal feedback, and `getBayWireAudit()` zero-violation reporting.
+- **NFPA 54 Gas-Valve Soap-Check Gate (`packages/schema`, `simEngine.ts`, `pitcoSg14.ts`, `ServiceTabletModal.tsx`, `App.tsx`)**:
+  - Added `gasFittingsDisturbed` and `gasLeakSoapChecked` onto `FryerSnapshot` and `pitco_soap_leak_check` into `evaluateSignOffGate()` whenever `gas_valve` is disturbed.
+  - Added clickable 3D brass `gas_valve_union` + 14 instanced translucent sky-blue Big Blu soap bubbles (`PITCO_SOAP_BUBBLES_INST`, `0` DC idle / `+1` DC active), Tool `[4] Soap` (`APPLY_SOAP_BUBBLES` w/ `target: 'gas_valve_union'`) gate clearing, and amber NFPA 54 soap-check reminders in HUD, Work Order, and Van Parts.
+- **Hot-Side Pocket Reference Card & Upgraded `FRY-03` (`HotSidePocketCardModal.tsx`, `ServiceTabletModal.tsx`, `fryerOnboardingTickets.ts`, `tutorialGuidance.ts`)**:
+  - Added shared `PITCO_DIAGNOSTIC_THRESHOLDS` (`@hvac/schema`) as the single source of truth across MNA physics, thermal modeling, the quick-pop bottom-toolbar **`Hot Card`** modal (`HotSidePocketCardModal`), and Tablet **Pocket Card #6** (`550–750 mV` OC, `≥ 325 mV` loaded, `4.0"` NG / `10.0"` LP W.C., `450°F` trip / `< 405°F` reset, live closeout checklist; zero horizontal overflow on desktop `1280×800` and mobile `390×844`).
+  - Converted Pitco Tablet → `Van Parts` for all 5 swappable parts to staged physical swaps with live **`Staged in Box`** / **`Pulled`** / **`Installed`** badges (keeping `pilot_orifice` and `clean_spades` direct) and synced `FRY-03` (`[P]` Before Photo → Gas OFF → unplug leads → pull → stage & snap → reconnect → Hi-Limit reset `< 405°F` → relight).
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **12/12** Vitest files, **120/120** tests PASS (`0` failed, `0` skipped; incl. `pitcoPartSwapController.test.ts` 4/4 and expanded `mna.test.ts`, `simEngine.test.ts`, `tutorialGuidance.test.ts`).
+- `npm run build`: clean Vite production build (`dist/assets/index-BxHhWWM8.js`, `502.50 kB` gzipped JS, `14.13 kB` gzipped CSS, `264.54 kB` worker).
+- `npm run validate:assets`: **33/33** Meshopt GLBs PASS (`0` errors, `0` embedded images).
+- `npm run test:e2e`: **25/25** Playwright E2E tests PASS (`4.1m`, incl. updated physical-swap `Test 19` & `Test 20` `FRY-01..03`, `Test 21` flat leak plateau `B_geom=97/B_tex=23 → 98/23`, and new `Test 25` verifying NFPA 54 gas-valve soap-check gate + Hot-Side Pocket Card at `1280×800` & `390×844`, `<= 45` DC, `0` fallbacks, `0` console/deprecation/page/network errors).
+- Live Chromium `dist/` visual verification (`1280×800` & `390×844`, `9` screenshots inspected via `read_file`): `25–44 DC`, `0` GLB fallbacks, `0` wire violations, `0` overflow, `0/0/0` console/page/network errors.
+
 ## [0.11.8] - 2026-12-30
 
 ### Added

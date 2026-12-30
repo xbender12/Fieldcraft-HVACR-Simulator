@@ -303,9 +303,9 @@ export class PhysicalPartSwapController<K extends string> {
       const gMat = new THREE.MeshStandardMaterial({
         color: 0x22c55e,
         emissive: 0x10b981,
-        emissiveIntensity: 0.9,
+        emissiveIntensity: 1.05,
         transparent: true,
-        opacity: 0.52,
+        opacity: 0.66,
         roughness: 0.25,
         metalness: 0.05,
         depthWrite: false
@@ -317,6 +317,7 @@ export class PhysicalPartSwapController<K extends string> {
       const gMesh = new THREE.Mesh(gGeo, gMat);
       gMesh.name = `${String(key).toUpperCase()}_GHOST_SOCKET`;
       gMesh.position.set(spec.socketPos[0], spec.socketPos[1], spec.socketPos[2]);
+      gMesh.renderOrder = 4;
       gMesh.visible = false;
       gMesh.userData = {
         kind: 'part_ghost_socket',

@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.8`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.12.0`) from what is **planned next**.
+
+## Implemented & Verified (`v0.12.0` — Pitco SG14 Physical Swap Parity, NFPA 54 Soap-Check Gate & Hot-Side Pocket Card)
+
+- [x] **Pitco SG14 Physical Part-Swap Parity, NFPA 54 Soap-Check Gate & Hot-Side Pocket Card (`v0.12.0`)**: Brought full Carrier-grade hands-on physical swap parity to all 5 swappable Pitco SG14 parts (`thermopile`, `hi_limit`, `operating_tstat`, `gas_valve`, `drain_switch`) via shared `PhysicalPartSwapController` + `PitcoPartSwapController` (grounded bag-side **New Part Box** & amber **Old Salvage Mat** in `PITCO_SWAP_TRAYS_MERGED`, removed-part dial/knob hiding, pulsing emerald **Ghost Sockets**, Hold-LMB collider-clamped drag-to-snap, gravity drop, click-to-snap fallback, and clean `focusPartSwapView()` framing). Upgraded all 6 Pitco millivolt `VerletCable` leads with fryer control-bay bounds, solid gas-valve colliders, always-visible dangling spades, drag-to-snap/tucking, wrong-terminal feedback, and `getBayWireAudit()` zero-violation checks. Enforced the **NFPA 54 Gas-Valve Soap-Check Gate** (`gasFittingsDisturbed` → `pitco_soap_leak_check` cleared via Tool `[4] Soap` on clickable `gas_valve_union` with 14 instanced soap bubbles). Shipped the **Hot-Side Pocket Reference Card** (`Hot Card` bottom-toolbar modal + Tablet Pocket Card #6 synced 100% from `PITCO_DIAGNOSTIC_THRESHOLDS`), live `Staged in Box` / `Pulled` / `Installed` Van Parts badges, and full physical swap coaching in `FRY-03`. Verified: **6/6 typecheck, 120/120 Vitest, 33/33 validated GLBs, clean Vite build, 25/25 Playwright E2E (`Test 1–25`, `0` console/deprecation/page/network errors, `<= 45` DC), and 9 live `dist/` `1280×800` & `390×844` screenshots (`25–44 DC`, `0` fallbacks, `0` wire violations)**.
 
 ## Implemented & Verified (`v0.11.8` — Playtest Polish Patches A–C)
 

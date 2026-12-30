@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.8';
+export const APP_VERSION = '0.12.0';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.12.0',
+    date: '2026-12-30',
+    badge: 'PITCO SWAP PARITY & HOT CARD',
+    title: 'Pitco SG14 Physical Part Swaps, NFPA 54 Soap-Check Gate & Hot-Side Pocket Card',
+    summary:
+      'Brings full Carrier-grade hands-on physical part-swap parity to all 5 swappable Pitco SG14 commercial gas fryer components (Thermopile, 450°F Hi-Limit, Operating Thermostat, Robertshaw 7000MVRLC Gas Valve, and Drain Safety Switch), enforces the NFPA 54 soap-bubble leak test gate whenever gas fittings are disturbed, and adds an always-available Hot-Side Pocket Reference Card synced 100% from shared schema thresholds.',
+    highlights: [
+      { tag: '3D', text: 'Shared PhysicalPartSwapController & PitcoPartSwapController: all 5 Pitco SG14 components stage into a grounded bag-side New Part Box beside the amber Old Parts Salvage Mat (1-DC merged PITCO_SWAP_TRAYS_MERGED), reveal pulsing green Ghost Sockets when pulled, and support collider-clamped Hold-LMB drag-to-snap, gravity drop, and click-to-snap fallback.' },
+      { tag: '3D', text: 'Pitco Millivolt Wire Physics & Interactive Drag-to-Snap: upgraded all 6 Pitco millivolt VerletCable leads with strict fryer control-bay bounds, solid gas-valve/control colliders, always-visible dangling insulated female spades, drag-to-connect & loose tucking, wrong-terminal feedback, and getBayWireAudit() zero-violation checks.' },
+      { tag: 'NEW', text: 'NFPA 54 Gas-Valve Soap-Check Gate: disturbing the gas valve sets gasFittingsDisturbed and requires applying Tool [4] Big Blu Soap onto the clickable 3D gas_valve_union (rendering 14 instanced soap bubbles) before Complete & Sign Off Work Order unlocks, surfaced via amber reminders in HUD, Work Order, and Van Parts.' },
+      { tag: 'EDU', text: 'Hot-Side Pocket Reference Card & Upgraded FRY-03: added a quick-pop Hot Card toolbar modal (and matching Tablet Pocket Card #6) driven 100% by PITCO_DIAGNOSTIC_THRESHOLDS (550–750 mV OC, ≥ 325 mV loaded, 4.0" NG / 10.0" LP W.C., 450°F / < 405°F Hi-Limit) plus full physical swap coaching and Staged in Box / Pulled / Installed Van Parts badges in FRY-03.' }
+    ]
+  },
   {
     version: '0.11.8',
     date: '2026-12-30',
