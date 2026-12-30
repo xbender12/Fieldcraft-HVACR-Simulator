@@ -819,11 +819,10 @@ export function ServiceTabletModal({
                           title={`Stage ${PITCO_SWAP_PART_META[item.key].displayName} beside Tool Bag`}
                           onClick={() => {
                             onStagePart(item.key);
-                            onClose();
                           }}
                         >
                           <span>{item.label}</span>
-                          {staged && <span class="pitco-part-status staged">Staged in Box</span>}
+                          {staged && <span class="pitco-part-status staged">STAGED IN BOX</span>}
                           {!staged && pulled && <span class="pitco-part-status pulled">Pulled</span>}
                           {!staged && installed && <span class="pitco-part-status installed">Installed</span>}
                           {isTut && clickHereBadge}
@@ -912,11 +911,10 @@ export function ServiceTabletModal({
                         data-tut-target={isTut ? 'true' : undefined}
                         onClick={() => {
                           onStagePart(item.key);
-                          onClose();
                         }}
                       >
                         {item.label}
-                        {staged ? item.activeSuffix : installed ? ' • Installed ✓' : ''}
+                        {staged ? ' • STAGED IN BOX ✓' : installed ? ' • Installed ✓' : ''}
                         {isTut && clickHereBadge}
                       </button>
                     );
@@ -1521,7 +1519,7 @@ export function ServiceTabletModal({
                           onClose();
                         }}
                       >
-                        Start (${tk.basePayoutUsd})
+                        Accept Call (${tk.basePayoutUsd})
                       </button>
                     </div>
                   ))}
