@@ -126,6 +126,7 @@ export function resolvePointAgainstWireColliders(
     }
   }
   const maxZLimit = bay ? bay.maxZ - r : Infinity;
+  const minZLimit = bay ? bay.minZ + r : -Infinity;
 
   for (let i = 0; i < colliders.length; i++) {
     const col = colliders[i];
@@ -151,13 +152,14 @@ export function resolvePointAgainstWireColliders(
             nx = preferredDir.x / plen;
             nz = preferredDir.z / plen;
           }
-          if (col.cz + nz * minR > maxZLimit) {
-            // Never push toward the closed door: slide laterally around the can instead
+          const nextZ = col.cz + nz * minR;
+          if (nextZ > maxZLimit || nextZ < minZLimit) {
+            // Never push toward the closed door or backplate (which clamp back inside the can): slide laterally!
             const side = Math.abs(dx) > 1e-5 ? Math.sign(dx) : preferredDir && preferredDir.x !== 0 ? Math.sign(preferredDir.x) : 1;
             pt.x = col.cx + side * minR;
           } else {
             pt.x = col.cx + nx * minR;
-            pt.z = col.cz + nz * minR;
+            pt.z = nextZ;
           }
           moved = true;
         }
@@ -309,6 +311,14 @@ export class VerletCable {
   private readonly _midSamples: Array<[number, number, number]> = [];
   private boundsCollider: BoundsCollider | null = null;
   private bayContained = false;
+  private bayAtStart = false;
+
+  // Interactive drag-to-connect, loose wire tucking & connected mid-span slack bias (zero allocs)
+  private dragging = false;
+  private readonly dragTarget = new THREE.Vector3();
+  private tuckedTipPos: THREE.Vector3 | null = null;
+  private readonly slackBias = new THREE.Vector3();
+  private readonly _tuckScratch = new THREE.Vector3();
 
   // Reconnecting outward arc state (zero allocations during animation)
   private reconnectActive = false;
@@ -523,7 +533,10 @@ export class VerletCable {
           p.x >= c.minX - tol && p.x <= c.maxX + tol &&
           p.y >= c.minY - tol && p.y <= c.maxY + tol &&
           p.z >= c.minZ - tol && p.z <= c.maxZ + tol;
-        this.bayContained = this.grommetPinIndex > 0 || (inside(this.origStartAnchor) && inside(this.origEndAnchor));
+        this.bayAtStart =
+          this.grommetPinIndex > 0 && inside(this.origStartAnchor) && !inside(this.origEndAnchor);
+        this.bayContained =
+          this.grommetPinIndex > 0 || (inside(this.origStartAnchor) && inside(this.origEndAnchor));
         return;
       }
     }
@@ -534,12 +547,16 @@ export class VerletCable {
     if (!colliders || colliders.length === 0) return;
     const n = this.restPoints.length;
     if (n < 3) return;
-    const startSim = this.grommetPinIndex + 1;
-    const endSim = n - 2;
+    const startSim = this.bayAtStart ? 1 : this.grommetPinIndex + 1;
+    const endSim = this.bayAtStart ? this.grommetPinIndex - 1 : n - 2;
     if (startSim > endSim) return;
 
-    this.buildIgnoreSetForAnchor(this.endAnchor, colliders, this._ignoreSetScratch);
+    const anchorRef = this.bayAtStart ? this.startAnchor : this.endAnchor;
+    this.buildIgnoreSetForAnchor(anchorRef, colliders, this._ignoreSetScratch);
     const ignoreEnd = this._ignoreSetScratch;
+
+    const segStart = this.bayAtStart ? 0 : startSim - 1;
+    const segEnd = this.bayAtStart ? this.grommetPinIndex - 1 : n - 2;
 
     // 8 PBD iterations keeping chassis run untouched and bay run clear of every solid collider
     for (let iter = 0; iter < 8; iter++) {
@@ -553,7 +570,7 @@ export class VerletCable {
         pt.z += ((prev.z + next.z) * 0.5 - pt.z) * 0.14;
 
         // Ignore colliders only within 16 mm of seated terminal landing
-        const nearEnd = pt.distanceToSquared(this.endAnchor) <= 0.016 * 0.016;
+        const nearEnd = pt.distanceToSquared(anchorRef) <= 0.016 * 0.016;
         resolvePointAgainstWireColliders(
           pt,
           this.radius,
@@ -562,15 +579,19 @@ export class VerletCable {
           nearEnd ? ignoreEnd : undefined
         );
       }
-      for (let i = startSim - 1; i < n - 1; i++) {
+      for (let i = segStart; i <= segEnd; i++) {
         const a = this.restPoints[i];
         const b = this.restPoints[i + 1];
-        const nearEnd = b.distanceToSquared(this.endAnchor) <= 0.016 * 0.016;
+        const nearEnd = this.bayAtStart
+          ? a.distanceToSquared(anchorRef) <= 0.016 * 0.016
+          : b.distanceToSquared(anchorRef) <= 0.016 * 0.016;
+        const aPinned = this.bayAtStart ? i === 0 : i <= this.grommetPinIndex;
+        const bPinned = this.bayAtStart ? i + 1 >= this.grommetPinIndex : i + 1 >= n - 1;
         resolveSegmentMidpoint(
           a,
           b,
-          i <= this.grommetPinIndex,
-          i + 1 >= n - 1,
+          aPinned,
+          bPinned,
           this.radius,
           colliders,
           this.outwardDir,
@@ -617,6 +638,8 @@ export class VerletCable {
     if (nextDetached) {
       this.reconnectActive = false;
       this.jiggling = false;
+      this.dragging = false;
+      this.tuckedTipPos = null;
       const n = this.points.length;
       for (let i = 0; i < n; i++) {
         this.points[i].copy(this.restPoints[i]);
@@ -644,7 +667,9 @@ export class VerletCable {
         }
       }
     } else if (wasDetached && !skipReconnectAnim) {
-      // Smooth lifted outward reconnecting arc around solid components
+      // Smooth lifted in-bay reconnecting arc around solid components
+      this.dragging = false;
+      this.tuckedTipPos = null;
       this.reconnectActive = true;
       this.reconnectElapsed = 0;
       this.reconnectSide = prevSide;
@@ -679,9 +704,10 @@ export class VerletCable {
   /** Returns midpoints of bay-side segments for collision auditing (no extra allocs on callers if reused). */
   public getBaySegmentMidpoints(): Array<[number, number, number]> {
     const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
-    const startIdx = this.detachedSide === 'start' ? 0 : this.grommetPinIndex;
+    const startIdx = this.bayAtStart ? 0 : this.detachedSide === 'start' ? 0 : this.grommetPinIndex;
+    const endIdx = this.bayAtStart ? this.grommetPinIndex : src.length - 1;
     this._midSamples.length = 0;
-    for (let i = startIdx; i < src.length - 1; i++) {
+    for (let i = startIdx; i < endIdx; i++) {
       const a = src[i];
       const b = src[i + 1];
       this._midSamples.push([
@@ -705,8 +731,14 @@ export class VerletCable {
   /** World points strictly after the grommet pin (bay pigtail), or all points for bay-only wires. */
   public getBayWorldPoints(): Array<[number, number, number]> {
     const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
-    const first = this.grommetPinIndex > 0 ? this.grommetPinIndex + 1 : 0;
     const out: Array<[number, number, number]> = [];
+    if (this.bayAtStart) {
+      for (let i = 0; i < this.grommetPinIndex && i < src.length; i++) {
+        out.push([src[i].x, src[i].y, src[i].z]);
+      }
+      return out;
+    }
+    const first = this.grommetPinIndex > 0 ? this.grommetPinIndex + 1 : 0;
     for (let i = first; i < src.length; i++) out.push([src[i].x, src[i].y, src[i].z]);
     return out;
   }
@@ -716,6 +748,12 @@ export class VerletCable {
     const src = this.detachedEnd || this.reconnectActive ? this.points : this.restPoints;
     const out: Array<[number, number, number]> = [];
     if (this.grommetPinIndex <= 0) return out;
+    if (this.bayAtStart) {
+      for (let i = this.grommetPinIndex; i < src.length; i++) {
+        out.push([src[i].x, src[i].y, src[i].z]);
+      }
+      return out;
+    }
     for (let i = 0; i <= this.grommetPinIndex && i < src.length; i++) out.push([src[i].x, src[i].y, src[i].z]);
     return out;
   }
@@ -742,6 +780,125 @@ export class VerletCable {
 
   public isHeld(): boolean {
     return this.heldHighlight;
+  }
+
+  public isDragging(): boolean {
+    return this.dragging;
+  }
+
+  public isTucked(): boolean {
+    return this.tuckedTipPos !== null;
+  }
+
+  public getSlackBias(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.slackBias);
+  }
+
+  /** Begin interactive dragging of a detached spade tip inside the bay. */
+  public beginDrag(worldPos: THREE.Vector3, colliders?: readonly WireCollider[]): void {
+    if (!this.detachedEnd) return;
+    if (colliders) this.captureBounds(colliders);
+    this.dragging = true;
+    this.detachedSettled = false;
+    this.detachedAgeSec = 0;
+    this.dragTarget.copy(worldPos);
+    if (colliders && colliders.length > 0) {
+      resolvePointAgainstWireColliders(this.dragTarget, this.radius, colliders, this.outwardDir);
+    } else if (this.boundsCollider) {
+      clampPointToBounds(this.dragTarget, this.radius, this.boundsCollider);
+    }
+    this.rebuildGeometry();
+  }
+
+  /** Move a dragged detached wire spade smoothly inside the bay with gentle spring follow. */
+  public updateDrag(worldPos: THREE.Vector3, colliders?: readonly WireCollider[]): void {
+    if (!this.detachedEnd || !this.dragging) return;
+    if (colliders) this.captureBounds(colliders);
+    this.dragTarget.copy(worldPos);
+    if (colliders && colliders.length > 0) {
+      resolvePointAgainstWireColliders(this.dragTarget, this.radius, colliders, this.outwardDir);
+    } else if (this.boundsCollider) {
+      clampPointToBounds(this.dragTarget, this.radius, this.boundsCollider);
+    }
+
+    const n = this.points.length;
+    const simFromStart = this.detachedSide === 'start';
+    const pinIdx = simFromStart ? n - 1 : this.grommetPinIndex;
+    const tipIdx = simFromStart ? 0 : n - 1;
+    const pinPos = simFromStart ? this.endAnchor : this.restPoints[pinIdx];
+    const span = Math.max(1, Math.abs(tipIdx - pinIdx));
+
+    this.points[tipIdx].lerp(this.dragTarget, 0.72);
+    for (let i = 1; i < span; i++) {
+      const idx = simFromStart ? pinIdx - i : pinIdx + i;
+      const t = i / span;
+      this._tuckScratch.lerpVectors(pinPos, this.points[tipIdx], t);
+      this._tuckScratch.y -= Math.sin(t * Math.PI) * 0.014;
+      this.prevPoints[idx].copy(this.points[idx]);
+      this.points[idx].lerp(this._tuckScratch, 0.55);
+      if (colliders && colliders.length > 0) {
+        resolvePointAgainstWireColliders(this.points[idx], this.radius, colliders, this.outwardDir);
+      }
+    }
+    for (let iter = 0; iter < 3; iter++) {
+      if (colliders && colliders.length > 0) {
+        const segStart = simFromStart ? 0 : pinIdx;
+        for (let i = segStart; i < n - 1; i++) {
+          resolveSegmentMidpoint(
+            this.points[i],
+            this.points[i + 1],
+            simFromStart ? i === pinIdx : i <= pinIdx,
+            simFromStart ? i + 1 === pinIdx : i + 1 === tipIdx,
+            this.radius,
+            colliders,
+            this.outwardDir
+          );
+        }
+      }
+      if (simFromStart) this.points[n - 1].copy(this.endAnchor);
+      else this.points[pinIdx].copy(this.restPoints[pinIdx]);
+    }
+    this.rebuildGeometry();
+  }
+
+  /** Finish dragging a detached wire: tuck cleanly at its released position with gentle settling jiggle. */
+  public commitTuck(colliders?: readonly WireCollider[], snapped = false): void {
+    this.dragging = false;
+    if (snapped) {
+      this.tuckedTipPos = null;
+      return;
+    }
+    if (!this.detachedEnd) return;
+    if (colliders) this.captureBounds(colliders);
+    const tipIdx = this.detachedSide === 'start' ? 0 : this.points.length - 1;
+    const clamped = this.points[tipIdx].clone();
+    if (colliders && colliders.length > 0) {
+      resolvePointAgainstWireColliders(clamped, this.radius, colliders, this.outwardDir);
+    } else if (this.boundsCollider) {
+      clampPointToBounds(clamped, this.radius, this.boundsCollider);
+    }
+    this.tuckedTipPos = clamped;
+    this.points[tipIdx].copy(clamped);
+    this.detachedSettled = false;
+    this.detachedAgeSec = 0;
+    this.rebuildGeometry();
+  }
+
+  /** Push/tuck a connected wire's mid-span slack bend aside inside the bay. */
+  public nudgeMidSpan(deltaWorld: THREE.Vector3, colliders?: readonly WireCollider[]): void {
+    if (this.detachedEnd || this.reconnectActive) return;
+    if (colliders) this.captureBounds(colliders);
+    this.slackBias.add(deltaWorld);
+    const maxBias = 0.038;
+    const len = this.slackBias.length();
+    if (len > maxBias) this.slackBias.multiplyScalar(maxBias / len);
+    this.rebuildGeometry();
+  }
+
+  /** Release mid-span slack nudge with a subtle damped flexible jiggle. */
+  public commitMidSpanNudge(): void {
+    if (this.detachedEnd || this.reconnectActive) return;
+    this.impulse(0.010);
   }
 
   public setHeldHighlight(held: boolean): void {
@@ -781,6 +938,7 @@ export class VerletCable {
     this.endAnchor.copy(targetEnd);
     this.detachedSettled = false;
     this.detachedAgeSec = 0;
+    this.slackBias.set(0, 0, 0);
     this.hasCustomEndpoints = !isDefault;
     if (isDefault) {
       for (let i = 0; i < this.restPoints.length; i++) {
@@ -849,6 +1007,9 @@ export class VerletCable {
 
   public resetSpring(): void {
     this.jiggling = false;
+    this.dragging = false;
+    this.tuckedTipPos = null;
+    this.slackBias.set(0, 0, 0);
     this.reconnectActive = false;
     this.reconnectElapsed = 0;
     this.detachedSettled = false;
@@ -924,27 +1085,36 @@ export class VerletCable {
       this.stepReconnect(dt, colliders);
       return;
     }
+    if (this.dragging) {
+      return;
+    }
     if (!this.detachedEnd || this.detachedSettled) return;
 
-    const gravity = -3.2 * dt * dt;
-    const peelBias = 0.00016;
+    const tucked = this.tuckedTipPos;
+    const gravity = tucked ? -0.35 * dt * dt : -3.2 * dt * dt;
+    const peelBias = tucked ? 0 : 0.00016;
     const bendK = 0.12;
     const n = this.points.length;
     const simFromStart = this.detachedSide === 'start';
     const pinIdx = simFromStart ? n - 1 : this.grommetPinIndex;
+    const tipIdx = simFromStart ? 0 : n - 1;
     const startSim = simFromStart ? 0 : pinIdx + 1;
     const endSim = simFromStart ? n - 2 : n - 1;
 
     for (let i = startSim; i <= endSim; i++) {
       const cur = this.points[i];
       const prev = this.prevPoints[i];
-      const vx = (cur.x - prev.x) * 0.87;
-      const vy = (cur.y - prev.y) * 0.87;
-      const vz = (cur.z - prev.z) * 0.87;
+      const vx = (cur.x - prev.x) * (tucked ? 0.78 : 0.87);
+      const vy = (cur.y - prev.y) * (tucked ? 0.78 : 0.87);
+      const vz = (cur.z - prev.z) * (tucked ? 0.78 : 0.87);
       prev.copy(cur);
       cur.x += vx + this.outwardDir.x * peelBias;
       cur.y += vy + gravity;
       cur.z += vz + this.outwardDir.z * peelBias;
+    }
+    if (tucked) {
+      // Soft damped spring keeps a tucked wire right where the player placed it
+      this.points[tipIdx].lerp(tucked, 0.24);
     }
 
     const applyPins = () => {
@@ -1188,8 +1358,16 @@ export class VerletCable {
     if (this.detachedEnd || this.reconnectActive) {
       for (let i = 0; i < this.points.length; i++) pts[i].copy(this.points[i]);
     } else {
+      const first = Math.max(1, this.grommetPinIndex + 1);
+      const span = Math.max(1, this.restPoints.length - 1 - Math.max(0, this.grommetPinIndex));
       for (let i = 0; i < this.restPoints.length; i++) {
         pts[i].copy(this.restPoints[i]).add(this.springOffsets[i]);
+        if (i >= first && i < this.restPoints.length - 1 && this.slackBias.lengthSq() > 1e-8) {
+          const bell = Math.sin((Math.PI * (i - Math.max(0, this.grommetPinIndex))) / span);
+          pts[i].x += this.slackBias.x * bell;
+          pts[i].y += this.slackBias.y * bell;
+          pts[i].z += this.slackBias.z * bell;
+        }
       }
       pts[0].copy(this.startAnchor);
       pts[pts.length - 1].copy(this.endAnchor);
@@ -1200,8 +1378,9 @@ export class VerletCable {
     if (this.boundsCollider && this.bayContained) {
       // Final render-time containment: spring jiggle / spline overshoot can never poke through the door or floor
       const bc = this.boundsCollider;
-      const first = this.grommetPinIndex > 0 ? this.grommetPinIndex + 1 : 1;
-      for (let i = first; i < pts.length - 1; i++) clampPointToBounds(pts[i], this.radius, bc);
+      const first = this.bayAtStart ? 1 : this.grommetPinIndex > 0 ? this.grommetPinIndex + 1 : 1;
+      const last = this.bayAtStart ? this.grommetPinIndex : pts.length - 1;
+      for (let i = first; i < last; i++) clampPointToBounds(pts[i], this.radius, bc);
     }
     const curve = new THREE.CatmullRomCurve3(pts);
     const oldGeo = this.mesh.geometry;

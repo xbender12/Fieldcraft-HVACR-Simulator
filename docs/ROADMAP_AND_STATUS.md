@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.6`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.11.7`) from what is **planned next**.
+
+## Implemented & Verified (`v0.11.7` — Contactor `COIL B` Fix, Drag-Snap/Tuck Wires & 3-Grommet Bay Routing)
+
+- [x] **Contactor `COIL B` Fix, Interactive Wire Drag/Tuck & 3-Grommet Routing (`v0.11.7`)**: Made `'COIL_B'` the canonical `nodeId` for `SOCK_TERM_CON1_COIL_B` (preserving `'SEC_C'` alias), enlarged contactor lug/coil hitboxes + `resolveContactorTerminal()` fallback, and audited all two-ended wires so tutorial cues always target the unconnected end. Added drag-and-drop wire snapping (`#22c55e` green highlight, `'Drop to connect → COIL B'` tooltip via `kind: 'wire_snap'`, `+0 DC`), loose-wire drag-to-tuck with damped spring settling, and connected mid-span slack nudging (`beginDrag`/`updateDrag`/`commitTuck`/`nudgeMidSpan`/`commitMidSpanNudge`). Routed ALL exiting Carrier 24SCA536 bay wires through the 3 black rubber grommets (incl. `W_CAPC_FANR`, `W_FAN_FANS`, `W_T1_FANC` via Upper-Left, `W_Y_HPS` via Lower-Right, and `W_HPS_LPS` via Lower-Left), added `bayAtStart` reverse-grommet handling in `VerletCable`, and enforced `grommetViolationCount === 0` inside the backplate rectangle in `getBayWireAudit()`. Verified: **6/6 typecheck, 103/103 Vitest, 5/5 targeted Playwright E2E (`Test 1, 14, 15, 17, 23`, `totalViolations === 0`), and 3 `1280×800` screenshots (`35–38 DC`, `0` fallbacks, `0/0` errors)**.
 
 ## Implemented & Verified (`v0.11.6` — Strict Bay Wire Containment, Clean Disconnect Whip & OB-03 Cap Reconnect)
 

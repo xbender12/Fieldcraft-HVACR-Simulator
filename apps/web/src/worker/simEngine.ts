@@ -1337,7 +1337,7 @@ function recomputeCarrier(s: WorkerState, dtSec: number, immediateThermo = false
     if ((pair === 'L1|L2' || pair === 'T1|T2') && v < 1.5 && s.liveDeadLive.testedKnownLiveBefore) {
       s.liveDeadLive.testedTargetDead = true;
     }
-    if (pair === 'COIL_A|SEC_C') s.completedSteps.add('probed_coil');
+    if (pair === 'COIL_A|SEC_C' || pair === 'COIL_A|COIL_B') s.completedSteps.add('probed_coil');
     if (pair === 'L1|T1' && mna.contactorClosed) s.completedSteps.add('probed_l1_t1');
   }
   if (s.meterMode === 'CAP_UF') {
@@ -2188,7 +2188,7 @@ function createSimEngineImpl(
       } else {
         const expectedTarget = end === 'from' ? spec.fromDefault : spec.toDefault;
         const shortShort = (id: string) =>
-          id === 'CAP_C' ? 'C' : id === 'CAP_HERM' ? 'HERM' : id === 'CAP_FAN' ? 'FAN' : id;
+          id === 'CAP_C' ? 'C' : id === 'CAP_HERM' ? 'HERM' : id === 'CAP_FAN' ? 'FAN' : id === 'COIL_B' ? 'COIL B' : id === 'COIL_A' ? 'COIL A' : id;
         const wrongShort = shortShort(cmd.targetNodeId);
         const rightShort = shortShort(expectedTarget);
         pushMsg(

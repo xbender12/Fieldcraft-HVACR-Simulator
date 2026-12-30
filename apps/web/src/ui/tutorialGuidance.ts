@@ -74,6 +74,7 @@ export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey
     targetId === 'T1' ||
     targetId === 'T2' ||
     targetId === 'COIL_A' ||
+    targetId === 'COIL_B' ||
     targetId === 'SEC_C' ||
     targetId === 'SEC_R' ||
     targetId === 'SEC_FUSE_OUT' ||
@@ -209,7 +210,8 @@ export const NODE_SHORT_LABELS: Record<string, string> = {
   L2: 'L2',
   T1: 'T1',
   T2: 'T2',
-  COIL_A: 'COIL_A',
+  COIL_A: 'COIL A',
+  COIL_B: 'COIL B',
   SEC_C: 'SEC_C',
   CAP_C: 'CAP_C',
   CAP_HERM: 'HERM',
@@ -246,7 +248,8 @@ export const NODE_PLAIN_ROLES: Record<string, string> = {
   T1: 'Contactor T1 • Switched Load Output to Comp/Fan C',
   T2: 'Contactor T2 • Always-Live Shunted L2 Output (When Disc IN)',
   COIL_A: 'CC1 Coil A • 24VAC Control Input from LPS',
-  SEC_C: 'CC1 Coil B (C) • 24VAC Common Return',
+  COIL_B: 'CC1 Coil B • 24VAC Common Return (Right Side of Contactor)',
+  SEC_C: '24V Common (C) • Transformer Secondary Common',
   CAP_C: 'Dual Cap C • Common Terminal (4-Blade Cluster)',
   CAP_HERM: 'Dual Cap HERM • Compressor Start Run Leg (45 µF, 3-Blade)',
   CAP_FAN: 'Dual Cap FAN • Condenser Fan Run Leg (5 µF, 2-Blade)',
@@ -675,8 +678,8 @@ function getAttachedNodesForPart(part: 'cap_dual' | 'contactor', snap: SimSnapsh
     if (!spec || !ws || ws.status === 'detached') continue;
     const f = ws.fromNodeId ?? spec.fromDefault;
     const t = ws.toNodeId ?? spec.toDefault;
-    if (f && nodeFilter.has(f)) nodes.add(f === 'COIL_B' ? 'SEC_C' : f);
-    if (t && nodeFilter.has(t)) nodes.add(t === 'COIL_B' ? 'SEC_C' : t);
+    if (f && nodeFilter.has(f)) nodes.add(f === 'SEC_C' ? 'COIL_B' : f);
+    if (t && nodeFilter.has(t)) nodes.add(t === 'SEC_C' ? 'COIL_B' : t);
   }
   return Array.from(nodes);
 }
@@ -699,8 +702,8 @@ function getMissingOrMiswiredNodesForPart(part: 'cap_dual' | 'contactor', snap: 
       ((f === spec.fromDefault && t === spec.toDefault) ||
         (f === spec.toDefault && t === spec.fromDefault));
     if (!ok) {
-      if (nodeFilter.has(spec.fromDefault)) nodes.add(spec.fromDefault === 'COIL_B' ? 'SEC_C' : spec.fromDefault);
-      if (nodeFilter.has(spec.toDefault)) nodes.add(spec.toDefault === 'COIL_B' ? 'SEC_C' : spec.toDefault);
+      if (nodeFilter.has(spec.fromDefault)) nodes.add(spec.fromDefault);
+      if (nodeFilter.has(spec.toDefault)) nodes.add(spec.toDefault);
     }
   }
   return Array.from(nodes);
@@ -850,12 +853,23 @@ function resolveCarrierPartSwapGuidance(
       const cue = getWireTargetCue(wid);
       if (!spec || !ws || !cue) continue;
       if (ws.status === 'detached') {
-        const tgt = nodeFilter.has(spec.toDefault)
-          ? spec.toDefault
-          : nodeFilter.has(spec.fromDefault)
+        // Strictly highlight the UNCONNECTED end (never the already-anchored end!)
+        const rawUnconnected =
+          ws.fromNodeId === null
             ? spec.fromDefault
-            : cue.expectedNode;
-        detachedWires.push({ wireId: wid, targetNode: tgt === 'COIL_B' ? 'SEC_C' : tgt, cue });
+            : ws.toNodeId === null
+              ? spec.toDefault
+              : nodeFilter.has(spec.toDefault)
+                ? spec.toDefault
+                : spec.fromDefault;
+        const tgt = nodeFilter.has(rawUnconnected)
+          ? rawUnconnected
+          : nodeFilter.has(spec.toDefault)
+            ? spec.toDefault
+            : nodeFilter.has(spec.fromDefault)
+              ? spec.fromDefault
+              : cue.expectedNode;
+        detachedWires.push({ wireId: wid, targetNode: tgt, cue });
       } else {
         const f = ws.fromNodeId ?? spec.fromDefault;
         const t = ws.toNodeId ?? spec.toDefault;
@@ -873,7 +887,7 @@ function resolveCarrierPartSwapGuidance(
                   : f;
           miswiredDetails.push({
             wireId: wid,
-            wrongNode: wrongNode === 'COIL_B' ? 'SEC_C' : wrongNode,
+            wrongNode,
             cue
           });
         }
@@ -1045,7 +1059,7 @@ export function getActiveObjective(
       if (!ws.activeToolId?.startsWith('meter_')) requiredDockTool = 'meter';
       requiredMeterModes = ['VAC_600', 'VAC_200', 'VAC_LOZ'];
       recommendedMeterMode = 'VAC_600';
-      targetNodes = ['COIL_A', 'SEC_C'];
+      targetNodes = ['COIL_A', 'COIL_B'];
       if (ws.bagOpen && !ws.activeToolId?.startsWith('meter_')) {
         beaconKey = 'bag_tool_meter';
         batchMicroLabel = '3D Multimeter — Grab';
@@ -1669,7 +1683,7 @@ export function translateLiveReading(snap: SimSnapshot): string | null {
         ? `Drop is ${v.toFixed(1)} VAC across CLOSED contacts! Healthy is < 0.5V — contactor is badly pitted!`
         : `Drop is ${v.toFixed(2)} VAC across closed contacts — nice clean connection (< 0.5V).`;
     }
-    if (pair === 'COIL_A|SEC_C' && m.mode.startsWith('VAC')) {
+    if ((pair === 'COIL_A|COIL_B' || pair === 'COIL_A|SEC_C') && m.mode.startsWith('VAC')) {
       return v < 5
         ? `Coil reads ${v.toFixed(1)} VAC — 24V power isn't reaching CC1 (check 3A fuse, Y, HPS & LPS!).`
         : `Coil reads ${v.toFixed(1)} VAC — healthy 24V control signal energizing contactor.`;

@@ -276,4 +276,49 @@ describe('VerletCable — solid collision & natural capacitor wire draping', () 
     }
     cable.dispose();
   });
+
+  it('supports drag-and-tuck of detached wires and bounded mid-span slack nudging on connected wires', () => {
+    const cable = new VerletCable(
+      'W_COIL_C',
+      [
+        new THREE.Vector3(0.330, 0.19, 0.316),
+        new THREE.Vector3(0.318, 0.22, 0.332),
+        new THREE.Vector3(0.242, 0.32, 0.346),
+        new THREE.Vector3(0.228, 0.40, 0.352),
+        new THREE.Vector3(0.206, 0.450, 0.356)
+      ],
+      'BR',
+      0.0024,
+      { pinAnchorWorldPos: new THREE.Vector3(0.330, 0.19, 0.316), outwardDir: new THREE.Vector3(0.8, -0.1, 0.4), colliders: COLLIDERS }
+    );
+
+    // Connected mid-span slack nudge stays bounded <= 0.038 m and resets cleanly
+    const bias = new THREE.Vector3();
+    cable.nudgeMidSpan(new THREE.Vector3(0.09, 0, 0), COLLIDERS);
+    cable.getSlackBias(bias);
+    expect(bias.length()).toBeLessThanOrEqual(0.0385);
+    expect(bias.x).toBeGreaterThan(0.02);
+    cable.commitMidSpanNudge();
+    expect(cable.isJiggling()).toBe(true);
+    cable.resetSpring();
+    cable.getSlackBias(bias);
+    expect(bias.length()).toBe(0);
+
+    // Detached drag & tuck stays strictly tucked inside the bay bounds with zero door poke
+    cable.setState('detached', 'end');
+    const tuckTarget = new THREE.Vector3(0.355, 0.34, 0.355);
+    cable.beginDrag(tuckTarget, COLLIDERS);
+    expect(cable.isDragging()).toBe(true);
+    cable.updateDrag(tuckTarget, COLLIDERS);
+    cable.updateDrag(tuckTarget, COLLIDERS);
+    cable.commitTuck(COLLIDERS, false);
+    expect(cable.isDragging()).toBe(false);
+    expect(cable.isTucked()).toBe(true);
+    for (let i = 0; i < 40; i++) cable.step(0.016, COLLIDERS);
+    const tip = new THREE.Vector3();
+    cable.getSpadeTipWorldPos(tip);
+    expect(tip.x).toBeGreaterThan(0.31);
+    expect(tip.z + 0.0024).toBeLessThanOrEqual(0.381);
+    cable.dispose();
+  });
 });

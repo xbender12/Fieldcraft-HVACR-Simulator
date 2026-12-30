@@ -2,6 +2,30 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.7] - 2026-12-29
+
+### Fixed
+- **Contactor `COIL B` Canonical Target & Unobstructed Hitboxes (`carrierSplitAc.ts`, `sceneManager.ts`, `tutorialGuidance.ts`, `simEngine.ts`, `App.tsx`)**:
+  - Renamed `SOCK_TERM_CON1_COIL_B` primary `nodeId` from `'SEC_C'` to `'COIL_B'` (keeping the `'SEC_C'` alias in `terminalAnchors` / `terminalInstanceMatrices`), enlarged `COIL_A`/`COIL_B` hitboxes (`[0.018, 0.016, 0.016]`) and `L1`/`L2`/`T1`/`T2` hitboxes (`[0.015, 0.016, 0.015]`), and added `resolveContactorTerminal()` raycast fallback in `SceneManager.getHit()`.
+  - Removed all `COIL_B → SEC_C` rewrites in `tutorialGuidance.ts`, audited all two-ended wires so coach text and glow always highlight the *unconnected* end (`ws.fromNodeId === null ? spec.fromDefault : ws.toDefault`), and accepted both `COIL_A|COIL_B` and `COIL_A|SEC_C` for `probed_coil` / `translateLiveReading()`.
+- **Black Rubber Grommet Routing Across All Exiting Bay Wires & Reverse-Direction Containment (`carrierSplitAc.ts`, `verletCable.ts`)**:
+  - Routed `W_CAPC_FANR`, `W_FAN_FANS`, and `W_T1_FANC` cleanly through the **Upper-Left** black rubber grommet `(0.095, 0.54, 0.316)`, `W_Y_HPS` through the **Lower-Right** grommet `(0.330, 0.19, 0.316)`, and `W_HPS_LPS` through the **Lower-Left** grommet `(0.095, 0.19, 0.316)` with `pinAt` anchors (zero bare sheet-metal crossings).
+  - Added `bayAtStart` detection in `VerletCable.captureBounds()` so wires originating inside the bay and exiting through a grommet behind the bulkhead (`W_Y_HPS`, `W_HPS_LPS`) clamp and audit only their true bay-side segment (`0 .. grommetPinIndex - 1`), fixing `bayOutOfBoundsCount: 2 → 0`.
+  - Added `minZLimit` lateral cylinder push-out safeguard in `resolvePointAgainstWireColliders()` and bounded the `planeZ = 0.312` grommet crossing audit in `getBayWireAudit()` strictly to the electrical bay backplate rectangle (`[0.074..0.381] × [0.138..0.642]`), adding `grommetViolationCount`.
+
+### Added
+- **Drag-and-Drop Wire Snapping, Loose-Wire Tucking & Connected Mid-Span Slack Nudge (`verletCable.ts`, `carrierSplitAc.ts`, `sceneManager.ts`)**:
+  - Added `beginDrag()`, `updateDrag()`, `commitTuck()`, `nudgeMidSpan()`, and `commitMidSpanNudge()` on `VerletCable` plus `beginWireDrag` / `updateWireDrag` / `endWireDrag` on `carrierSplitAc.ts` and `wireDragPlane` (`z = 0.352`) handling in `SceneManager`.
+  - Holding Left-Click on a dangling wire spade pauses `OrbitControls`, drags smoothly inside the bay interior, highlights valid terminals green (`#22c55e`) via the pooled `PartHighlightOverlay` (`+0 DC`) with a clean `'Drop to connect → COIL B'` tooltip (`kind: 'wire_snap'`), snaps on release with click SFX, or leaves the wire loosely tucked with gentle damped settling jiggle if released away from lugs. Dragging a connected wire's mid-span gently nudges its slack bend aside. Click-to-select → click-terminal fallback remains active.
+  - Added `getWireDragState()` and `projectWireSpadeToScreen(wireId)` to `window.__SIM_DEBUG__`.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **11/11** Vitest files, **103/103** tests PASS (expanded `verletCable.test.ts` & `tutorialGuidance.test.ts`).
+- `npm run build`: clean Vite production build (`dist/assets/index-BkVyEI-r.js`, `485.86 kB` gzipped JS, `13.15 kB` gzipped CSS, `248.27 kB` worker).
+- Targeted Playwright E2E (`Test 1, 14, 15, 17, 23`): **5/5 PASS** (`Test 1`: 10.5s, `Test 14`: 9.8s, `Test 15`: 8.8s, `Test 17`: 25.4s, `Test 23`: 17.8s; `Test 23` verifies `COIL_B` highlight, drag-to-tuck, drag-to-snap, `contactor_swapped` advance, and `doorPokeCount === bayOutOfBoundsCount === capPenetrationCount === whipEscapeCount === grommetViolationCount === totalViolations === 0`).
+- Live Chromium `1280×800` visual inspection (`verify_v0117.mjs`, `3` screenshots, `0` fallbacks, `0/0` console/page errors): `COIL B` highlight & grommets **`36 DC`** (`doorPoke: 0`, `oob: 0`, `capPen: 0`, `whipEsc: 0`, `grommet: 0`, `total: 0`), drag-to-tuck (`tuckDetached: true`, `total: 0`), drag-to-snap active **`38 DC`** (`snapNodeId: "COIL_B"`, green `#22c55e` highlight & `'Drop to connect → COIL B'` tooltip), and reconnected **`35 DC`** (`contactorSwappedDone: true`, `TUTORIAL COMPLETE 9/9`, `total: 0`).
+
 ## [0.11.6] - 2026-12-26
 
 ### Fixed

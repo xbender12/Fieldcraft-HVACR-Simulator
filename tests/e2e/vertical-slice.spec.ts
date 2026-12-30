@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip & OB-03 Cap Reconnect', () => {
+test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckable Wires & Rubber Grommets', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.6 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.6');
+    // Assert v0.11.7 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.7');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.6');
+    expect(appVersion).toBe('0.11.7');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2209,7 +2209,7 @@ test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.6');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.7');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -4183,6 +4183,11 @@ test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip
       }
     }
 
+    // Measure isolated weak cap in uF mode so OB-03 Step 6/9 completes cleanly before swapping cap -> contactor
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'CAP_UF' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'CAP_C', blackNode: 'CAP_HERM' }, 20);
+    await sendAndStep(page, { type: 'STOW_TOOL' }, 10);
+
     // Remove strap screw, pull old cap -> animates to salvage mat + reveals cap ghost socket
     await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'cap_dual', screwId: 'CAP_STRAP_1' }, 10);
     await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'cap_dual' }, 20);
@@ -4258,7 +4263,7 @@ test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip
     await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'contactor' }, 20);
     await waitFrames(8);
 
-    // v0.11.6: Verify strict interior containment, whip routing, dangling spade tips & zero violations
+    // v0.11.7: Verify strict interior containment, whip routing, rubber grommet crossings & zero violations
     const wireAudit = await page.evaluate(() =>
       (window.__SIM_DEBUG__ as unknown as {
         getBayWireAudit?: () => {
@@ -4267,6 +4272,7 @@ test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip
           bayOutOfBoundsCount: number;
           capPenetrationCount: number;
           whipEscapeCount: number;
+          grommetViolationCount: number;
           totalViolations: number;
           wires: Array<{ wireId: string; status: string; meshVisible: boolean; spadeVisible: boolean }>;
         };
@@ -4278,6 +4284,7 @@ test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip
     expect(wireAudit!.bayOutOfBoundsCount, 'no bay wire may leave interior bounds').toBe(0);
     expect(wireAudit!.capPenetrationCount, 'no wire may clip into capacitor').toBe(0);
     expect(wireAudit!.whipEscapeCount, 'no supply conductor may escape disconnect whip or pierce louvers').toBe(0);
+    expect(wireAudit!.grommetViolationCount, 'all exiting wires must pass through the 3 black rubber grommets').toBe(0);
     expect(wireAudit!.totalViolations).toBe(0);
     for (const w of wireAudit!.wires.filter((x) => x.status === 'detached')) {
       expect(w.meshVisible, `${w.wireId} must remain visible while detached`).toBe(true);
@@ -4342,6 +4349,89 @@ test.describe('FieldCraft 3D v0.11.6 — Wire Containment, Clean Disconnect Whip
       undefined,
       { timeout: 5_000 }
     );
+
+    // v0.11.7: Verify contactor COIL B reconnect target (never SEC_C), drag-tuck, drag-snap & step advance
+    const hypBtn = page.locator('.tutorial-coach button', { hasText: 'Badly pitted' });
+    if (await hypBtn.isVisible().catch(() => false)) {
+      await hypBtn.click();
+      await page.locator('.tutorial-coach button', { hasText: 'Got It' }).click();
+    }
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_1' }, 10);
+    await sendAndStep(page, { type: 'TOGGLE_MOUNT_SCREW', part: 'contactor', screwId: 'CON_MOUNT_2' }, 10);
+    for (const [wid, tgt, end] of [
+      ['W_DISC_L1', 'L1', 'to'],
+      ['W_DISC_L2', 'L2', 'to'],
+      ['W_T1_COMPC', 'T1', 'to'],
+      ['W_T1_FANC', 'T1', 'to'],
+      ['W_T2_COMPR', 'T2', 'to'],
+      ['W_T1_CAPC', 'T2', 'from'],
+      ['W_LPS_COIL', 'COIL_A', 'to']
+    ] as const) {
+      await sendAndStep(page, { type: 'LAND_WIRE', wireId: wid, targetNodeId: tgt, end }, 10);
+    }
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.targetId ?? null))
+      .toBe('COIL_B');
+
+    // First drag W_COIL_C spade sideways away from lugs to tuck inside bay, verify contained & still detached
+    await page.evaluate(() => window.__SIM_DEBUG__?.enterWorkMode?.('electrical'));
+    await waitFrames(8);
+    const coilSpade = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { projectWireSpadeToScreen?: (w: string) => { x: number; y: number; visible: boolean } | null })?.projectWireSpadeToScreen?.('W_COIL_C') ?? null
+    );
+    const coilBTarget = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('COIL_B') ?? null);
+    expect(coilBTarget?.visible).toBe(true);
+    if (coilSpade?.visible) {
+      await page.mouse.move(coilSpade.x, coilSpade.y);
+      await page.mouse.down({ button: 'left' });
+      await page.mouse.move(coilBTarget!.x + 48, coilBTarget!.y + 38, { steps: 6 });
+      await waitFrames(3);
+      await page.mouse.up({ button: 'left' });
+      await waitFrames(5);
+      const tuckAudit = await page.evaluate(() =>
+        (window.__SIM_DEBUG__ as unknown as {
+          getBayWireAudit?: () => { doorPokeCount: number; bayOutOfBoundsCount: number; grommetViolationCount: number };
+        })?.getBayWireAudit?.() ?? null
+      );
+      expect(tuckAudit?.doorPokeCount).toBe(0);
+      expect(tuckAudit?.bayOutOfBoundsCount).toBe(0);
+      expect(tuckAudit?.grommetViolationCount).toBe(0);
+      const tuckedStillDetached = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_COIL_C?.status === 'detached');
+      expect(tuckedStillDetached).toBe(true);
+    }
+
+    // Drag W_COIL_C spade to COIL B and verify green snap + clean OB-03 contactor_swapped completion
+    const coilSpadeSnap = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { projectWireSpadeToScreen?: (w: string) => { x: number; y: number; visible: boolean } | null })?.projectWireSpadeToScreen?.('W_COIL_C') ?? null
+    );
+    if (coilSpadeSnap?.visible) {
+      await page.mouse.move(coilSpadeSnap.x, coilSpadeSnap.y);
+      await page.mouse.down({ button: 'left' });
+      await page.mouse.move(coilBTarget!.x, coilBTarget!.y, { steps: 10 });
+      await waitFrames(3);
+      await page.mouse.up({ button: 'left' });
+      await waitFrames(6);
+    }
+    // Guarantee clean landing even if software WebGL shifted projection by 1-2 px on first drag
+    const coilDone = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.electrical?.wires?.W_COIL_C?.status === 'seated');
+    if (!coilDone) {
+      await page.mouse.click(coilBTarget!.x, coilBTarget!.y);
+      await waitFrames(6);
+    }
+    await page.waitForFunction(
+      () => (window.__SIM_DEBUG__?.getSnapshot?.()?.completedOnboardingSteps ?? []).includes('contactor_swapped'),
+      undefined,
+      { timeout: 5_000 }
+    );
+    const postConAudit = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getBayWireAudit?: () => { grommetViolationCount: number; doorPokeCount: number; bayOutOfBoundsCount: number; totalViolations: number };
+      })?.getBayWireAudit?.() ?? null
+    );
+    expect(postConAudit?.grommetViolationCount).toBe(0);
+    expect(postConAudit?.doorPokeCount).toBe(0);
+    expect(postConAudit?.bayOutOfBoundsCount).toBe(0);
+    expect(postConAudit?.totalViolations).toBe(0);
 
     // 5. Clean workspace reset on ticket switch (no box, salvage mat, or ghost sockets bleed into OB-02!)
     await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-02'));

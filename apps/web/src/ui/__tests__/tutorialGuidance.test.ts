@@ -431,6 +431,31 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
     };
     expect(getActiveObjective(conStep1, 'red')?.checkKey).toBe('contactor_swapped');
     expect(getActiveObjective(conStep1, 'red')?.microLabel).toContain('Unplug C25 contactor wires');
+
+    // 7. New contactor installed with ONLY W_COIL_C detached MUST highlight COIL_B (NEVER SEC_C!)
+    const coilOnlyDetached = { ...ob3.electrical.wires };
+    coilOnlyDetached.W_COIL_C = { ...coilOnlyDetached.W_COIL_C, status: 'detached', fromNodeId: 'SEC_C', toNodeId: null };
+    const conCoilStep: SimSnapshot = {
+      ...conStep1,
+      electrical: { ...conStep1.electrical, wires: coilOnlyDetached },
+      workspace: {
+        ...conStep1.workspace,
+        physicalParts: {
+          ...conStep1.workspace.physicalParts,
+          contactor: {
+            ...conStep1.workspace.physicalParts.contactor,
+            mountedState: 'new_installed',
+            stagedNew: false,
+            mountingScrewsRemoved: []
+          }
+        }
+      }
+    };
+    const coilObj = getActiveObjective(conCoilStep, 'red');
+    expect(coilObj?.highlightTargetId).toBe('COIL_B');
+    expect(coilObj?.highlightTargetIds).toEqual(['COIL_B']);
+    expect(coilObj?.substepCallout).toContain('COIL B');
+    expect(coilObj?.substepCallout).not.toContain('SEC_C');
   });
 
   it('maps every Carrier AC and Pitco SG14 fault ID to a valid Tablet Parts target', () => {

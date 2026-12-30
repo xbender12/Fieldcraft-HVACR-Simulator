@@ -522,6 +522,9 @@ export class CarrierSplitAcRig {
       if (pin.isPrimary || !this.terminalInstanceMatrices.has(pin.nodeId)) {
         this.terminalInstanceMatrices.set(pin.nodeId, m.clone());
       }
+      if (pin.nodeId === 'COIL_B' && !this.terminalInstanceMatrices.has('SEC_C')) {
+        this.terminalInstanceMatrices.set('SEC_C', m.clone());
+      }
       col.setHex(pin.color);
       this.terminalInstMesh.setColorAt(idx, col);
       meta.push({
@@ -1292,14 +1295,14 @@ export class CarrierSplitAcRig {
     this.contactorArcMesh.visible = false;
     contactorGroup.add(this.contactorArcMesh);
 
-    this.addTerminalPin(contactorGroup, [-0.014, -0.044, 0.018], 'L1', 'SOCK_TERM_CON1_L1', 'Contactor L1 (240V Line)', 0xd97706, [0.012, 0.014, 0.012]);
-    this.addTerminalPin(contactorGroup, [0.014, -0.044, 0.018], 'L2', 'SOCK_TERM_CON1_L2', 'Contactor L2 (Shunted Line)', 0xd97706, [0.012, 0.014, 0.012]);
-    this.addTerminalPin(contactorGroup, [-0.014, 0.044, 0.018], 'T1', 'SOCK_TERM_CON1_T1', 'Contactor T1 (Switched Load)', 0xd97706, [0.012, 0.014, 0.012]);
-    this.addTerminalPin(contactorGroup, [0.014, 0.044, 0.018], 'T2', 'SOCK_TERM_CON1_T2', 'Contactor T2 (LIVE Shunt!)', 0xd97706, [0.012, 0.014, 0.012]);
-    this.addTerminalPin(contactorGroup, [-0.032, 0.0, 0.016], 'COIL_A', 'SOCK_TERM_CON1_COIL_A', '24V Coil A (from LPS)', 0xeab308, [0.012, 0.008, 0.004]);
-    this.addTerminalPin(contactorGroup, [0.032, 0.0, 0.016], 'SEC_C', 'SOCK_TERM_CON1_COIL_B', '24V Coil B (Common C)', 0x92400e, [0.012, 0.008, 0.004]);
+    this.addTerminalPin(contactorGroup, [-0.014, -0.044, 0.018], 'L1', 'SOCK_TERM_CON1_L1', 'Contactor L1 (240V Line)', 0xd97706, [0.015, 0.016, 0.015]);
+    this.addTerminalPin(contactorGroup, [0.014, -0.044, 0.018], 'L2', 'SOCK_TERM_CON1_L2', 'Contactor L2 (Shunted Line)', 0xd97706, [0.015, 0.016, 0.015]);
+    this.addTerminalPin(contactorGroup, [-0.014, 0.044, 0.018], 'T1', 'SOCK_TERM_CON1_T1', 'Contactor T1 (Switched Load)', 0xd97706, [0.015, 0.016, 0.015]);
+    this.addTerminalPin(contactorGroup, [0.014, 0.044, 0.018], 'T2', 'SOCK_TERM_CON1_T2', 'Contactor T2 (LIVE Shunt!)', 0xd97706, [0.015, 0.016, 0.015]);
+    this.addTerminalPin(contactorGroup, [-0.036, 0.0, 0.018], 'COIL_A', 'SOCK_TERM_CON1_COIL_A', '24V Coil A (Left Side of Contactor)', 0xeab308, [0.018, 0.016, 0.016]);
+    this.addTerminalPin(contactorGroup, [0.036, 0.0, 0.018], 'COIL_B', 'SOCK_TERM_CON1_COIL_B', '24V Coil B (Right Side of Contactor)', 0x92400e, [0.018, 0.016, 0.016]);
     const coilBAnchor = this.socketAnchors.get('SOCK_TERM_CON1_COIL_B');
-    if (coilBAnchor) this.terminalAnchors.set('COIL_B', coilBAnchor);
+    if (coilBAnchor) this.terminalAnchors.set('SEC_C', coilBAnchor);
 
     // 3D Staging Holder terminal pins (zero-scaled inside terminalInstMesh until matching part is staged -> +0 DC!)
     this.addTerminalPin(this.root, [0.435, 0.56, 0.45], 'STAGE_CAP_C', 'SOCK_STAGE_CAP_C', 'Staged Cap C (Common)', 0xd9a441, [0.007, 0.015, 0.004]);
@@ -1953,35 +1956,72 @@ export class CarrierSplitAcRig {
       W_CAPC_FANR: {
         startSock: 'SOCK_TERM_FAN1_R',
         endSock: 'SOCK_TERM_CAP1_C',
-        vias: [wp(0.18, 0.692, 0.045), wp(0.345, 0.692, 0.045), wp(0.345, 0.665, 0.28), wp(0.325, 0.57, 0.318), wp(0.304, 0.549, 0.350)],
-        pinAt: wp(0.325, 0.57, 0.318),
-        outwardDir: wp(0.92, -0.10, 0.36),
+        // Route behind backplate -> Upper-Left black rubber grommet (0.095, 0.54, 0.316) -> upper bay perimeter -> CAP_C
+        vias: [
+          wp(0.14, 0.680, 0.10),
+          wp(0.095, 0.640, 0.20),
+          wp(0.095, 0.54, 0.316),
+          wp(0.115, 0.596, 0.330),
+          wp(0.245, 0.602, 0.336),
+          wp(0.285, 0.578, 0.348)
+        ],
+        pinAt: wp(0.095, 0.54, 0.316),
+        outwardDir: wp(-0.85, -0.10, 0.38),
         bootColor: 0x1e293b
       },
       W_FAN_FANS: {
         startSock: 'SOCK_TERM_FAN1_S',
         endSock: 'SOCK_TERM_CAP1_FAN',
-        vias: [wp(0.18, 0.695, 0.030), wp(0.350, 0.695, 0.030), wp(0.350, 0.665, 0.275), wp(0.330, 0.57, 0.316), wp(0.308, 0.549, 0.330)],
-        pinAt: wp(0.330, 0.57, 0.316),
-        outwardDir: wp(0.96, -0.12, 0.24),
+        // Route behind backplate -> Upper-Left black rubber grommet (0.095, 0.54, 0.316) -> upper bay perimeter -> CAP_FAN
+        vias: [
+          wp(0.13, 0.675, 0.09),
+          wp(0.095, 0.635, 0.19),
+          wp(0.095, 0.54, 0.316),
+          wp(0.120, 0.588, 0.326),
+          wp(0.258, 0.592, 0.328),
+          wp(0.301, 0.568, 0.332)
+        ],
+        pinAt: wp(0.095, 0.54, 0.316),
+        outwardDir: wp(-0.92, -0.12, 0.26),
         bootColor: 0x92400e
       },
       W_T1_FANC: {
         startSock: 'SOCK_TERM_FAN1_C',
         endSock: 'SOCK_TERM_CON1_T1',
-        vias: [wp(0.18, 0.690, 0.04), wp(0.342, 0.690, 0.04), wp(0.342, 0.665, 0.28), wp(0.320, 0.575, 0.316), wp(0.145, 0.565, 0.325)],
-        pinAt: wp(0.320, 0.575, 0.316),
-        outwardDir: wp(-0.2, 0, 0.98)
+        // Route behind backplate -> Upper-Left black rubber grommet (0.095, 0.54, 0.316) -> T1
+        vias: [
+          wp(0.12, 0.670, 0.11),
+          wp(0.095, 0.630, 0.20),
+          wp(0.095, 0.54, 0.316),
+          wp(0.128, 0.562, 0.332)
+        ],
+        pinAt: wp(0.095, 0.54, 0.316),
+        outwardDir: wp(-0.2, -0.1, 0.8)
       },
       W_Y_HPS: {
         startSock: 'SOCK_TERM_TSTAT_Y',
         endSock: 'SOCK_TERM_HPS_IN',
-        vias: [wp(0.24, 0.22, 0.336), wp(0.19, 0.21, 0.24)]
+        // Route inside bay -> Lower-Right black rubber grommet (0.330, 0.19, 0.316) -> behind bulkhead to HPS
+        vias: [
+          wp(0.258, 0.215, 0.332),
+          wp(0.322, 0.195, 0.324),
+          wp(0.330, 0.19, 0.316),
+          wp(0.315, 0.19, 0.24),
+          wp(0.19, 0.21, 0.21)
+        ],
+        pinAt: wp(0.330, 0.19, 0.316)
       },
       W_HPS_LPS: {
         startSock: 'SOCK_TERM_HPS_OUT',
         endSock: 'SOCK_TERM_LPS_IN',
-        vias: [wp(0.10, 0.23, 0.16)]
+        // Route inside bay -> Lower-Left black rubber grommet (0.095, 0.19, 0.316) -> behind bulkhead to LPS
+        vias: [
+          wp(0.245, 0.220, 0.334),
+          wp(0.118, 0.195, 0.324),
+          wp(0.095, 0.19, 0.316),
+          wp(0.088, 0.205, 0.22)
+        ],
+        pinAt: wp(0.095, 0.19, 0.316)
       },
       W_LPS_COIL: {
         startSock: 'SOCK_TERM_LPS_OUT',
@@ -2032,23 +2072,23 @@ export class CarrierSplitAcRig {
           [wp(0.33, 0.19, 0.316), wp(0.318, 0.22, 0.332), wp(0.242, 0.32, 0.346), wp(0.228, 0.40, 0.352), coilB],
           'BR',
           0.0024,
-          { pinAnchorWorldPos: wp(0.33, 0.19, 0.316), outwardDir: wp(0.6, 0, 0.8) }
+          { pinAnchorWorldPos: wp(0.33, 0.19, 0.316), outwardDir: wp(0.8, -0.1, 0.4), bootColor: 0x92400e, colliders: initialColliders }
         )
       );
     }
     if (gndEnd) {
       this.cables.push(
-        new VerletCable('W_GND_BOND', [wp(0.095, 0.19, 0.315), wp(0.108, 0.20, 0.328), gndEnd], 'GN', 0.0044)
+        new VerletCable('W_GND_BOND', [wp(0.095, 0.19, 0.316), wp(0.108, 0.20, 0.328), gndEnd], 'GN', 0.0044, { colliders: initialColliders })
       );
     }
     if (fuseIn) {
       this.cables.push(
-        new VerletCable('W_R_FUSE_IN', [wp(0.33, 0.19, 0.316), wp(0.22, 0.22, 0.336), wp(0.155, 0.26, 0.338), fuseIn], 'RD', 0.0024)
+        new VerletCable('W_R_FUSE_IN', [wp(0.33, 0.19, 0.316), wp(0.22, 0.22, 0.336), wp(0.155, 0.26, 0.338), fuseIn], 'RD', 0.0024, { colliders: initialColliders })
       );
     }
     if (fuseOut) {
       this.cables.push(
-        new VerletCable('W_FUSE_OUT_STRIP', [fuseOut, wp(0.225, 0.295, 0.342), wp(0.336, 0.22, 0.332)], 'RD', 0.0024)
+        new VerletCable('W_FUSE_OUT_STRIP', [fuseOut, wp(0.225, 0.295, 0.342), wp(0.330, 0.22, 0.332)], 'RD', 0.0024, { colliders: initialColliders })
       );
     }
     for (const c of this.cables) {
@@ -2079,7 +2119,7 @@ export class CarrierSplitAcRig {
     );
 
     this.cables.forEach((c, idx) => {
-      const isLiveCable = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld();
+      const isLiveCable = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld() || c.isDragging();
       c.group.visible = isLiveCable;
       c.ferruleMesh.visible = false;
       c.spadeTipMesh.visible = isLiveCable && (c.isDetached() || c.isReconnecting());
@@ -2208,6 +2248,88 @@ export class CarrierSplitAcRig {
     const cable = this.cables.find((c) => c.wireId === wireId);
     if (!cable) return;
     cable.impulse(strength);
+    this.lastWireBatchKey = '';
+  }
+
+  public isWireDetached(wireId: string): boolean {
+    return this.cables.find((c) => c.wireId === wireId)?.isDetached() ?? false;
+  }
+
+  public getWireSpadeWorldPos(wireId: string, out: THREE.Vector3): boolean {
+    const c = this.cables.find((x) => x.wireId === wireId);
+    if (!c) return false;
+    c.getSpadeTipWorldPos(out);
+    return true;
+  }
+
+  public beginWireDrag(wireId: string, worldPos: THREE.Vector3): void {
+    const c = this.cables.find((x) => x.wireId === wireId);
+    if (!c) return;
+    if (c.isDetached()) {
+      c.beginDrag(worldPos, this.wireCollidersScratch);
+      this.lastWireBatchKey = '';
+    }
+  }
+
+  public updateWireDrag(
+    wireId: string,
+    worldPos: THREE.Vector3,
+    prevWorldPos: THREE.Vector3,
+    snap?: SimSnapshot | null
+  ): { snapNodeId: string | null; snapLabel: string | null } {
+    const c = this.cables.find((x) => x.wireId === wireId);
+    if (!c) return { snapNodeId: null, snapLabel: null };
+    if (c.isDetached()) {
+      c.updateDrag(worldPos, this.wireCollidersScratch);
+      this.lastWireBatchKey = '';
+      const spec = WIRE_ENDPOINT_SPECS[wireId];
+      if (!spec) return { snapNodeId: null, snapLabel: null };
+      const ws = snap?.electrical.wires[wireId];
+      const anchoredNode = ws?.fromNodeId ?? ws?.toNodeId ?? null;
+      const isCtrl = spec.domain === 'control_24v';
+      const candidates = isCtrl
+        ? (['COIL_A', 'COIL_B', 'LPS_OUT'] as const)
+        : (['L1', 'L2', 'T1', 'T2', 'CAP_C', 'CAP_HERM', 'CAP_FAN'] as const);
+      let bestNode: string | null = null;
+      let bestDistSq = 0.042 * 0.042;
+      for (const nid of candidates) {
+        if (nid === anchoredNode) continue;
+        const a = this.terminalAnchors.get(nid);
+        if (!a) continue;
+        a.getWorldPosition(this._tmpPos);
+        const dx = worldPos.x - this._tmpPos.x;
+        const dy = worldPos.y - this._tmpPos.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestNode = nid;
+        }
+      }
+      const lbl =
+        bestNode === 'COIL_B' ? 'COIL B'
+          : bestNode === 'COIL_A' ? 'COIL A'
+            : bestNode === 'CAP_C' ? 'C'
+              : bestNode === 'CAP_HERM' ? 'HERM'
+                : bestNode === 'CAP_FAN' ? 'FAN'
+                  : bestNode;
+      return { snapNodeId: bestNode, snapLabel: lbl };
+    }
+    // Connected wire: gentle mid-span slack nudge inside bay
+    this._tmpPos.subVectors(worldPos, prevWorldPos);
+    this._tmpPos.z = 0;
+    c.nudgeMidSpan(this._tmpPos, this.wireCollidersScratch);
+    this.lastWireBatchKey = '';
+    return { snapNodeId: null, snapLabel: null };
+  }
+
+  public endWireDrag(wireId: string, snapped: boolean): void {
+    const c = this.cables.find((x) => x.wireId === wireId);
+    if (!c) return;
+    if (c.isDetached()) {
+      c.commitTuck(this.wireCollidersScratch, snapped);
+    } else {
+      c.commitMidSpanNudge();
+    }
     this.lastWireBatchKey = '';
   }
 
@@ -2425,6 +2547,34 @@ export class CarrierSplitAcRig {
     return out;
   }
 
+  public resolveContactorTerminal(
+    worldPoint: THREE.Vector3
+  ): { nodeId: string; socketName: string; label: string } | null {
+    const candidates: Array<{ nodeId: string; socketName: string; label: string }> = [
+      { nodeId: 'L1', socketName: 'SOCK_TERM_CON1_L1', label: 'Contactor L1 (240V Line)' },
+      { nodeId: 'L2', socketName: 'SOCK_TERM_CON1_L2', label: 'Contactor L2 (Shunted Line)' },
+      { nodeId: 'T1', socketName: 'SOCK_TERM_CON1_T1', label: 'Contactor T1 (Switched Load)' },
+      { nodeId: 'T2', socketName: 'SOCK_TERM_CON1_T2', label: 'Contactor T2 (LIVE Shunt!)' },
+      { nodeId: 'COIL_A', socketName: 'SOCK_TERM_CON1_COIL_A', label: '24V Coil A (Left Side of Contactor)' },
+      { nodeId: 'COIL_B', socketName: 'SOCK_TERM_CON1_COIL_B', label: '24V Coil B (Right Side of Contactor)' }
+    ];
+    let best: { nodeId: string; socketName: string; label: string } | null = null;
+    let bestDistSq = 0.028 * 0.028;
+    for (const c of candidates) {
+      const a = this.terminalAnchors.get(c.nodeId);
+      if (!a) continue;
+      a.getWorldPosition(this._tmpPos);
+      const dx = worldPoint.x - this._tmpPos.x;
+      const dy = worldPoint.y - this._tmpPos.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   public getBayWireAudit(): {
     totalWires: number;
     detachedCount: number;
@@ -2433,6 +2583,7 @@ export class CarrierSplitAcRig {
     bayOutOfBoundsCount: number;
     capPenetrationCount: number;
     whipEscapeCount: number;
+    grommetViolationCount: number;
     totalViolations: number;
     wires: Array<{
       wireId: string;
@@ -2448,6 +2599,7 @@ export class CarrierSplitAcRig {
       bayOutOfBounds: number;
       capPenetration: number;
       whipEscape: number;
+      grommetViolation: number;
       violations: number;
     }>;
   } {
@@ -2457,6 +2609,11 @@ export class CarrierSplitAcRig {
       this.whipAuditPts = this.whipCurve.getPoints(80);
     }
     const whipPts = this.whipAuditPts;
+    const GROMMETS: ReadonlyArray<[number, number]> = [
+      [0.095, 0.54],
+      [0.095, 0.19],
+      [0.330, 0.19]
+    ];
     const tipTmp = new THREE.Vector3();
     let detachedCount = 0;
     let reconnectingCount = 0;
@@ -2464,8 +2621,9 @@ export class CarrierSplitAcRig {
     let bayOutOfBoundsCount = 0;
     let capPenetrationCount = 0;
     let whipEscapeCount = 0;
+    let grommetViolationCount = 0;
     const wires = this.cables.map((c) => {
-      const isLive = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld();
+      const isLive = c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld() || c.isDragging();
       const mergedIntoBatch = !isLive && Boolean(this.seatedWiresMesh?.visible);
       const meshVisible = isLive ? c.group.visible && c.mesh.visible : mergedIntoBatch;
       const spadeVisible = c.isDetached() || c.isReconnecting() ? (isLive ? c.spadeTipMesh.visible : mergedIntoBatch) : false;
@@ -2473,6 +2631,7 @@ export class CarrierSplitAcRig {
       if (c.isReconnecting()) reconnectingCount++;
 
       c.getSpadeTipWorldPos(tipTmp);
+      const allPts = c.getWorldPoints();
       const baySamples = c.isBayContained() ? [...c.getBayWorldPoints(), ...c.getBaySegmentMidpoints()] : [];
       let minCapClearanceM = 99;
       let maxZ = -99;
@@ -2481,6 +2640,26 @@ export class CarrierSplitAcRig {
       let bayOutOfBounds = 0;
       let capPenetration = 0;
       let whipEscape = 0;
+      let grommetViolation = 0;
+
+      // Every segment crossing the bay backplate rectangle (z = 0.312) must pass through one of the 3 black rubber grommets
+      for (let i = 0; i < allPts.length - 1; i++) {
+        const a = allPts[i];
+        const b = allPts[i + 1];
+        const planeZ = 0.312;
+        if ((a[2] - planeZ) * (b[2] - planeZ) <= 0 && Math.abs(b[2] - a[2]) > 1e-5) {
+          const t = (planeZ - a[2]) / (b[2] - a[2]);
+          const cx = a[0] + (b[0] - a[0]) * t;
+          const cy = a[1] + (b[1] - a[1]) * t;
+          if (cx < 0.074 || cx > 0.381 || cy < 0.138 || cy > 0.642) continue;
+          let minG = Infinity;
+          for (const [gx, gy] of GROMMETS) {
+            const d = Math.hypot(cx - gx, cy - gy);
+            if (d < minG) minG = d;
+          }
+          if (minG > 0.022) grommetViolation++;
+        }
+      }
 
       for (const [x, y, z] of baySamples) {
         if (z > maxZ) maxZ = z;
@@ -2541,7 +2720,8 @@ export class CarrierSplitAcRig {
       bayOutOfBoundsCount += bayOutOfBounds;
       capPenetrationCount += capPenetration;
       whipEscapeCount += whipEscape;
-      const violations = doorPoke + bayOutOfBounds + capPenetration + whipEscape;
+      grommetViolationCount += grommetViolation;
+      const violations = doorPoke + bayOutOfBounds + capPenetration + whipEscape + grommetViolation;
       return {
         wireId: c.wireId,
         status: this.lastWireStatuses[c.wireId] ?? 'seated',
@@ -2556,10 +2736,11 @@ export class CarrierSplitAcRig {
         bayOutOfBounds,
         capPenetration,
         whipEscape,
+        grommetViolation,
         violations
       };
     });
-    const totalViolations = doorPokeCount + bayOutOfBoundsCount + capPenetrationCount + whipEscapeCount;
+    const totalViolations = doorPokeCount + bayOutOfBoundsCount + capPenetrationCount + whipEscapeCount + grommetViolationCount;
     return {
       totalWires: wires.length,
       detachedCount,
@@ -2568,6 +2749,7 @@ export class CarrierSplitAcRig {
       bayOutOfBoundsCount,
       capPenetrationCount,
       whipEscapeCount,
+      grommetViolationCount,
       totalViolations,
       wires
     };
@@ -3140,7 +3322,7 @@ export class CarrierSplitAcRig {
       if (wasDetachedMoving && !c.isDetachedMoving()) anyJiggleChanged = true;
       if (wasReconnecting && !c.isReconnecting()) anyJiggleChanged = true;
     }
-    const jiggleMask = this.cables.map((c) => (c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld() ? '1' : '0')).join('');
+    const jiggleMask = this.cables.map((c) => (c.isDetachedMoving() || c.isReconnecting() || c.isJiggling() || c.isHeld() || c.isDragging() ? '1' : '0')).join('');
     const batchKey = `${options.colorblind ? 1 : 0}|${wirePartsMask}|${this.cables.map((c) => statuses[c.wireId]).join(',')}|${jiggleMask}|${endpointKeys.join(';')}`;
     if (anyJiggleChanged || anyEndpointChanged || batchKey !== this.lastWireBatchKey) {
       this.lastWireBatchKey = batchKey;

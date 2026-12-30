@@ -106,6 +106,7 @@ export interface SceneCallbacks {
   onPartSwapInstall?: (part: CarrierSwapPartKey) => void;
   onPartSwapSelectChange?: (part: CarrierSwapPartKey | null) => void;
   onPartSwapCue?: (cue: 'snap' | 'drop' | 'blocked', part: CarrierSwapPartKey) => void;
+  onWireDropLand?: (wireId: string, targetNodeId: string) => void;
 }
 
 export interface DebugStats {
@@ -255,6 +256,19 @@ export class SceneManager {
   private stepSimHook?: (dtMs: number) => void;
 
   private pendingPartDrag: { part: CarrierSwapPartKey; startX: number; startY: number; active: boolean } | null = null;
+  private pendingWireDrag: {
+    wireId: string;
+    isDetached: boolean;
+    startX: number;
+    startY: number;
+    active: boolean;
+    snapNodeId: string | null;
+    lastPlanePos: THREE.Vector3;
+    downHitData: Record<string, unknown>;
+  } | null = null;
+  private readonly wireDragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -0.352);
+  private readonly _wireDragPt = new THREE.Vector3();
+  private readonly _wireSnapVec = new THREE.Vector3();
   private photoCanvas: HTMLCanvasElement | null = null;
   private photoCtx: CanvasRenderingContext2D | null = null;
 
@@ -1266,6 +1280,24 @@ export class SceneManager {
           };
         }
       }
+      if (
+        firstValid.data.kind === 'part' &&
+        firstValid.data.partId === 'contactor_c25' &&
+        this.activeApplianceKind === 'carrier_24sca536' &&
+        this.rig
+      ) {
+        const conTerm = this.rig.resolveContactorTerminal(firstValid.point);
+        if (conTerm) {
+          return {
+            data: {
+              kind: 'terminal',
+              nodeId: conTerm.nodeId,
+              socketName: conTerm.socketName,
+              label: conTerm.label
+            }
+          };
+        }
+      }
       return { data: firstValid.data };
     }
     if (sawClosedBagTool) {
@@ -1367,6 +1399,46 @@ export class SceneManager {
       return;
     }
 
+    if (this.pendingWireDrag && this.rig) {
+      const wd = this.pendingWireDrag;
+      const moveDist = Math.hypot(ev.clientX - wd.startX, ev.clientY - wd.startY);
+      if (!wd.active && moveDist > 5) {
+        wd.active = true;
+        this.controls.enabled = false;
+        this.transitioningCam = false;
+        this.renderer.domElement.style.cursor = 'grabbing';
+        if (wd.isDetached) this.rig.beginWireDrag(wd.wireId, wd.lastPlanePos);
+      }
+      if (wd.active) {
+        this.updatePointer(ev);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        if (this.raycaster.ray.intersectPlane(this.wireDragPlane, this._wireDragPt)) {
+          const res = this.rig.updateWireDrag(wd.wireId, this._wireDragPt, wd.lastPlanePos, this.latestSnapshot);
+          wd.lastPlanePos.copy(this._wireDragPt);
+          wd.snapNodeId = res.snapNodeId;
+          if (res.snapNodeId && res.snapLabel) {
+            this.callbacks.onHoverObject({
+              label: `Drop to connect → ${res.snapLabel}`,
+              kind: 'wire_snap',
+              nodeId: res.snapNodeId,
+              x: ev.clientX,
+              y: ev.clientY
+            });
+          } else {
+            this.callbacks.onHoverObject({
+              label: wd.isDetached ? 'Release to tuck wire inside bay (or drop on glowing lug)' : 'Nudge wire slack aside',
+              kind: 'wire',
+              wireId: wd.wireId,
+              x: ev.clientX,
+              y: ev.clientY
+            });
+          }
+        }
+        return;
+      }
+      return;
+    }
+
     if (this.pendingPartDrag && this.rig) {
       const moveDist = Math.hypot(
         ev.clientX - this.pendingPartDrag.startX,
@@ -1463,6 +1535,33 @@ export class SceneManager {
             this.hasPreClickSnapshot = false;
             return;
           }
+          const bayOpen = Boolean(this.latestSnapshot?.workspace.elecPanelRemoved);
+          const meterHeld = Boolean(this.latestSnapshot?.workspace.activeToolId?.startsWith('meter_'));
+          if (
+            bayOpen &&
+            !meterHeld &&
+            (downHit?.data.kind === 'wire' || downHit?.data.kind === 'wire_batch') &&
+            typeof downHit.data.wireId === 'string'
+          ) {
+            this.raycaster.setFromCamera(this.pointer, this.camera);
+            if (this.raycaster.ray.intersectPlane(this.wireDragPlane, this._wireDragPt)) {
+              const wid = downHit.data.wireId;
+              this.pendingWireDrag = {
+                wireId: wid,
+                isDetached: this.rig.isWireDetached(wid),
+                startX: ev.clientX,
+                startY: ev.clientY,
+                active: false,
+                snapNodeId: null,
+                lastPlanePos: this._wireDragPt.clone(),
+                downHitData: downHit.data
+              };
+              this.preClickCamPos.copy(this.camera.position);
+              this.preClickTarget.copy(this.controls.target);
+              this.hasPreClickSnapshot = true;
+              return;
+            }
+          }
         }
         this.preClickCamPos.copy(this.camera.position);
         this.preClickTarget.copy(this.controls.target);
@@ -1471,16 +1570,52 @@ export class SceneManager {
     }
   };
 
+  private cancelWireDrag(): void {
+    if (!this.pendingWireDrag) return;
+    const wd = this.pendingWireDrag;
+    this.pendingWireDrag = null;
+    if (wd.active && this.rig) {
+      this.rig.endWireDrag(wd.wireId, false);
+    }
+    this.partOverlay?.setStyle(this.highlightColorHex, this.highlightBrightness);
+    this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
+    this.renderer.domElement.style.cursor = 'grab';
+  }
+
   private handlePointerCancel = (): void => {
     this.isDraggingLook = false;
     this.hasPreClickSnapshot = false;
     this.walkLockConsumedClick = false;
     this.cancelPartDrag();
+    this.cancelWireDrag();
   };
 
   private handlePointerUp = (ev: PointerEvent): void => {
     if (this.uiOverlayInteracting) return;
     this.isDraggingLook = false;
+    if (this.pendingWireDrag && this.rig) {
+      const wd = this.pendingWireDrag;
+      this.pendingWireDrag = null;
+      this.partOverlay?.setStyle(this.highlightColorHex, this.highlightBrightness);
+      this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
+      this.renderer.domElement.style.cursor = 'grab';
+      if (wd.active) {
+        const snapped = Boolean(wd.isDetached && wd.snapNodeId);
+        this.rig.endWireDrag(wd.wireId, snapped);
+        if (snapped && wd.snapNodeId) {
+          this.callbacks.onWireDropLand?.(wd.wireId, wd.snapNodeId);
+        }
+        this.callbacks.onHoverObject(null);
+        this.hasPreClickSnapshot = false;
+        return;
+      }
+      // Short click (<= 5 px): dispatch original click action cleanly
+      this.callbacks.onHoverObject(null);
+      this.hasPreClickSnapshot = false;
+      this.callbacks.onClickObject(wd.downHitData, ev.shiftKey, ev.button);
+      return;
+    }
+
     if (this.pendingPartDrag && this.rig) {
       const drag = this.pendingPartDrag;
       this.pendingPartDrag = null;
@@ -2173,9 +2308,38 @@ export class SceneManager {
           bayOutOfBoundsCount: 0,
           capPenetrationCount: 0,
           whipEscapeCount: 0,
+          grommetViolationCount: 0,
           totalViolations: 0,
           wires: []
         },
+      getWireDragState: () =>
+        this.pendingWireDrag
+          ? {
+              active: this.pendingWireDrag.active,
+              wireId: this.pendingWireDrag.wireId,
+              isDetached: this.pendingWireDrag.isDetached,
+              snapNodeId: this.pendingWireDrag.snapNodeId
+            }
+          : null,
+      projectWireSpadeToScreen: (wireId: string) => {
+        if (!this.rig || !this.rig.getWireSpadeWorldPos(wireId, this.beaconVec)) return null;
+        this.camera.updateMatrixWorld();
+        this.projVec.copy(this.beaconVec).project(this.camera);
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const x = rect.left + (this.projVec.x * 0.5 + 0.5) * rect.width;
+        const y = rect.top + (-this.projVec.y * 0.5 + 0.5) * rect.height;
+        return {
+          x: Math.round(x),
+          y: Math.round(y),
+          visible:
+            this.projVec.z >= -1 &&
+            this.projVec.z <= 1 &&
+            x >= rect.left &&
+            x <= rect.right &&
+            y >= rect.top &&
+            y <= rect.bottom
+        };
+      },
       getToolDeployState: () => ({
         meterDeployed: this.toolDeploy.meter,
         manifoldDeployed: this.toolDeploy.manifold,
@@ -2377,7 +2541,22 @@ export class SceneManager {
         let hasProjPos = false;
         let isBatchFasteners = false;
         let anchorMode: 'above' | 'beside' = 'beside';
-        if (this.highlightSpec.kind === 'macro' && this.highlightSpec.targetId) {
+        // Active wire drag snap highlight (green #22c55e, reuses pooled PartHighlightOverlay at +0 DC!)
+        if (this.pendingWireDrag?.active && this.pendingWireDrag.snapNodeId && this.rig) {
+          const ov = this.rig.resolveOverlayTarget(
+            this.pendingWireDrag.snapNodeId,
+            this._wireSnapVec,
+            this.overlayMat
+          );
+          if (ov.mode === 'overlay') {
+            this.beacon?.setTarget(null);
+            this.partOverlay?.setStyle('#22c55e', 1.4);
+            this.partOverlay?.setTarget(ov.shape, this.overlayMat, 1.55);
+            this.partOverlay?.update(this.elapsedSec);
+            hasProjPos = false;
+            this.lastProjEmitKey = '';
+          }
+        } else if (this.highlightSpec.kind === 'macro' && this.highlightSpec.targetId) {
           if (this.beacon) {
             const ok = activeAdapter?.getBeaconWorldPos(this.highlightSpec.targetId, this.beaconVec) ?? false;
             this.beacon.setTarget(ok ? this.beaconVec : null);

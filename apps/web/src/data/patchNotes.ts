@@ -13,9 +13,22 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.6';
+export const APP_VERSION = '0.11.7';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.7',
+    date: '2026-12-27',
+    badge: 'COIL B, DRAG WIRES & GROMMETS',
+    title: 'Contactor COIL B Fix, Drag-and-Drop Tuckable Wires & Rubber Grommet Routing',
+    summary:
+      'Fixes the W_COIL_C tutorial target mismatch so Brown (COIL B) highlights and connects cleanly to the right-side COIL B spade on the Eaton C25 contactor, adds tactile drag-and-drop wire snapping with green terminal highlights and push/tuck spring jiggle inside the bay, and routes every exiting control-bay wire cleanly through the 3 black rubber grommets.',
+    highlights: [
+      { tag: 'FIX', text: 'Renamed contactor right-side coil pin primary ID to COIL_B (preserving SEC_C anchor alias), enlarged coil/lug hitboxes, added resolveContactorTerminal() raycast priority so the contactor body never blocks COIL B, and audited all two-ended wires so TutorialCoach always highlights the unconnected end.' },
+      { tag: 'NEW', text: 'Added interactive drag-and-drop wire snapping: hold Left-Click on any dangling wire spade to drag inside the bay (OrbitControls paused), watch valid terminals highlight green within snap range, and release to click-seat with SFX (or release anywhere else to tuck aside with gentle spring settling). Connected wires support mid-span slack nudging with flexible jiggle.' },
+      { tag: '3D', text: 'Rerouted fan motor leads (W_T1_FANC, W_CAPC_FANR, W_FAN_FANS) cleanly through the upper-left black rubber grommet and thermostat W_Y_HPS through the lower-right black rubber grommet — zero wires pierce bare sheet metal. Added grommetViolationCount to getBayWireAudit().' }
+    ]
+  },
   {
     version: '0.11.6',
     date: '2026-12-26',

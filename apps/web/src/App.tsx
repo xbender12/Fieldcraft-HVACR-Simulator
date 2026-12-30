@@ -816,6 +816,16 @@ export function App() {
             flashToast(`Pull the old ${CARRIER_SWAP_SPECS[part].shortName} out first before installing the new one.`);
           }
         },
+        onWireDropLand: (wireId, targetNodeId) => {
+          const cur = simRef.current?.getSnapshot();
+          const spec = WIRE_ENDPOINT_SPECS[wireId];
+          const ws = cur?.electrical.wires[wireId];
+          if (!spec || !ws) return;
+          const end: 'from' | 'to' = ws.fromNodeId === null ? 'from' : 'to';
+          send({ type: 'LAND_WIRE', wireId, targetNodeId, end });
+          audioRef.current?.playCue('switch_on');
+          setHoverInfo(null);
+        },
         onControlModeChange: (st) => {
           if (prevPointerLockedRef.current && !st.pointerLocked) {
             lastPointerLockExitMsRef.current = performance.now();
@@ -1003,10 +1013,11 @@ export function App() {
           } else if (data.kind === 'terminal' && typeof data.nodeId === 'string') {
             const nid = data.nodeId;
             if (cur.workspace.heldWireId) {
+              const landTarget = nid === 'SEC_C' && cur.workspace.heldWireId === 'W_COIL_C' ? 'COIL_B' : nid;
               send({
                 type: 'LAND_WIRE',
                 wireId: cur.workspace.heldWireId,
-                targetNodeId: nid,
+                targetNodeId: landTarget,
                 end: cur.workspace.heldWireEnd ?? undefined
               });
             } else {
