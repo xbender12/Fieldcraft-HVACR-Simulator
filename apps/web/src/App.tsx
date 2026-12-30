@@ -142,7 +142,20 @@ export function App() {
   selectedSwapPartRef.current = selectedSwapPart;
   const [showSchematic, setShowSchematic] = useState(false);
   const [showHotCard, setShowHotCard] = useState(false);
-  const modalStateRef = useRef({ showPatchNotes: false, showSchematic: false, showHotCard: false, showTablet: false, showSettings: false, hasInvoice: false });
+  const modalStateRef = useRef({
+    showPatchNotes: false,
+    showSchematic: false,
+    showHotCard: false,
+    showTablet: false,
+    showSettings: false,
+    hasInvoice: false,
+    hasPendingBlackBox: false
+  });
+  const modalCloseEscGuardUntilRef = useRef(0);
+  const optimisticToolRef = useRef<{ toolId: string | null; dirtyUntilMs: number }>({
+    toolId: null,
+    dirtyUntilMs: 0
+  });
   const [coachMinimized, setCoachMinimized] = useState(false);
   const [loadingInfo, setLoadingInfo] = useState<{ visible: boolean; title: string; subtitle?: string }>({
     visible: false,
@@ -338,6 +351,7 @@ export function App() {
     }
     if (cmd.type === 'EQUIP_TOOL') {
       stowGuardUntilRef.current = 0;
+      optimisticToolRef.current = { toolId: cmd.toolId, dirtyUntilMs: performance.now() + 350 };
       forceUiFlushRef.current = true;
     }
     if (cmd.type === 'TOGGLE_DISCONNECT' || cmd.type === 'TOGGLE_THERMOSTAT_Y') {
@@ -375,6 +389,7 @@ export function App() {
     if (cmd.type === 'APPLY_SOAP_BUBBLES') audio?.playCue('bubble');
     if (cmd.type === 'STOW_TOOL' || cmd.type === 'LOAD_TICKET') {
       stowGuardUntilRef.current = performance.now() + 450;
+      optimisticToolRef.current = { toolId: null, dirtyUntilMs: performance.now() + 450 };
       probeStateRef.current = { red: null, black: null, dirtyUntilMs: performance.now() + 450 };
       forceUiFlushRef.current = true;
       lastUiSnapMsRef.current = 0;
@@ -614,14 +629,43 @@ export function App() {
   };
 
   const focusCam = (preset: CameraPresetKey) => {
+    setHoverInfo(null);
     closeBagIfOpen();
     setActiveCamPreset(preset);
     sceneRef.current?.setCameraPreset(preset);
   };
 
   const openSchematicModal = () => {
+    setHoverInfo(null);
     send({ type: 'MARK_SCHEMATIC_OPENED' });
     setShowSchematic(true);
+  };
+
+  const getEffectiveActiveToolId = (snap: SimSnapshot | null): string | null => {
+    const ot = optimisticToolRef.current;
+    if (performance.now() < ot.dirtyUntilMs) return ot.toolId;
+    return snap?.workspace.activeToolId ?? null;
+  };
+
+  const equipDriverTool = () => {
+    const cur = simRef.current?.getSnapshot() ?? null;
+    const { driverId } = getEquippedIds(cur, profileRef.current);
+    if (!cur?.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
+    send({ type: 'EQUIP_TOOL', toolId: driverId });
+    closeBagIfOpen();
+  };
+
+  const equipSoapTool = () => {
+    const cur = simRef.current?.getSnapshot() ?? null;
+    if (!cur?.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
+    send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' });
+    closeBagIfOpen();
+    const isPitcoCur = cur && getApplianceKind(cur.applianceId) === 'pitco_sg14';
+    flashToast(
+      isPitcoCur
+        ? 'Big Blu Soap equipped — click the gas valve union to leak-check.'
+        : 'Big Blu Soap equipped — click a service port to leak-check.'
+    );
   };
 
   const getEquippedIds = (snap: SimSnapshot | null, prof: CareerProfile) => ({
@@ -696,7 +740,11 @@ export function App() {
         }
       }
 
-      // Sync optimistic probe ref once worker catches up or guard expires
+      // Sync optimistic tool & probe refs once worker catches up or guard expires
+      const ot = optimisticToolRef.current;
+      if (nowMs >= ot.dirtyUntilMs || snap.workspace.activeToolId === ot.toolId) {
+        optimisticToolRef.current = { toolId: snap.workspace.activeToolId, dirtyUntilMs: 0 };
+      }
       const ps = probeStateRef.current;
       const snapR = snap.electrical.meterReading.redNode;
       const snapB = snap.electrical.meterReading.blackNode;
@@ -1332,7 +1380,7 @@ export function App() {
               }
             }
           } else if (data.kind === 'service_port') {
-            if (cur.workspace.activeToolId === 'leak_big_blu') {
+            if (getEffectiveActiveToolId(cur) === 'leak_big_blu') {
               send({ type: 'APPLY_SOAP_BUBBLES' });
               return;
             }
@@ -1345,13 +1393,13 @@ export function App() {
           } else if (data.kind === 'fryer_door') {
             send({ type: 'TOGGLE_FRYER_DOOR', open: !(cur.fryer?.doorOpen ?? false) });
           } else if (data.kind === 'gas_valve_union') {
-            if (cur.workspace.activeToolId === 'leak_big_blu') {
+            if (getEffectiveActiveToolId(cur) === 'leak_big_blu') {
               send({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' });
             } else {
               flashToast('Equip [4] Big Blu Soap first, then click the gas valve union for the NFPA 54 leak check.');
             }
           } else if (data.kind === 'gas_supply_valve') {
-            if (cur.workspace.activeToolId === 'leak_big_blu') {
+            if (getEffectiveActiveToolId(cur) === 'leak_big_blu') {
               send({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' });
             } else {
               send({ type: 'TOGGLE_GAS_SUPPLY', open: !(cur.fryer?.gasSupplyOpen ?? true) });
@@ -1369,6 +1417,26 @@ export function App() {
           } else if (data.kind === 'hi_limit_reset') {
             send({ type: 'RESET_HI_LIMIT' });
           } else if (data.kind === 'tstat_dial') {
+            const tstatPart = cur.workspace.physicalParts?.operating_tstat;
+            const tstatSwapSelected = selectedSwapPartRef.current === 'operating_tstat';
+            const tstatWireIds = PITCO_PART_WIRES.operating_tstat;
+            const attachedTstatWires = tstatWireIds.filter((wid) => {
+              const ws = cur.electrical.wires[wid];
+              return ws && ws.status !== 'detached';
+            });
+            const anyTstatWireDetached = attachedTstatWires.length < tstatWireIds.length;
+            if (tstatPart?.stagedNew || tstatSwapSelected || anyTstatWireDetached) {
+              if (attachedTstatWires.length > 0) {
+                flashToast(
+                  `Unplug ${attachedTstatWires.length} wire${attachedTstatWires.length === 1 ? '' : 's'} first before removing Operating Thermostat (${attachedTstatWires.join(', ')}).`
+                );
+              } else if (tstatPart?.mountedState !== 'removed') {
+                send({ type: 'REMOVE_MOUNTED_PART', part: 'operating_tstat' });
+              } else {
+                flashToast('Operating Thermostat already pulled — drop or click the new part into the green socket.');
+              }
+              return;
+            }
             const curTemp = cur.fryer?.operatingDialTempF ?? 350;
             const delta = shiftKey || button === 2 ? -25 : 25;
             const nextTemp = Math.max(200, Math.min(400, curTemp + delta));
@@ -1533,6 +1601,9 @@ export function App() {
 
   useEffect(() => {
     const anyModal = showSettings || showPatchNotes || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
+    if (anyModal) {
+      setHoverInfo(null);
+    }
     sceneRef.current?.setMovementInputEnabled(screen === 'play' && !anyModal);
     // Arm 180 ms world-click cooldown when ANY modal closes so click/Esc/backdrop never clicks through to 3D world
     if (prevAnyModalRef.current && !anyModal && screen === 'play') {
@@ -1549,6 +1620,7 @@ export function App() {
         target &&
         (target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
+          target.isContentEditable ||
           (target.tagName === 'INPUT' &&
             (target as HTMLInputElement).type !== 'range' &&
             (target as HTMLInputElement).type !== 'color' &&
@@ -1562,19 +1634,35 @@ export function App() {
       }
       if (ev.key === 'Escape') {
         ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.repeat) return;
         const ms = modalStateRef.current;
+        const now = performance.now();
         // Priority chain: close active modal first -> drop held wire -> exit Pointer Lock without opening Settings -> toggle Settings
-        if (ms.showPatchNotes) setShowPatchNotes(false);
-        else if (ms.showHotCard) setShowHotCard(false);
-        else if (ms.showSchematic) setShowSchematic(false);
-        else if (ms.showTablet) setShowTablet(false);
-        else if (ms.showSettings) setShowSettings(false);
-        else if (ms.hasInvoice) setInvoice(null);
-        else if (simRef.current?.getSnapshot()?.workspace.heldWireId) {
+        if (ms.showPatchNotes) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowPatchNotes(false);
+        } else if (ms.showHotCard) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowHotCard(false);
+        } else if (ms.showSchematic) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowSchematic(false);
+        } else if (ms.showTablet) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowTablet(false);
+        } else if (ms.showSettings) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowSettings(false);
+        } else if (ms.hasInvoice) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setInvoice(null);
+        } else if (simRef.current?.getSnapshot()?.workspace.heldWireId) {
           send({ type: 'SELECT_WIRE', wireId: null });
         } else if (
+          now < modalCloseEscGuardUntilRef.current ||
           controlStateRef.current.pointerLocked ||
-          performance.now() - lastPointerLockExitMsRef.current < 260
+          now - lastPointerLockExitMsRef.current < 260
         ) {
           return;
         } else {
@@ -1588,10 +1676,22 @@ export function App() {
       }
 
       const msNow = modalStateRef.current;
-      const blockingModal = msNow.showSettings || msNow.showPatchNotes || !!snapshot?.pendingBlackBox;
+      const blockingModal = msNow.showSettings || msNow.showPatchNotes || msNow.hasPendingBlackBox;
       if (screenRef.current !== 'play' || blockingModal) return;
       const overlayModalOpen = msNow.showSchematic || msNow.showHotCard || msNow.showTablet || msNow.hasInvoice;
       const k = ev.key.toLowerCase();
+      const plainKey = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+      const toolSlot: '1' | '2' | '3' | '4' | null = !plainKey
+        ? null
+        : k === '1' || ev.code === 'Digit1' || ev.code === 'Numpad1'
+          ? '1'
+          : k === '2' || ev.code === 'Digit2' || ev.code === 'Numpad2'
+            ? '2'
+            : k === '3' || ev.code === 'Digit3' || ev.code === 'Numpad3'
+              ? '3'
+              : k === '4' || ev.code === 'Digit4' || ev.code === 'Numpad4'
+                ? '4'
+                : null;
       if (ev.key === 'Tab') {
         ev.preventDefault();
         if (!overlayModalOpen && controlStateRef.current.mode === 'work') {
@@ -1641,10 +1741,10 @@ export function App() {
         const cur = simRef.current?.getSnapshot();
         if (!cur?.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
         else send({ type: 'TOGGLE_BAG_OPEN' });
-      } else if (k === '1' && !overlayModalOpen) {
-        send({ type: 'EQUIP_TOOL', toolId: equippedDriverId });
-        closeBagIfOpen();
-      } else if (k === '2') {
+      } else if (toolSlot === '1' && !overlayModalOpen) {
+        ev.preventDefault();
+        equipDriverTool();
+      } else if (toolSlot === '2') {
         if (msNow.showSchematic) {
           ev.preventDefault();
           const cur = simRef.current?.getSnapshot() ?? null;
@@ -1656,16 +1756,18 @@ export function App() {
             closeBagIfOpen();
           }
         } else if (!overlayModalOpen) {
+          ev.preventDefault();
           equipAndFocusMeter();
         }
       } else if (k === 'p' && !msNow.hasInvoice) {
         ev.preventDefault();
         handleSnapPhoto();
-      } else if (k === '3' && !overlayModalOpen) {
+      } else if (toolSlot === '3' && !overlayModalOpen) {
+        ev.preventDefault();
         equipAndFocusManifold();
-      } else if (k === '4' && !overlayModalOpen) {
-        send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' });
-        closeBagIfOpen();
+      } else if (toolSlot === '4' && !overlayModalOpen) {
+        ev.preventDefault();
+        equipSoapTool();
       } else if (k === 'x' && !overlayModalOpen) {
         ev.preventDefault();
         handleStowAll(true);
@@ -1897,7 +1999,8 @@ export function App() {
     showHotCard,
     showTablet,
     showSettings,
-    hasInvoice: !!invoice
+    hasInvoice: !!invoice,
+    hasPendingBlackBox: !!snapshot?.pendingBlackBox
   };
   const hasExpandedCoach = Boolean(
     snapshot?.ticket.isOnboarding &&
@@ -1978,7 +2081,7 @@ export function App() {
       {/* 100% FULL-SCREEN 3D WORLD */}
       <div class="workspace">
         <section class="viewport-pane">
-          <div ref={mountRef} class="canvas-mount" />
+          <div ref={mountRef} class="canvas-mount" onPointerLeave={() => setHoverInfo(null)} />
 
           {/* Floating Corner Overlays (Play Screen Only — NO Docked Side/Bottom Menu!) */}
           {screen === 'play' && (
@@ -2140,7 +2243,7 @@ export function App() {
                   <div class="bag-drawer">
                     <button
                       class={requiredDockTool === 'driver' ? 'dock-btn-pulse' : ''}
-                      onClick={() => { send({ type: 'EQUIP_TOOL', toolId: equippedDriverId }); send({ type: 'TOGGLE_BAG_OPEN', open: false }); }}
+                      onClick={() => { equipDriverTool(); send({ type: 'TOGGLE_BAG_OPEN', open: false }); }}
                     >
                       5/16" Driver
                     </button>
@@ -2160,7 +2263,7 @@ export function App() {
                     )}
                     <button
                       class={requiredDockTool === 'soap' ? 'dock-btn-pulse' : ''}
-                      onClick={() => { send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' }); send({ type: 'TOGGLE_BAG_OPEN', open: false }); }}
+                      onClick={() => { equipSoapTool(); send({ type: 'TOGGLE_BAG_OPEN', open: false }); }}
                     >
                       Big Blu Soap
                     </button>
@@ -2205,19 +2308,19 @@ export function App() {
                       </button>
                       <button
                         class={`${snapshot.workspace.activeToolId?.startsWith('driver_') ? 'active' : ''} ${requiredDockTool === 'driver' ? 'dock-btn-pulse' : ''}`.trim()}
-                        onClick={() => { send({ type: 'EQUIP_TOOL', toolId: equippedDriverId }); closeBagIfOpen(); }}
+                        onClick={equipDriverTool}
                       >
                         1: Driver
                       </button>
                       <button
-                        class={`${meterActive ? 'active' : ''} ${requiredDockTool === 'meter' ? 'dock-btn-pulse' : ''}`.trim()}
+                        class={`${snapshot.workspace.activeToolId?.startsWith('meter_') || (meterDeployed && !snapshot.workspace.activeToolId) ? 'active' : ''} ${requiredDockTool === 'meter' ? 'dock-btn-pulse' : ''}`.trim()}
                         onClick={equipAndFocusMeter}
                       >
                         2: Meter
                       </button>
                       {!isPitco && (
                         <button
-                          class={`${manifoldActive ? 'active' : ''} ${requiredDockTool === 'manifold' ? 'dock-btn-pulse' : ''}`.trim()}
+                          class={`${snapshot.workspace.activeToolId?.startsWith('manifold_') || (manifoldDeployed && !snapshot.workspace.activeToolId) ? 'active' : ''} ${requiredDockTool === 'manifold' ? 'dock-btn-pulse' : ''}`.trim()}
                           onClick={equipAndFocusManifold}
                         >
                           3: Gauges
@@ -2225,7 +2328,7 @@ export function App() {
                       )}
                       <button
                         class={`${snapshot.workspace.activeToolId === 'leak_big_blu' ? 'active' : ''} ${requiredDockTool === 'soap' ? 'dock-btn-pulse' : ''}`.trim()}
-                        onClick={() => { send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' }); closeBagIfOpen(); }}
+                        onClick={equipSoapTool}
                       >
                         4: Soap
                       </button>
@@ -2319,21 +2422,26 @@ export function App() {
         </section>
       </div>
 
-      {/* NON-BLOCKING 3D TARGET MICRO-LABEL (clamped away from .tutorial-coach bounding box) */}
-      {screen === 'play' &&
-        settings.guidedHints &&
-        highlightProj.active &&
-        highlightProj.kind === 'micro' &&
-        highlightProj.onScreen &&
-        highlightProj.label &&
-        !showTablet &&
-        !showSchematic &&
-        !showSettings &&
-        !invoice &&
-        !snapshot?.pendingBlackBox &&
-        (() => {
-          const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-          const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      {/* NON-BLOCKING 3D TARGET MICRO-LABEL & HOVER TOOLTIP (de-collided so they never stack) */}
+      {screen === 'play' && (() => {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+
+        const showMicro =
+          settings.guidedHints &&
+          highlightProj.active &&
+          highlightProj.kind === 'micro' &&
+          highlightProj.onScreen &&
+          Boolean(highlightProj.label) &&
+          !showTablet &&
+          !showSchematic &&
+          !showHotCard &&
+          !showSettings &&
+          !invoice &&
+          !snapshot?.pendingBlackBox;
+
+        let microRect: { left: number; top: number; right: number; bottom: number; isAbove: boolean } | null = null;
+        if (showMicro && highlightProj.label) {
           const isAbove = highlightProj.anchorMode === 'above';
           const estW = Math.min(270, Math.max(84, highlightProj.label.length * 6.7 + 20));
           const estH = 24;
@@ -2361,28 +2469,83 @@ export function App() {
 
           left = Math.max(8, Math.min(Math.max(8, vw - estW - 8), left));
           top = Math.max(50, Math.min(Math.max(50, vh - estH - 82), top));
-          return (
-            <div
-              class={`target-micro-label ${isAbove ? 'above' : ''}`}
-              style={{ left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, transform: 'none' }}
-            >
-              {highlightProj.label}
-            </div>
-          );
-        })()}
+          microRect = { left, top, right: left + estW, bottom: top + estH, isAbove };
+        }
 
-      {/* HOVER TOOLTIP */}
-      {screen === 'play' && hoverInfo && (
-        <div class="hover-pill" style={{ left: `${hoverInfo.x}px`, top: `${Math.max(48, hoverInfo.y)}px` }}>
-          {formatGuidedHoverTooltip(
-            hoverInfo,
-            tapProbeTarget,
-            settings.guidedHints,
-            snapshot?.workspace.heldWireId,
-            hoverInfo.wireId ? snapshot?.electrical.wires[hoverInfo.wireId]?.status : undefined
-          )}
-        </div>
-      )}
+        const hoverText = hoverInfo
+          ? formatGuidedHoverTooltip(
+              hoverInfo,
+              tapProbeTarget,
+              settings.guidedHints,
+              snapshot?.workspace.heldWireId,
+              hoverInfo.wireId ? snapshot?.electrical.wires[hoverInfo.wireId]?.status : undefined
+            )
+          : '';
+        let hoverRect: { left: number; top: number; w: number; h: number } | null = null;
+        let microDimmed = false;
+
+        if (hoverInfo && hoverText) {
+          const w = Math.min(vw - 16, Math.max(96, hoverText.length * 6.5 + 22));
+          const h = 26;
+          let left = Math.max(8, Math.min(Math.max(8, vw - w - 8), hoverInfo.x + 12));
+          let top = Math.max(48, Math.min(Math.max(48, vh - h - 78), hoverInfo.y - 28));
+
+          if (microRect) {
+            const mCenterX = (microRect.left + microRect.right) / 2;
+            const mCenterY = (microRect.top + microRect.bottom) / 2;
+            const hCenterX = left + w / 2;
+            const hCenterY = top + h / 2;
+            const near =
+              Math.abs(hCenterX - mCenterX) < 160 && Math.abs(hCenterY - mCenterY) < 56;
+            const intersects =
+              left < microRect.right + 10 &&
+              left + w > microRect.left - 10 &&
+              top < microRect.bottom + 8 &&
+              top + h > microRect.top - 8;
+
+            if (intersects || near) {
+              const candidateAbove = microRect.top - h - 10;
+              const candidateBelow = microRect.bottom + 10;
+              if (candidateAbove >= 50) {
+                top = candidateAbove;
+              } else if (candidateBelow + h <= vh - 78) {
+                top = candidateBelow;
+              }
+              const stillIntersects =
+                left < microRect.right + 6 &&
+                left + w > microRect.left - 6 &&
+                top < microRect.bottom + 6 &&
+                top + h > microRect.top - 6;
+              if (stillIntersects) {
+                microDimmed = true;
+              }
+            }
+          }
+
+          hoverRect = { left: Math.round(left), top: Math.round(top), w, h };
+        }
+
+        return (
+          <>
+            {showMicro && microRect && highlightProj.label && (
+              <div
+                class={`target-micro-label ${microRect.isAbove ? 'above' : ''} ${microDimmed ? 'dimmed' : ''}`.trim()}
+                style={{ left: `${Math.round(microRect.left)}px`, top: `${Math.round(microRect.top)}px`, transform: 'none' }}
+              >
+                {highlightProj.label}
+              </div>
+            )}
+            {hoverInfo && hoverRect && (
+              <div
+                class="hover-pill"
+                style={{ left: `${hoverRect.left}px`, top: `${hoverRect.top}px` }}
+              >
+                {hoverText}
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {/* PART IN HAND HUD CHIP (Carrier AC & Pitco SG14 swappable parts) */}
       {screen === 'play' &&
@@ -2705,6 +2868,14 @@ export function App() {
           onDeletePhoto={(id) => setSessionPhotos((prev) => prev.filter((p) => p.id !== id))}
           onStagePart={(part) => {
             send({ type: 'STAGE_PART', part });
+            const partLabel = isPitcoSwapPartKey(part)
+              ? PITCO_SWAP_PART_META[part].shortName
+              : part in CARRIER_SWAP_SPECS
+                ? CARRIER_SWAP_SPECS[part as CarrierSwapPartKey].shortName
+                : part === 'fan_motor'
+                  ? 'PSC Fan Motor'
+                  : part;
+            flashToast(`Staged ${partLabel} in box — press [Esc] or [T] when ready.`);
             if (isPitcoSwapPartKey(part)) {
               focusCam(PITCO_SWAP_PART_META[part].camPreset);
             } else if (part === 'fan_motor') {
@@ -2729,8 +2900,7 @@ export function App() {
           fryer={snapshot.fryer}
           locked={Boolean(snapshot.ticket.examConstraints?.disableCheatSheet)}
           onEquipSoap={() => {
-            send({ type: 'EQUIP_TOOL', toolId: 'leak_big_blu' });
-            closeBagIfOpen();
+            equipSoapTool();
           }}
           onClose={() => setShowHotCard(false)}
         />

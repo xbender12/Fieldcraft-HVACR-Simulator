@@ -423,7 +423,7 @@ button.danger {
   font-weight: 600;
   z-index: 50;
   white-space: nowrap;
-  transform: translate(12px, -28px);
+  transform: none;
 }
 
 .bag-drawer {
@@ -3022,6 +3022,11 @@ button.danger {
   white-space: nowrap;
   box-shadow: 0 0 10px color-mix(in srgb, var(--glow-color, #00E5FF) 55%, transparent);
   backdrop-filter: blur(5px);
+  transition: opacity 0.12s ease;
+}
+
+.target-micro-label.dimmed {
+  opacity: 0.18;
 }
 
 @keyframes camRailGlowPulse {
