@@ -18,7 +18,7 @@ export const APP_VERSION = '0.11.7';
 export const PATCH_NOTES: PatchNoteRelease[] = [
   {
     version: '0.11.7',
-    date: '2026-12-27',
+    date: '2026-12-29',
     badge: 'COIL B, DRAG WIRES & GROMMETS',
     title: 'Contactor COIL B Fix, Drag-and-Drop Tuckable Wires & Rubber Grommet Routing',
     summary:
@@ -26,7 +26,7 @@ export const PATCH_NOTES: PatchNoteRelease[] = [
     highlights: [
       { tag: 'FIX', text: 'Renamed contactor right-side coil pin primary ID to COIL_B (preserving SEC_C anchor alias), enlarged coil/lug hitboxes, added resolveContactorTerminal() raycast priority so the contactor body never blocks COIL B, and audited all two-ended wires so TutorialCoach always highlights the unconnected end.' },
       { tag: 'NEW', text: 'Added interactive drag-and-drop wire snapping: hold Left-Click on any dangling wire spade to drag inside the bay (OrbitControls paused), watch valid terminals highlight green within snap range, and release to click-seat with SFX (or release anywhere else to tuck aside with gentle spring settling). Connected wires support mid-span slack nudging with flexible jiggle.' },
-      { tag: '3D', text: 'Rerouted fan motor leads (W_T1_FANC, W_CAPC_FANR, W_FAN_FANS) cleanly through the upper-left black rubber grommet and thermostat W_Y_HPS through the lower-right black rubber grommet — zero wires pierce bare sheet metal. Added grommetViolationCount to getBayWireAudit().' }
+      { tag: '3D', text: 'Rerouted fan motor leads (W_T1_FANC, W_CAPC_FANR, W_FAN_FANS) cleanly through the upper-left black rubber grommet, thermostat W_Y_HPS through the lower-right black rubber grommet, and W_HPS_LPS through the lower-left black rubber grommet — zero wires pierce bare sheet metal. Added grommetViolationCount to getBayWireAudit().' }
     ]
   },
   {

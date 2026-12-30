@@ -265,14 +265,14 @@ export function LadderSchematic({
           <text x="222" y="153" text-anchor="middle" font-size="5.8" fill="#7dd3fc">{Math.round(e.fanRpm)} RPM</text>
           <text x="206" y="151" text-anchor="middle" font-size="6" fill="#e2e8f0">C</text>
           <text x="237" y="141" text-anchor="middle" font-size="6" fill="#cbd5e1">R</text>
-          <text x="237" y="158" text-anchor="middle" font-size="6" fill="#d8b4fe">S</text>
+          <text x="237" y="158" text-anchor="middle" font-size="6" fill="#d6b49d">S</text>
         </g>
         {/* OFM R -> T2 (BK) */}
         <line x1="242" y1="140" x2="282" y2="140" stroke={traceOn && loadHot ? hotColor : offColor} stroke-width="1.6" />
         {wireTag(263, 136, 'BK', '#cbd5e1')}
-        {/* OFM S -> CAP FAN (PR) */}
-        <polyline points="242,156 318,156 318,144 332,144" fill="none" stroke={traceOn && loadHot ? '#a855f7' : offColor} stroke-width="1.6" />
-        {wireTag(299, 152, 'PR', '#d8b4fe')}
+        {/* OFM S -> CAP FAN (BR) */}
+        <polyline points="242,156 318,156 318,144 332,144" fill="none" stroke={traceOn && loadHot ? (colorblind ? '#CC79A7' : '#92400e') : offColor} stroke-width="2" />
+        {wireTag(299, 152, 'BR', '#d6b49d')}
 
         {/* Dashed DUAL-RUN CAPACITOR ENCLOSURE (45/5 µF 440V) */}
         <g style={{ cursor: 'pointer' }} onClick={() => onFocusComponent('electrical')}>
@@ -416,15 +416,20 @@ export function LadderSchematic({
         </text>
       </svg>
 
-      <div style={{ marginTop: '6px', fontSize: '10px', color: '#94a3b8', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
-        <span>Ghost Node: {e.ghostNodeVac10M.toFixed(1)}V (10MΩ) / {e.ghostNodeVacLoZ.toFixed(2)}V (LoZ)</span>
-        <button
-          style={{ fontSize: '10px', padding: '2px 6px' }}
-          onClick={() => onProbePair('GHOST_FLOAT', 'GND')}
-        >
-          Probe Ghost Trap
-        </button>
-      </div>
+      {snapshot.ticket.ticketId !== 'OB-01' &&
+        (snapshot.ticket.ticketId === 'LAB-03' ||
+          snapshot.mode === 'sandbox' ||
+          !snapshot.ticket.isOnboarding) && (
+        <div style={{ marginTop: '6px', fontSize: '10px', color: '#94a3b8', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
+          <span>Ghost Node: {e.ghostNodeVac10M.toFixed(1)}V (10MΩ) / {e.ghostNodeVacLoZ.toFixed(2)}V (LoZ)</span>
+          <button
+            style={{ fontSize: '10px', padding: '2px 6px' }}
+            onClick={() => onProbePair('GHOST_FLOAT', 'GND')}
+          >
+            Probe Ghost Trap
+          </button>
+        </div>
+      )}
     </div>
   );
 }

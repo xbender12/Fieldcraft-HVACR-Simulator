@@ -7,12 +7,14 @@ import {
   KitchenLayoutPreset,
   PitcoGasKnobState,
   RefrigerantId,
+  SandboxEnvironmentPatch,
   ScenarioEnvironmentConfig,
   Season,
   SimCommand,
   SimSnapshot,
   SwappablePartKey,
   TimeOfDay,
+  WeatherMood,
   YardLayoutPreset
 } from '@hvac/schema';
 import {
@@ -60,6 +62,13 @@ const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; label: string }> = [
   { id: 'midday', label: 'Midday' },
   { id: 'golden_hour', label: 'Golden Hour' },
   { id: 'dusk_night', label: 'Dusk/Night' }
+];
+const WEATHER_OPTIONS: Array<{ id: WeatherMood; label: string }> = [
+  { id: 'clear', label: 'Clear' },
+  { id: 'overcast', label: 'Overcast' },
+  { id: 'breezy', label: 'Breezy' },
+  { id: 'heatwave', label: 'Heatwave' },
+  { id: 'chilly', label: 'Chilly' }
 ];
 const YARD_LAYOUT_OPTIONS: Array<{ id: YardLayoutPreset; label: string }> = [
   { id: 'open_patio', label: 'Open Patio' },
@@ -201,7 +210,7 @@ export function ServiceTabletModal({
         ? optimisticEnv
         : baseEnv;
 
-  const updateSandboxEnv = (patch: Partial<ScenarioEnvironmentConfig>) => {
+  const updateSandboxEnv = (patch: SandboxEnvironmentPatch) => {
     const prior =
       pendingEnvRef.current && performance.now() < pendingEnvRef.current.dirtyUntilMs
         ? pendingEnvRef.current.env
@@ -217,8 +226,237 @@ export function ServiceTabletModal({
       dirtyUntilMs: performance.now() + 650
     };
     setOptimisticEnv(nextEnv);
-    onSend({ type: 'SET_ENVIRONMENT', environment: nextEnv });
+    onSend({ type: 'SET_SANDBOX_ENVIRONMENT', patch });
   };
+
+  const renderSandboxEnvBar = (compact = false) => {
+    if (snapshot.mode !== 'sandbox') return null;
+    if (compact) {
+      return (
+        <div class="sandbox-env-strip" role="region" aria-label="Sandbox Environment Quick Bar">
+          <span class="sandbox-strip-tag">SANDBOX ENV</span>
+          <select
+            class="sandbox-strip-select"
+            aria-label="Season"
+            value={currentEnv.season}
+            onChange={(ev) => updateSandboxEnv({ season: (ev.target as HTMLSelectElement).value as Season })}
+          >
+            {SEASON_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>{opt.label}</option>
+            ))}
+          </select>
+          <select
+            class="sandbox-strip-select"
+            aria-label="Time of Day"
+            value={currentEnv.timeOfDay}
+            onChange={(ev) => updateSandboxEnv({ timeOfDay: (ev.target as HTMLSelectElement).value as TimeOfDay })}
+          >
+            {TIME_OF_DAY_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>{opt.label}</option>
+            ))}
+          </select>
+          <select
+            class="sandbox-strip-select"
+            aria-label="Weather"
+            value={currentEnv.weather}
+            onChange={(ev) => updateSandboxEnv({ weather: (ev.target as HTMLSelectElement).value as WeatherMood })}
+          >
+            {WEATHER_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>{opt.label}</option>
+            ))}
+          </select>
+          <select
+            class="sandbox-strip-select"
+            aria-label="Layout Preset"
+            value={currentEnv.layoutPreset}
+            onChange={(ev) =>
+              updateSandboxEnv({ layoutPreset: (ev.target as HTMLSelectElement).value as EnvironmentLayoutPreset })
+            }
+          >
+            {isPitco ? (
+              <>
+                <optgroup label="Kitchen Layouts">
+                  {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Yard Layouts (Outdoor AC only)" disabled>
+                  {YARD_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} disabled>{opt.label} (Outdoor AC only)</option>
+                  ))}
+                </optgroup>
+              </>
+            ) : (
+              <>
+                <optgroup label="Yard Layouts">
+                  {YARD_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Kitchen Layouts (Pitco SG14 only)" disabled>
+                  {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} disabled>{opt.label} (Pitco only)</option>
+                  ))}
+                </optgroup>
+              </>
+            )}
+          </select>
+        </div>
+      );
+    }
+
+    return (
+      <div class="sandbox-env-controls" data-testid="sandbox-env-bar">
+        <div class="sandbox-env-head">
+          <span>Sandbox Environment &amp; Atmosphere</span>
+          <span class="chip amber">{isPitco ? 'Commercial Kitchen' : 'Outdoor Residential Yard'}</span>
+        </div>
+
+        <div class="sandbox-env-row">
+          <label class="sandbox-env-label" htmlFor="sandbox-seed-input">Seed</label>
+          <input
+            id="sandbox-seed-input"
+            type="text"
+            class="sandbox-seed-input"
+            value={currentEnv.seed}
+            onInput={(ev) => updateSandboxEnv({ seed: (ev.target as HTMLInputElement).value })}
+          />
+          <button
+            type="button"
+            class="primary"
+            style={{ fontSize: '10.5px', padding: '4px 8px' }}
+            onClick={() => {
+              const rerolled = `SBX-${Math.floor(Math.random() * 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
+              updateSandboxEnv({ seed: rerolled });
+            }}
+          >
+            Reroll Seed
+          </button>
+        </div>
+
+        <div class="sandbox-env-row">
+          <span class="sandbox-env-label">Season</span>
+          <div class="env-pill-group">
+            {SEASON_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                class={`env-pill-btn ${currentEnv.season === opt.id ? 'active' : ''}`}
+                onClick={() => updateSandboxEnv({ season: opt.id })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="sandbox-env-row">
+          <span class="sandbox-env-label">Time of Day</span>
+          <div class="env-pill-group">
+            {TIME_OF_DAY_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                class={`env-pill-btn ${currentEnv.timeOfDay === opt.id ? 'active' : ''}`}
+                onClick={() => updateSandboxEnv({ timeOfDay: opt.id })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="sandbox-env-row">
+          <span class="sandbox-env-label">Weather</span>
+          <div class="env-pill-group">
+            {WEATHER_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                class={`env-pill-btn ${currentEnv.weather === opt.id ? 'active' : ''}`}
+                onClick={() => updateSandboxEnv({ weather: opt.id })}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="sandbox-env-row">
+          <label class="sandbox-env-label" htmlFor="sandbox-layout-select">Layout Preset</label>
+          <select
+            id="sandbox-layout-select"
+            class="sandbox-layout-select"
+            value={currentEnv.layoutPreset}
+            onChange={(ev) =>
+              updateSandboxEnv({
+                layoutPreset: (ev.target as HTMLSelectElement).value as EnvironmentLayoutPreset
+              })
+            }
+          >
+            {isPitco ? (
+              <>
+                <optgroup label="Kitchen Layouts">
+                  {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Yard Layouts (Outdoor AC only — disabled)" disabled>
+                  {YARD_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} disabled>
+                      {opt.label} (Outdoor AC only)
+                    </option>
+                  ))}
+                </optgroup>
+              </>
+            ) : (
+              <>
+                <optgroup label="Yard Layouts">
+                  {YARD_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Kitchen Layouts (Pitco SG14 only — disabled)" disabled>
+                  {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} disabled>
+                      {opt.label} (Pitco SG14 only)
+                    </option>
+                  ))}
+                </optgroup>
+              </>
+            )}
+          </select>
+          {isPitco && (
+            <span class="sandbox-env-note">Yard layouts disabled indoors</span>
+          )}
+        </div>
+
+        <div class="sandbox-env-row">
+          <span class="sandbox-env-label">Ambient Temp</span>
+          <input
+            type="range"
+            min={isPitco ? 74 : 50}
+            max={isPitco ? 104 : 112}
+            value={Math.round(currentEnv.ambientTempF)}
+            onInput={(ev) => {
+              const val = Number((ev.target as HTMLInputElement).value);
+              updateSandboxEnv({ ambientTempF: val });
+              if (!isPitco) onSend({ type: 'SET_AMBIENT', ambientTempF: val });
+            }}
+            style={{ flex: 1, minWidth: '110px' }}
+          />
+          <span class="sandbox-temp-readout">{Math.round(currentEnv.ambientTempF)}°F</span>
+        </div>
+      </div>
+    );
+  };
+
+  const signOffGate = snapshot.signOffGate;
+  const signOffPassedCount = signOffGate.items.filter((i) => i.passed).length;
 
   return (
     <div class={`modal-backdrop tablet-backdrop ${hasGuidedCoach ? 'with-coach' : ''}`.trim()} onClick={onClose}>
@@ -300,6 +538,9 @@ export function ServiceTabletModal({
             Shop & Quiz{isTabTarget('shop') && clickHereBadge}
           </button>
         </div>
+
+        {/* Always-Visible Compact Sandbox Environment Strip on non-dispatch tabs */}
+        {snapshot.mode === 'sandbox' && tab !== 'dispatch' && renderSandboxEnvBar(true)}
 
         {/* Scrollable Screen Body */}
         <div class="modal-body tablet-body" ref={bodyRef}>
@@ -451,21 +692,49 @@ export function ServiceTabletModal({
                 </div>
               )}
 
-              <div class="card">
+              <div class="card signoff-gate-card">
+                <div class="row-between" style={{ marginBottom: '6px' }}>
+                  <h4 style={{ margin: 0 }}>Sign-Off Readiness Checklist</h4>
+                  <span class={`chip ${signOffGate.canSignOff ? 'green' : 'amber'}`}>
+                    {signOffGate.canSignOff
+                      ? 'Ready to Sign Off'
+                      : `${signOffPassedCount}/${signOffGate.items.length} Complete`}
+                  </span>
+                </div>
+                {signOffGate.items.length > 0 && (
+                  <div class="signoff-checklist" data-testid="signoff-checklist">
+                    {signOffGate.items.map((item) => (
+                      <div key={item.id} class={`signoff-check-item ${item.passed ? 'passed' : 'pending'}`}>
+                        <span class="signoff-check-icon" aria-hidden="true">{item.passed ? '✓' : '○'}</span>
+                        <span>{item.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <button
-                  class={`success ${isActionTarget('sign_off') ? 'tablet-tut-target' : ''}`.trim()}
-                  data-tut-target={isActionTarget('sign_off') ? 'true' : undefined}
-                  style={{ width: '100%', padding: '10px', fontSize: '13px' }}
+                  class={`success ${isActionTarget('sign_off') && signOffGate.canSignOff ? 'tablet-tut-target' : ''}`.trim()}
+                  data-tut-target={isActionTarget('sign_off') && signOffGate.canSignOff ? 'true' : undefined}
+                  data-testid="signoff-submit-btn"
+                  disabled={!signOffGate.canSignOff}
+                  title={
+                    signOffGate.canSignOff
+                      ? 'Complete and sign off this work order'
+                      : 'Complete remaining checklist items before signing off'
+                  }
+                  style={{ width: '100%', padding: '10px', fontSize: '13px', marginTop: '8px' }}
                   onClick={() => {
+                    if (!signOffGate.canSignOff) return;
                     onSend({ type: 'SUBMIT_DIAGNOSIS', difficulty });
                     onClose();
                   }}
                 >
                   Complete & Sign Off Work Order
-                  {isActionTarget('sign_off') && clickHereBadge}
+                  {isActionTarget('sign_off') && signOffGate.canSignOff && clickHereBadge}
                 </button>
                 <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '6px', textAlign: 'center' }}>
-                  Screws installed: {4 - snapshot.workspace.elecScrewsRemoved.length}/4 • Active faults: {snapshot.activeFaultIds.length}
+                  {isPitco
+                    ? `Door: ${f?.doorOpen ? 'Open' : 'Closed'} • Gas: ${f?.gasSupplyOpen ? 'ON' : 'OFF'} • Active faults: ${snapshot.activeFaultIds.length}`
+                    : `Screws installed: ${4 - snapshot.workspace.elecScrewsRemoved.length}/4 • Active faults: ${snapshot.activeFaultIds.length}`}
                 </div>
               </div>
             </>
@@ -1018,6 +1287,12 @@ export function ServiceTabletModal({
 
           {tab === 'dispatch' && (
             <>
+              {snapshot.mode === 'sandbox' && (
+                <div class="card" style={{ borderColor: 'rgba(251, 191, 36, 0.55)' }}>
+                  {renderSandboxEnvBar(false)}
+                </div>
+              )}
+
               <div class="card" style={{ borderColor: '#f59e0b' }}>
                 <div class="row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
@@ -1076,7 +1351,11 @@ export function ServiceTabletModal({
                         return (
                           <div class="track-ticket-row" key={tk.ticketId}>
                             <div style={{ flex: 1, minWidth: '180px' }}>
-                              <div class="track-ticket-title">{done ? '✅ ' : '○ '}{tk.title}</div>
+                              <div class="track-ticket-title">
+                                {done ? '✅ ' : '○ '}
+                                <span class="ticket-id-badge cold">{tk.ticketId}</span>
+                                {' '}{tk.title}
+                              </div>
                               <div class="track-ticket-desc">{tk.customerComplaint}</div>
                             </div>
                             <button
@@ -1101,7 +1380,11 @@ export function ServiceTabletModal({
                           return (
                             <div key={lab.ticketId} class="track-ticket-row lab">
                               <div style={{ flex: 1, minWidth: '180px' }}>
-                                <div class="track-ticket-title">{done ? '✅ ' : '🧪 '}{lab.title}</div>
+                                <div class="track-ticket-title">
+                                  {done ? '✅ ' : '🧪 '}
+                                  <span class="ticket-id-badge lab">{lab.ticketId}</span>
+                                  {' '}{lab.title}
+                                </div>
                                 <div class="track-ticket-desc">{lab.customerComplaint}</div>
                               </div>
                               <button
@@ -1131,7 +1414,11 @@ export function ServiceTabletModal({
                         return (
                           <div class="track-ticket-row hot" key={tk.ticketId}>
                             <div style={{ flex: 1, minWidth: '180px' }}>
-                              <div class="track-ticket-title">{done ? '✅ ' : '🔥 '}{tk.title}</div>
+                              <div class="track-ticket-title">
+                                {done ? '✅ ' : '🔥 '}
+                                <span class="ticket-id-badge hot">{tk.ticketId}</span>
+                                {' '}{tk.title}
+                              </div>
                               <div class="track-ticket-desc">{tk.customerComplaint}</div>
                             </div>
                             <button
@@ -1200,7 +1487,10 @@ export function ServiceTabletModal({
                   {PITCO_DISPATCH_TICKETS.map((tk) => (
                     <div key={tk.ticketId} class="row-between" style={{ gap: '8px', flexWrap: 'wrap', padding: '6px 8px', background: 'rgba(15,23,42,0.75)', borderRadius: '6px', border: '1px solid #334155' }}>
                       <div style={{ flex: 1, minWidth: '180px' }}>
-                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#fed7aa' }}>{tk.title}</div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#fed7aa' }}>
+                          <span class="ticket-id-badge hot">{tk.ticketId}</span>
+                          {' '}{tk.title}
+                        </div>
                         <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>{tk.customerComplaint}</div>
                       </div>
                       <button
@@ -1260,106 +1550,6 @@ export function ServiceTabletModal({
                     </button>
                   </div>
                 </div>
-                {snapshot.mode === 'sandbox' && (
-                  <div class="sandbox-env-controls">
-                    <div class="sandbox-env-head">
-                      <span>Environment &amp; Atmosphere Controls</span>
-                      <span class="chip amber">{isPitco ? 'Commercial Kitchen' : 'Outdoor Residential Yard'}</span>
-                    </div>
-
-                    <div class="sandbox-env-row">
-                      <label class="sandbox-env-label" htmlFor="sandbox-seed-input">Seed</label>
-                      <input
-                        id="sandbox-seed-input"
-                        type="text"
-                        class="sandbox-seed-input"
-                        value={currentEnv.seed}
-                        onInput={(ev) => updateSandboxEnv({ seed: (ev.target as HTMLInputElement).value })}
-                      />
-                      <button
-                        type="button"
-                        class="primary"
-                        style={{ fontSize: '10.5px', padding: '4px 8px' }}
-                        onClick={() => {
-                          const rerolled = `SBX-${Math.floor(Math.random() * 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
-                          updateSandboxEnv({ seed: rerolled });
-                        }}
-                      >
-                        Reroll Seed
-                      </button>
-                    </div>
-
-                    <div class="sandbox-env-row">
-                      <span class="sandbox-env-label">Season</span>
-                      <div class="env-pill-group">
-                        {SEASON_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            class={`env-pill-btn ${currentEnv.season === opt.id ? 'active' : ''}`}
-                            onClick={() => updateSandboxEnv({ season: opt.id })}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div class="sandbox-env-row">
-                      <span class="sandbox-env-label">Time of Day</span>
-                      <div class="env-pill-group">
-                        {TIME_OF_DAY_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            class={`env-pill-btn ${currentEnv.timeOfDay === opt.id ? 'active' : ''}`}
-                            onClick={() => updateSandboxEnv({ timeOfDay: opt.id })}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div class="sandbox-env-row">
-                      <label class="sandbox-env-label" htmlFor="sandbox-layout-select">Layout</label>
-                      <select
-                        id="sandbox-layout-select"
-                        class="sandbox-layout-select"
-                        value={currentEnv.layoutPreset}
-                        onChange={(ev) =>
-                          updateSandboxEnv({
-                            layoutPreset: (ev.target as HTMLSelectElement).value as EnvironmentLayoutPreset
-                          })
-                        }
-                      >
-                        {(isPitco ? KITCHEN_LAYOUT_OPTIONS : YARD_LAYOUT_OPTIONS).map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div class="sandbox-env-row">
-                      <span class="sandbox-env-label">Ambient Temp</span>
-                      <input
-                        type="range"
-                        min={isPitco ? 74 : 50}
-                        max={isPitco ? 104 : 112}
-                        value={Math.round(currentEnv.ambientTempF)}
-                        onInput={(ev) => {
-                          const val = Number((ev.target as HTMLInputElement).value);
-                          updateSandboxEnv({ ambientTempF: val });
-                          if (!isPitco) onSend({ type: 'SET_AMBIENT', ambientTempF: val });
-                        }}
-                        style={{ flex: 1, minWidth: '110px' }}
-                      />
-                      <span class="sandbox-temp-readout">{Math.round(currentEnv.ambientTempF)}°F</span>
-                    </div>
-                  </div>
-                )}
-
                 {!isPitco && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '8px', fontSize: '11px' }}>
                     <label>
