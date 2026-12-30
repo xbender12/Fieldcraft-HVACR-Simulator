@@ -6,11 +6,12 @@ import {
   getApplianceKind,
   KitchenLayoutPreset,
   ScenarioEnvironmentConfig,
-  SimSnapshot
+  SimSnapshot,
+  SwappablePartKey
 } from '@hvac/schema';
 import { getAppliancePlugin } from '@hvac/catalog';
 import { CarrierSplitAcRig } from './appliances/carrierSplitAc.js';
-import type { CarrierSwapPartKey } from './appliances/carrierPartSwapController.js';
+import type { SwapColliderOptions } from './appliances/partSwapController.js';
 import { PitcoSg14Rig } from './appliances/pitcoSg14.js';
 import {
   createCarrierRenderAdapter,
@@ -103,9 +104,9 @@ export interface SceneCallbacks {
   onFootstep?: (surface: 'grass' | 'concrete', crouched: boolean) => void;
   onOpenVanParts?: () => void;
   onHighlightProjection?: (state: HighlightProjectionState) => void;
-  onPartSwapInstall?: (part: CarrierSwapPartKey) => void;
-  onPartSwapSelectChange?: (part: CarrierSwapPartKey | null) => void;
-  onPartSwapCue?: (cue: 'snap' | 'drop' | 'blocked', part: CarrierSwapPartKey) => void;
+  onPartSwapInstall?: (part: SwappablePartKey) => void;
+  onPartSwapSelectChange?: (part: SwappablePartKey | null) => void;
+  onPartSwapCue?: (cue: 'snap' | 'drop' | 'blocked', part: SwappablePartKey) => void;
   onWireDropLand?: (wireId: string, targetNodeId: string) => void;
 }
 
@@ -255,7 +256,7 @@ export class SceneManager {
   private visualOptions = { xray: false, flir: false, colorblind: false };
   private stepSimHook?: (dtMs: number) => void;
 
-  private pendingPartDrag: { part: CarrierSwapPartKey; startX: number; startY: number; active: boolean } | null = null;
+  private pendingPartDrag: { part: SwappablePartKey; startX: number; startY: number; active: boolean } | null = null;
   private pendingWireDrag: {
     wireId: string;
     isDetached: boolean;
@@ -458,6 +459,9 @@ export class SceneManager {
 
   private setActiveApplianceKind(kind: ApplianceKind): void {
     if (kind === this.activeApplianceKind) return;
+    this.cancelPartDrag();
+    this.cancelWireDrag();
+    this.callbacks.onPartSwapSelectChange?.(null);
     this.activeApplianceKind = kind;
     if (kind === 'pitco_sg14') {
       this.ensureKitchenReady();
@@ -637,12 +641,49 @@ export class SceneManager {
     this.cancelPartDrag();
   };
 
-  private getCarrierColliderOpts() {
+  private getActiveSwapController():
+    | {
+        hasPart: (p: string) => boolean;
+        beginDrag: (p: never, cam: THREE.Camera) => void;
+        updateDrag: (rc: THREE.Raycaster, opts: SwapColliderOptions) => unknown;
+        endDrag: (
+          opts: SwapColliderOptions,
+          onDone: (p: SwappablePartKey) => void,
+          onCue?: (cue: 'snap' | 'drop' | 'blocked', p: SwappablePartKey) => void
+        ) => void;
+        cancelDrag: () => void;
+        triggerClickSnap: (
+          p: never,
+          onDone: (p: SwappablePartKey) => void,
+          onCue?: (cue: 'snap' | 'drop' | 'blocked', p: SwappablePartKey) => void
+        ) => boolean;
+        getSelectedPart: () => SwappablePartKey | null;
+        setSelectedPart: (p: never) => void;
+        getDebugState: () => unknown;
+      }
+    | null {
+    if (this.activeApplianceKind === 'pitco_sg14') {
+      return (this.pitcoRig?.partSwapController ?? null) as ReturnType<SceneManager['getActiveSwapController']>;
+    }
+    return (this.rig?.partSwapController ?? null) as ReturnType<SceneManager['getActiveSwapController']>;
+  }
+
+  private getActiveSwapColliderOpts(): SwapColliderOptions {
+    if (this.activeApplianceKind === 'pitco_sg14') {
+      return {
+        bayOpen: Boolean(this.latestSnapshot?.fryer?.doorOpen),
+        bagPlaced: Boolean(this.latestSnapshot?.workspace.bagPlaced)
+      };
+    }
     return {
-      elecPanelRemoved: Boolean(this.latestSnapshot?.workspace.elecPanelRemoved),
+      bayOpen: Boolean(this.latestSnapshot?.workspace.elecPanelRemoved),
       bagPlaced: Boolean(this.latestSnapshot?.workspace.bagPlaced),
       disconnectDoorOpen: Boolean(this.latestSnapshot?.workspace.disconnectDoorOpen)
     };
+  }
+
+  private getActiveWireRig() {
+    return this.activeApplianceKind === 'pitco_sg14' ? this.pitcoRig : this.rig;
   }
 
   private cancelPartDrag(): void {
@@ -650,7 +691,7 @@ export class SceneManager {
     const wasActive = this.pendingPartDrag.active;
     this.pendingPartDrag = null;
     if (wasActive) {
-      this.rig?.partSwapController.cancelDrag();
+      this.getActiveSwapController()?.cancelDrag();
     }
     this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
     if (this.sceneMode === 'play' && this.controlMode === 'work') {
@@ -658,10 +699,11 @@ export class SceneManager {
     }
   }
 
-  public triggerClickSnapPart(part: CarrierSwapPartKey): boolean {
-    if (!this.rig || this.activeApplianceKind !== 'carrier_24sca536') return false;
-    const ok = this.rig.partSwapController.triggerClickSnap(
-      part,
+  public triggerClickSnapPart(part: SwappablePartKey): boolean {
+    const ctrl = this.getActiveSwapController();
+    if (!ctrl || !ctrl.hasPart(part)) return false;
+    const ok = ctrl.triggerClickSnap(
+      part as never,
       (p) => this.callbacks.onPartSwapInstall?.(p),
       (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
     );
@@ -677,9 +719,15 @@ export class SceneManager {
     this.controls.enabled = true;
     this.currentAim = null;
     this.lastAimKey = '';
-    this.activeWorkZone = 'electrical';
-    this.camPosGoal.set(0.06, 0.62, 1.88);
-    this.camTargetGoal.set(0.04, 0.23, 0.42);
+    if (this.activeApplianceKind === 'pitco_sg14') {
+      this.activeWorkZone = 'control_bay';
+      this.camPosGoal.set(-0.08, 0.72, 1.38);
+      this.camTargetGoal.set(-0.10, 0.28, 0.14);
+    } else {
+      this.activeWorkZone = 'electrical';
+      this.camPosGoal.set(0.06, 0.62, 1.88);
+      this.camTargetGoal.set(0.04, 0.23, 0.42);
+    }
     this.transitioningCam = true;
     this.renderer.domElement.style.cursor = 'grab';
     this.emitControlState();
@@ -787,6 +835,7 @@ export class SceneManager {
     this.beacon?.setCustomStyle(this.highlightColorHex, this.highlightBrightness);
     this.partOverlay?.setStyle(this.highlightColorHex, this.highlightBrightness);
     this.rig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.pitcoRig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
     this.meterActor?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
     this.bagActor?.setHighlightTarget(
       this.highlightSpec.targetId,
@@ -801,7 +850,9 @@ export class SceneManager {
     this.beaconTargetKey = spec.kind === 'macro' ? targetId : null;
 
     this.rig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
-    this.rig?.setHighlightTarget(spec.kind === 'micro' ? targetId : null);
+    this.rig?.setHighlightTarget(spec.kind === 'micro' && this.activeApplianceKind !== 'pitco_sg14' ? targetId : null);
+    this.pitcoRig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.pitcoRig?.setHighlightTarget(spec.kind === 'micro' && this.activeApplianceKind === 'pitco_sg14' ? targetId : null);
     this.meterActor?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
     this.meterActor?.setDirectHighlight(spec.kind === 'micro' && targetId === 'meter_dial');
     this.bagActor?.setHighlightTarget(
@@ -1058,11 +1109,13 @@ export class SceneManager {
     }
 
     if (kind === 'staged_new_part' || kind === 'old_removed_part') {
-      return ws.bagPlaced;
+      return this.activeApplianceKind === 'pitco_sg14' ? true : ws.bagPlaced;
     }
 
     if (kind === 'part_ghost_socket') {
-      return ws.elecPanelRemoved;
+      return this.activeApplianceKind === 'pitco_sg14'
+        ? Boolean(snap.fryer?.doorOpen)
+        : ws.elecPanelRemoved;
     }
 
     if (this.activeApplianceKind === 'pitco_sg14' && snap.fryer) {
@@ -1073,6 +1126,7 @@ export class SceneManager {
           kind === 'tstat_dial' ||
           kind === 'hi_limit_reset' ||
           kind === 'drain_handle' ||
+          kind === 'gas_valve_union' ||
           kind === 'wire' ||
           kind === 'terminal' ||
           (kind === 'part' && String(data.partId ?? '') === 'GAS_VALVE')
@@ -1419,65 +1473,71 @@ export class SceneManager {
       return;
     }
 
-    if (this.pendingWireDrag && this.rig) {
-      const wd = this.pendingWireDrag;
-      const moveDist = Math.hypot(ev.clientX - wd.startX, ev.clientY - wd.startY);
-      if (!wd.active && moveDist > 5) {
-        wd.active = true;
-        this.controls.enabled = false;
-        this.transitioningCam = false;
-        this.renderer.domElement.style.cursor = 'grabbing';
-        if (wd.isDetached) this.rig.beginWireDrag(wd.wireId, wd.lastPlanePos);
-      }
-      if (wd.active) {
-        this.updatePointer(ev);
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-        if (this.raycaster.ray.intersectPlane(this.wireDragPlane, this._wireDragPt)) {
-          const res = this.rig.updateWireDrag(wd.wireId, this._wireDragPt, wd.lastPlanePos, this.latestSnapshot);
-          wd.lastPlanePos.copy(this._wireDragPt);
-          wd.snapNodeId = res.snapNodeId;
-          if (res.snapNodeId && res.snapLabel) {
-            this.callbacks.onHoverObject({
-              label: `Drop to connect → ${res.snapLabel}`,
-              kind: 'wire_snap',
-              nodeId: res.snapNodeId,
-              x: ev.clientX,
-              y: ev.clientY
-            });
-          } else {
-            this.callbacks.onHoverObject({
-              label: wd.isDetached ? 'Release to tuck wire inside bay (or drop on glowing lug)' : 'Nudge wire slack aside',
-              kind: 'wire',
-              wireId: wd.wireId,
-              x: ev.clientX,
-              y: ev.clientY
-            });
+    if (this.pendingWireDrag) {
+      const wireRig = this.getActiveWireRig();
+      if (wireRig) {
+        const wd = this.pendingWireDrag;
+        const moveDist = Math.hypot(ev.clientX - wd.startX, ev.clientY - wd.startY);
+        if (!wd.active && moveDist > 5) {
+          wd.active = true;
+          this.controls.enabled = false;
+          this.transitioningCam = false;
+          this.renderer.domElement.style.cursor = 'grabbing';
+          if (wd.isDetached) wireRig.beginWireDrag(wd.wireId, wd.lastPlanePos);
+        }
+        if (wd.active) {
+          this.updatePointer(ev);
+          this.raycaster.setFromCamera(this.pointer, this.camera);
+          if (this.raycaster.ray.intersectPlane(this.wireDragPlane, this._wireDragPt)) {
+            const res = wireRig.updateWireDrag(wd.wireId, this._wireDragPt, wd.lastPlanePos, this.latestSnapshot);
+            wd.lastPlanePos.copy(this._wireDragPt);
+            wd.snapNodeId = res.snapNodeId;
+            if (res.snapNodeId && res.snapLabel) {
+              this.callbacks.onHoverObject({
+                label: `Drop to connect → ${res.snapLabel}`,
+                kind: 'wire_snap',
+                nodeId: res.snapNodeId,
+                x: ev.clientX,
+                y: ev.clientY
+              });
+            } else {
+              this.callbacks.onHoverObject({
+                label: wd.isDetached ? 'Release to tuck wire inside bay (or drop on glowing lug)' : 'Nudge wire slack aside',
+                kind: 'wire',
+                wireId: wd.wireId,
+                x: ev.clientX,
+                y: ev.clientY
+              });
+            }
           }
+          return;
         }
         return;
       }
-      return;
     }
 
-    if (this.pendingPartDrag && this.rig) {
-      const moveDist = Math.hypot(
-        ev.clientX - this.pendingPartDrag.startX,
-        ev.clientY - this.pendingPartDrag.startY
-      );
-      if (!this.pendingPartDrag.active && moveDist > 5) {
-        this.pendingPartDrag.active = true;
-        this.rig.partSwapController.beginDrag(this.pendingPartDrag.part, this.camera);
-        this.callbacks.onPartSwapSelectChange?.(null);
-        this.callbacks.onHoverObject(null);
-        this.renderer.domElement.style.cursor = 'grabbing';
-      }
-      if (this.pendingPartDrag.active) {
-        this.updatePointer(ev);
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-        this.rig.partSwapController.updateDrag(this.raycaster, this.getCarrierColliderOpts());
+    if (this.pendingPartDrag) {
+      const swapCtrl = this.getActiveSwapController();
+      if (swapCtrl) {
+        const moveDist = Math.hypot(
+          ev.clientX - this.pendingPartDrag.startX,
+          ev.clientY - this.pendingPartDrag.startY
+        );
+        if (!this.pendingPartDrag.active && moveDist > 5) {
+          this.pendingPartDrag.active = true;
+          swapCtrl.beginDrag(this.pendingPartDrag.part as never, this.camera);
+          this.callbacks.onPartSwapSelectChange?.(null);
+          this.callbacks.onHoverObject(null);
+          this.renderer.domElement.style.cursor = 'grabbing';
+        }
+        if (this.pendingPartDrag.active) {
+          this.updatePointer(ev);
+          this.raycaster.setFromCamera(this.pointer, this.camera);
+          swapCtrl.updateDrag(this.raycaster, this.getActiveSwapColliderOpts());
+          return;
+        }
         return;
       }
-      return;
     }
 
     this.updatePointer(ev);
@@ -1540,12 +1600,19 @@ export class SceneManager {
         return;
       }
       if (ev.button === 0) {
-        if (this.activeApplianceKind === 'carrier_24sca536' && this.rig && this.movementInputEnabled) {
+        const swapCtrl = this.getActiveSwapController();
+        const wireRig = this.getActiveWireRig();
+        if (this.movementInputEnabled && (swapCtrl || wireRig)) {
           this.updatePointer(ev);
           const downHit = this.getHit();
-          if (downHit?.data.kind === 'staged_new_part' && typeof downHit.data.part === 'string') {
+          if (
+            swapCtrl &&
+            downHit?.data.kind === 'staged_new_part' &&
+            typeof downHit.data.part === 'string' &&
+            swapCtrl.hasPart(downHit.data.part)
+          ) {
             this.pendingPartDrag = {
-              part: downHit.data.part as CarrierSwapPartKey,
+              part: downHit.data.part as SwappablePartKey,
               startX: ev.clientX,
               startY: ev.clientY,
               active: false
@@ -1555,20 +1622,26 @@ export class SceneManager {
             this.hasPreClickSnapshot = false;
             return;
           }
-          const bayOpen = Boolean(this.latestSnapshot?.workspace.elecPanelRemoved);
+          const isPitco = this.activeApplianceKind === 'pitco_sg14';
+          const bayOpen = isPitco
+            ? Boolean(this.latestSnapshot?.fryer?.doorOpen)
+            : Boolean(this.latestSnapshot?.workspace.elecPanelRemoved);
           const meterHeld = Boolean(this.latestSnapshot?.workspace.activeToolId?.startsWith('meter_'));
           if (
+            wireRig &&
             bayOpen &&
             !meterHeld &&
             (downHit?.data.kind === 'wire' || downHit?.data.kind === 'wire_batch') &&
             typeof downHit.data.wireId === 'string'
           ) {
+            const planeZ = isPitco && this.pitcoRig ? this.pitcoRig.getWireDragPlaneZ() : 0.352;
+            this.wireDragPlane.setComponents(0, 0, 1, -planeZ);
             this.raycaster.setFromCamera(this.pointer, this.camera);
             if (this.raycaster.ray.intersectPlane(this.wireDragPlane, this._wireDragPt)) {
               const wid = downHit.data.wireId;
               this.pendingWireDrag = {
                 wireId: wid,
-                isDetached: this.rig.isWireDetached(wid),
+                isDetached: wireRig.isWireDetached(wid),
                 startX: ev.clientX,
                 startY: ev.clientY,
                 active: false,
@@ -1594,8 +1667,8 @@ export class SceneManager {
     if (!this.pendingWireDrag) return;
     const wd = this.pendingWireDrag;
     this.pendingWireDrag = null;
-    if (wd.active && this.rig) {
-      this.rig.endWireDrag(wd.wireId, false);
+    if (wd.active) {
+      this.getActiveWireRig()?.endWireDrag(wd.wireId, false);
     }
     this.partOverlay?.setStyle(this.highlightColorHex, this.highlightBrightness);
     this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
@@ -1613,7 +1686,8 @@ export class SceneManager {
   private handlePointerUp = (ev: PointerEvent): void => {
     if (this.uiOverlayInteracting) return;
     this.isDraggingLook = false;
-    if (this.pendingWireDrag && this.rig) {
+    if (this.pendingWireDrag) {
+      const wireRig = this.getActiveWireRig();
       const wd = this.pendingWireDrag;
       this.pendingWireDrag = null;
       this.partOverlay?.setStyle(this.highlightColorHex, this.highlightBrightness);
@@ -1621,7 +1695,7 @@ export class SceneManager {
       this.renderer.domElement.style.cursor = 'grab';
       if (wd.active) {
         const snapped = Boolean(wd.isDetached && wd.snapNodeId);
-        this.rig.endWireDrag(wd.wireId, snapped);
+        wireRig?.endWireDrag(wd.wireId, snapped);
         if (snapped && wd.snapNodeId) {
           this.callbacks.onWireDropLand?.(wd.wireId, wd.snapNodeId);
         }
@@ -1629,29 +1703,31 @@ export class SceneManager {
         this.hasPreClickSnapshot = false;
         return;
       }
-      // Short click (<= 5 px): dispatch original click action cleanly
       this.callbacks.onHoverObject(null);
       this.hasPreClickSnapshot = false;
       this.callbacks.onClickObject(wd.downHitData, ev.shiftKey, ev.button);
       return;
     }
 
-    if (this.pendingPartDrag && this.rig) {
+    if (this.pendingPartDrag) {
+      const swapCtrl = this.getActiveSwapController();
       const drag = this.pendingPartDrag;
       this.pendingPartDrag = null;
       this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
       this.renderer.domElement.style.cursor = 'grab';
-      if (drag.active) {
-        this.rig.partSwapController.endDrag(
-          this.getCarrierColliderOpts(),
-          (p) => this.callbacks.onPartSwapInstall?.(p),
-          (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
-        );
-      } else {
-        const curSel = this.rig.partSwapController.getSelectedPart();
-        const nextSel = curSel === drag.part ? null : drag.part;
-        this.rig.partSwapController.setSelectedPart(nextSel);
-        this.callbacks.onPartSwapSelectChange?.(nextSel);
+      if (swapCtrl) {
+        if (drag.active) {
+          swapCtrl.endDrag(
+            this.getActiveSwapColliderOpts(),
+            (p) => this.callbacks.onPartSwapInstall?.(p),
+            (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
+          );
+        } else {
+          const curSel = swapCtrl.getSelectedPart();
+          const nextSel = curSel === drag.part ? null : drag.part;
+          swapCtrl.setSelectedPart(nextSel as never);
+          this.callbacks.onPartSwapSelectChange?.(nextSel);
+        }
       }
       this.hasPreClickSnapshot = false;
       return;
@@ -1770,12 +1846,13 @@ export class SceneManager {
 
   private handleGlobalPointerRelease = (ev: PointerEvent): void => {
     if (this.pendingPartDrag && (ev.button === 0 || ev.type === 'pointercancel')) {
-      if (this.pendingPartDrag.active && ev.type === 'pointerup' && this.rig) {
+      const swapCtrl = this.getActiveSwapController();
+      if (this.pendingPartDrag.active && ev.type === 'pointerup' && swapCtrl) {
         this.pendingPartDrag = null;
         this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
         this.renderer.domElement.style.cursor = 'grab';
-        this.rig.partSwapController.endDrag(
-          this.getCarrierColliderOpts(),
+        swapCtrl.endDrag(
+          this.getActiveSwapColliderOpts(),
           (p) => this.callbacks.onPartSwapInstall?.(p),
           (cue, p) => this.callbacks.onPartSwapCue?.(cue, p)
         );
@@ -1847,6 +1924,7 @@ export class SceneManager {
     this.lastHoveredWireId = null;
     this.latestSnapshot = null;
     this.cancelPartDrag();
+    this.cancelWireDrag();
     this.callbacks.onPartSwapSelectChange?.(null);
     this.callbacks.onHoverObject(null);
     this.setHighlightTarget({ kind: 'none', targetId: null, label: null });
@@ -2231,11 +2309,10 @@ export class SceneManager {
           emissiveIntensity: 0,
           colorHex: this.highlightColorHex
         };
-        const rigGlow = this.rig?.getActiveEmissiveGlowInfo() ?? {
-          targetKey: null,
-          matCount: 0,
-          emissiveIntensity: 0
-        };
+        const rigGlow =
+          this.activeApplianceKind === 'pitco_sg14'
+            ? (this.pitcoRig?.getActiveEmissiveGlowInfo() ?? { matCount: 0, emissiveIntensity: 0 })
+            : (this.rig?.getActiveEmissiveGlowInfo() ?? { targetKey: null, matCount: 0, emissiveIntensity: 0 });
         const toolGlowVisible = toolGlow.meshVisible && toolGlow.emissiveIntensity > 0;
         const meterDialActive = this.highlightSpec.kind === 'micro' && this.highlightSpec.targetId === 'meter_dial';
         const directEmissiveActive = toolGlowVisible || rigGlow.emissiveIntensity > 0 || meterDialActive;
@@ -2346,11 +2423,11 @@ export class SceneManager {
           analogBodyVisible: false,
           digitalBodyVisible: false
         },
-      getPartSwapState: () => this.rig?.partSwapController.getDebugState() ?? null,
+      getPartSwapState: () => this.getActiveSwapController()?.getDebugState() ?? null,
       focusPartSwapView: () => this.focusPartSwapView(),
-      getDetachedWirePositions: () => this.rig?.getDetachedWirePositions() ?? {},
+      getDetachedWirePositions: () => this.getActiveWireRig()?.getDetachedWirePositions() ?? {},
       getBayWireAudit: () =>
-        this.rig?.getBayWireAudit() ?? {
+        this.getActiveWireRig()?.getBayWireAudit() ?? {
           totalWires: 0,
           detachedCount: 0,
           reconnectingCount: 0,
@@ -2372,7 +2449,8 @@ export class SceneManager {
             }
           : null,
       projectWireSpadeToScreen: (wireId: string) => {
-        if (!this.rig || !this.rig.getWireSpadeWorldPos(wireId, this.beaconVec)) return null;
+        const wireRig = this.getActiveWireRig();
+        if (!wireRig || !wireRig.getWireSpadeWorldPos(wireId, this.beaconVec)) return null;
         this.camera.updateMatrixWorld();
         this.projVec.copy(this.beaconVec).project(this.camera);
         const rect = this.renderer.domElement.getBoundingClientRect();
@@ -2592,8 +2670,9 @@ export class SceneManager {
         let isBatchFasteners = false;
         let anchorMode: 'above' | 'beside' = 'beside';
         // Active wire drag snap highlight (green #22c55e, reuses pooled PartHighlightOverlay at +0 DC!)
-        if (this.pendingWireDrag?.active && this.pendingWireDrag.snapNodeId && this.rig) {
-          const ov = this.rig.resolveOverlayTarget(
+        const activeWireRig = this.getActiveWireRig();
+        if (this.pendingWireDrag?.active && this.pendingWireDrag.snapNodeId && activeWireRig) {
+          const ov = activeWireRig.resolveOverlayTarget(
             this.pendingWireDrag.snapNodeId,
             this._wireSnapVec,
             this.overlayMat
@@ -2601,7 +2680,7 @@ export class SceneManager {
           if (ov.mode === 'overlay') {
             this.beacon?.setTarget(null);
             this.partOverlay?.setStyle('#22c55e', 1.4);
-            this.partOverlay?.setTarget(ov.shape, this.overlayMat, 1.55);
+            this.partOverlay?.setTarget(ov.shape, this.overlayMat, ov.scaleBoost);
             this.partOverlay?.update(this.elapsedSec);
             hasProjPos = false;
             this.lastProjEmitKey = '';
@@ -2636,8 +2715,14 @@ export class SceneManager {
             anchorMode = 'above';
             hasProjPos = activeAdapter?.getBeaconWorldPos('bag_body', this.beaconVec) ?? false;
           } else if (isPitco && this.pitcoRig) {
-            this.partOverlay?.hide();
-            hasProjPos = this.pitcoRig.getBeaconWorldPos(tid, this.beaconVec);
+            const ov = this.pitcoRig.resolveOverlayTarget(tid, this.beaconVec, this.overlayMat);
+            if (ov.mode === 'overlay') {
+              this.partOverlay?.setTarget(ov.shape, this.overlayMat, ov.scaleBoost);
+              hasProjPos = true;
+            } else {
+              this.partOverlay?.hide();
+              hasProjPos = this.pitcoRig.getBeaconWorldPos(tid, this.beaconVec);
+            }
           } else if (tids.every((id) => id.startsWith('SCREW_') || id.startsWith('SOCK_SCREW_'))) {
             isBatchFasteners = true;
             const count = this.rig.resolveBatchOverlayTargets(tids, this.batchOverlayMats, this.beaconVec);
