@@ -242,6 +242,7 @@ export class AtmosphereController {
       if (sceneMode === 'play') {
         refs.scene.background = refs.jobsiteBg;
         refs.scene.fog = gfx?.useFog ? refs.jobsiteFog : null;
+        refs.scene.environmentIntensity = 1.0;
         refs.renderer.toneMappingExposure = baseExposure;
       }
 
@@ -335,6 +336,10 @@ export class AtmosphereController {
     if (sceneMode === 'play') {
       refs.scene.background = refs.jobsiteBg;
       refs.scene.fog = gfx?.useFog ? refs.jobsiteFog : null;
+      // Scale PMREM RoomEnvironment IBL cleanly by time of day so dusk_night shows true twilight
+      // contrast with warm porch sconce & bay work-fill instead of bright daytime white IBL glare.
+      refs.scene.environmentIntensity =
+        timeOfDay === 'dusk_night' ? 0.14 : timeOfDay === 'golden_hour' ? 0.65 : 1.0;
       // Extra gentle glare trim strictly on summer midday outdoor scenes without darkening dusk/night or Pitco
       const summerMiddayTrim = season === 'summer' && timeOfDay === 'midday' ? 0.94 : 1.0;
       refs.renderer.toneMappingExposure = baseExposure * tod.exposureMult * summerMiddayTrim;

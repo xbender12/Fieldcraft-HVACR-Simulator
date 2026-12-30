@@ -254,6 +254,7 @@ export class ToolBagActor {
   private proceduralFrameMesh!: THREE.Mesh;
   private proceduralShellMesh!: THREE.Mesh;
   private proceduralFlapMesh!: THREE.Mesh;
+  private readonly flapHighlightMats: THREE.MeshStandardMaterial[] = [];
   private proceduralTabMesh!: THREE.Mesh;
   private glbToolMap = new Map<string, THREE.Object3D>();
   private glbLoadedCount = 0;
@@ -282,10 +283,7 @@ export class ToolBagActor {
     const hitDiscGeo = new THREE.CircleGeometry(0.24, 24);
     hitDiscGeo.rotateX(-Math.PI / 2);
     const hitDiscMat = new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      colorWrite: false,
+      visible: false,
       side: THREE.DoubleSide
     });
     const hitDisc = new THREE.Mesh(hitDiscGeo, hitDiscMat);
@@ -406,9 +404,11 @@ export class ToolBagActor {
 
     // 3. Hinged clamshell front flap with woven Cordura, zipper & FIELDCRAFT badge (1 DC!)
     this.flapPivot.position.set(0, 0.048, 0.102);
+    const flapMat = new THREE.MeshStandardMaterial({ map: this.bagFlapTex, roughness: 0.86, metalness: 0.06 });
+    this.flapHighlightMats.push(flapMat);
     const flap = new THREE.Mesh(
       new THREE.BoxGeometry(0.315, 0.188, 0.018),
-      new THREE.MeshStandardMaterial({ map: this.bagFlapTex, roughness: 0.86, metalness: 0.06 })
+      flapMat
     );
     this.proceduralFlapMesh = flap;
     flap.position.y = 0.094;
@@ -693,6 +693,10 @@ export class ToolBagActor {
       this.tabletScreenMat.emissive.setHex(0xffffff);
       this.tabletScreenMat.emissiveIntensity = this.baseTabletEmissive;
     }
+    for (const fm of this.flapHighlightMats) {
+      fm.emissive.setHex(0x000000);
+      fm.emissiveIntensity = 0;
+    }
   }
 
   public setHighlightTarget(key: string | null, colorHex?: string, brightness?: number): void {
@@ -704,6 +708,15 @@ export class ToolBagActor {
     if (key !== 'tablet' && this.tabletScreenMat) {
       this.tabletScreenMat.emissive.setHex(0xffffff);
       this.tabletScreenMat.emissiveIntensity = this.baseTabletEmissive;
+    }
+    for (const fm of this.flapHighlightMats) {
+      if (key === 'bag_body' && this.lastBagPlaced && !this.lastBagOpen) {
+        fm.emissive.set(this.highlightColorHex);
+        fm.emissiveIntensity = 0.26 * this.highlightBrightness;
+      } else {
+        fm.emissive.setHex(0x000000);
+        fm.emissiveIntensity = 0;
+      }
     }
     const targetToolId = this.resolveHighlightToolId(key);
     const previewPulse = 0.62 * this.highlightBrightness;
@@ -851,6 +864,16 @@ export class ToolBagActor {
     if (this.highlightKey === 'tablet' && state.bagPlaced && this.tabletScreenMat) {
       this.tabletScreenMat.emissive.set(this.highlightColorHex);
       this.tabletScreenMat.emissiveIntensity = (0.35 + Math.sin(elapsed * 5.2) * 0.25) * this.highlightBrightness;
+    }
+    const glowFlap = this.highlightKey === 'bag_body' && state.bagPlaced && !state.bagOpen;
+    for (const fm of this.flapHighlightMats) {
+      if (glowFlap) {
+        fm.emissive.set(this.highlightColorHex);
+        fm.emissiveIntensity = (0.22 + Math.sin(elapsed * 5.2) * 0.14) * this.highlightBrightness;
+      } else if (fm.emissiveIntensity !== 0) {
+        fm.emissive.setHex(0x000000);
+        fm.emissiveIntensity = 0;
+      }
     }
 
     // Open-top tool bag invariant: keep every stowed pocket tool visually rendered whenever
@@ -1046,6 +1069,9 @@ export class ToolBagActor {
       }
       if (flapNode) {
         const fRes = collapseGlbNodeToTwoBucketMeshes(flapNode, { namePrefix: 'BagFlap', metalThreshold: 1.01, matteRoughness: 0.84, matteMetalness: 0.06 });
+        for (const fm of [fRes.matteMat, fRes.metalMat]) {
+          if (fm && !this.flapHighlightMats.includes(fm)) this.flapHighlightMats.push(fm);
+        }
         for (const m of fRes.meshes) {
           m.userData = { kind: 'tool_bag', label: 'Tool Bag Flap (Click to open/close)' };
           this.occluderMeshes.push(m);

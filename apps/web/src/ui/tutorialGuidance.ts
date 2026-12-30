@@ -19,7 +19,6 @@ export type HighlightKind = 'none' | 'macro' | 'micro';
 
 const MACRO_TARGET_KEYS = new Set<string>([
   'bag_ring',
-  'bag_body',
   'cover_schematic',
   'pad_rig',
   'tablet',
@@ -136,6 +135,7 @@ export function getMicroTargetLabel(targetId: string | null, nextNodeLead: 'red'
     return `Top Screw #${idx}`;
   }
   if (targetId === 'elec_cover') return 'Electrical Cover';
+  if (targetId === 'bag_body') return 'Tool Bag — Click to Unzip [B]';
   if (targetId === 'bag_tool_driver') return '5/16" Driver — Grab';
   if (targetId === 'bag_tool_meter') return '3D Multimeter — Grab';
   if (targetId === 'bag_tool_manifold') return '3D Manifold — Grab';

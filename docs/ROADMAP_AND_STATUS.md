@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.11.7`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.11.8`) from what is **planned next**.
+
+## Implemented & Verified (`v0.11.8` — Playtest Polish Patches A–C)
+
+- [x] **Playtest Polish Patches A–C (`v0.11.8`, `#1`–`#16`, `#18`–`#19`; `#17` intentionally deferred)**: Hardened the **Work-Order Sign-Off Gate** (`SignOffGate` live checklist + disabled button + worker enforcement across guided tutorials/active faults with strictly appliance-isolated Carrier AC vs. Pitco SG14 closeout rules); enforced single-source-of-truth **Calendar ↔ Season & Daily Winter Ambient Sync** (`Jun 16` never pairs with `Fall`, `Dec 30` Winter Daily shows `50°F`); replaced deprecated `THREE.PCFSoftShadowMap` with `THREE.PCFShadowMap` + `sun.shadow.radius` and zero-DC `material.visible = false` raycast proxies (`<= 45` DC across all 24 E2E tests); grounded residential yard apron/edging/foundation/return cedar fences & concrete `service_van` driveway; eliminated the lingering green beacon cone on bag placement (`bag_body` direct flap glow); tuned `Summer • Midday` contrast + crisp olive-green 3D multimeter LCD + `dusk_night` PMREM `scene.environmentIntensity` (`0.14`) twilight lighting; routed the `OB-04` yellow manifold hose clear of the glowing `7/8"` suction valve & trimmed the hanger rod; routed Pitco SG14 millivolt wires cleanly around the Robertshaw gas valve perimeter + grounded `DrainSwitchBracket` + safe open-door hitbox + `Burners` `requireManualDoorOpen` respect; shipped the always-visible **Sandbox Environment Bar**, `BR` on `OFM S → FAN 5µF` (hiding `Ghost Node` on `OB-01`), clamped micro-labels clear of compact `TutorialCoach`, `OB`/`FRY` Dispatch badges, and distinct active vs. pulsing cam-rail styling. Verified: **6/6 typecheck, 109/109 Vitest, 33/33 validated GLBs, clean Vite build, 24/24 Playwright E2E (`Test 1–24`, `0` console/deprecation/page/network errors, `<= 45` DC), and 11 live `dist/` `1280×800` screenshots (`16–38 DC`, `0` fallbacks)**.
 
 ## Implemented & Verified (`v0.11.7` — Contactor `COIL B` Fix, Drag-Snap/Tuck Wires & 3-Grommet Bay Routing)
 

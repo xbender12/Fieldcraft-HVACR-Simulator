@@ -98,25 +98,19 @@ export class FastenerMountManager {
     this.screwInstMesh.name = 'FASTENER_SCREW_INST';
     this.screwInstMesh.frustumCulled = false;
 
-    // Forgiving invisible click-proxy colliders for seated cover screws (+0 visible tris/DC)
+    // Forgiving invisible click-proxy colliders for seated cover screws (material.visible=false => 0 DC, raycast intact!)
     const screwHitGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.026, 8);
     const screwHitMat = new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      colorWrite: false
+      visible: false
     });
     this.screwHitInstMesh = new THREE.InstancedMesh(screwHitGeo, screwHitMat, Math.max(1, placements.length));
     this.screwHitInstMesh.name = 'FASTENER_SCREW_HIT_INST';
     this.screwHitInstMesh.frustumCulled = false;
 
-    // Forgiving invisible hitboxes slightly proud of the panel face so reinstalled panels never occlude empty holes
+    // Forgiving invisible hitboxes slightly proud of the panel face so reinstalled panels never occlude empty holes (0 DC!)
     const holeGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.028, 8);
     const holeMat = new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      colorWrite: false
+      visible: false
     });
     this.holeHitInstMesh = new THREE.InstancedMesh(holeGeo, holeMat, Math.max(1, placements.length));
     this.holeHitInstMesh.name = 'FASTENER_HOLE_HIT_INST';

@@ -13,9 +13,25 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.11.7';
+export const APP_VERSION = '0.11.8';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.11.8',
+    date: '2026-12-30',
+    badge: 'PLAYTEST POLISH A-C',
+    title: 'Playtest Polish Patches A–C: Sign-Off Gate, Grounding, Midday Contrast & Pitco Wiring',
+    summary:
+      'Hardens the work-order sign-off checklist across Carrier AC and Pitco SG14, syncs calendar dates with seasons everywhere, eliminates Three.js PCFSoftShadowMap deprecation warnings, grounds the residential yard apron, driveway, cedar fences, and service van, improves Summer Midday contrast and 3D multimeter LCD legibility, fixes OB-04 manifold hose/hanger clearances, cleans up Pitco millivolt perimeter wiring and open-door hitboxes, and adds an always-visible Sandbox Environment Bar.',
+    highlights: [
+      { tag: 'FIX', text: 'Work-Order Sign-Off Gate (#1): Complete & Sign Off Work Order now disables with a live Sign-Off Readiness Checklist (✓/○) and worker enforcement blocking premature sign-off across guided tutorials and active faults, with strictly appliance-isolated Carrier AC vs. Pitco SG14 closeout rules.' },
+      { tag: 'FIX', text: 'Calendar ↔ Season Sync (#4) & Zero PCFSoftShadowMap Warnings (#5): Single-source-of-truth date-to-season sync across Career, Daily, Random, and Sandbox calls (never pairing Jun 16 with Fall); migrated shadow maps to THREE.PCFShadowMap with tuned sun.shadow.radius and reclaimed invisible hitbox draw calls (<= 45 DC).' },
+      { tag: '3D', text: 'Yard Grounding, Van Driveway & Bag Beacon (#8–#10): Expanded concrete kneeling apron under the rubber work mat, replaced overlapping edging with flush non-overlapping rails, added foundation skirt and return cedar fences, added concrete driveway beneath service_van (tires flush off grass & clear of shrubs), and immediately hide bag_ring + green beacon cone on bag placement.' },
+      { tag: '3D', text: 'Midday Contrast, Olive 3D Meter LCD & OB-04 Manifold (#11–#12): Scoped Summer Midday glare trim on siding/NFPA sticker/LOTO hasp, upgraded 3D multimeter LCD to crisp anti-glare olive-green ink readable from Elec Bay, routed OB-04 yellow charging hose clear of the 7/8" suction valve, and trimmed/capped the thin hanger rod.' },
+      { tag: '3D', text: 'Pitco SG14 Wiring, Drain Bracket, Door Hitbox & Burners Preset (#13, #15–#16): Routed all 6 millivolt wires cleanly around the Robertshaw gas valve perimeter (zero diagonal X), seated the red drain-switch arm onto a grounded steel/brass DrainSwitchBracket, guarded the swung-open door hitbox away from the bay/drain, and made Burners camera respect manual door-open onboarding.' },
+      { tag: 'NEW', text: 'Sandbox Environment Bar, BR Ladder & HUD Polish (#2–#3, #6–#7, #14, #18–#19): Added live Sandbox Environment Bar (Seed/Season/Dusk-Night/Weather/Layout/Ambient Temp) for both Carrier & Pitco, Walk Mode pointer-lock reminder pill & fallback E zone entry, BR label on OFM S → FAN 5µF (and hid Ghost Node on OB-01), micro-label clamping away from compact TutorialCoach, OB/FRY Dispatch badges, and distinct active vs. pulsing cam-rail buttons.' }
+    ]
+  },
   {
     version: '0.11.7',
     date: '2026-12-29',

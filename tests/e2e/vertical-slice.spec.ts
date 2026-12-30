@@ -209,7 +209,7 @@ async function assertFullHudInsideViewport(
     // Desktop FPS Walk toggle is intentionally hidden on mobile (<768px) tap-to-focus OrbitControls
     await expect(walkBtn, `${viewLabel} cam-rail Walk attached`).toBeAttached();
   }
-  for (const btnText of ['Unit', 'Bag', 'Disc', 'Elec Bay', 'Meter', 'Valves', 'Gauges', 'Comp', 'Fan']) {
+  for (const btnText of ['Unit', 'Bag', 'Disc', 'Elec Bay', 'Meter', 'Valves', 'Gauges', 'Comp', 'Top Fan']) {
     await assertElementInViewport(
       camRail.getByRole('button', { name: btnText, exact: true }),
       viewportWidth,
@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckable Wires & Rubber Grommets', () => {
+test.describe('FieldCraft 3D v0.11.8 — Playtest Polish Patches A–C', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.11.7 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.7');
+    // Assert v0.11.8 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.8');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.11.7');
+    expect(appVersion).toBe('0.11.8');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -845,8 +845,8 @@ test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckabl
     await expect(reloadedWindRow.locator('button').first()).toHaveText('Mute');
     await expect(reloadedWindRow.locator('.setting-pct')).toContainText('0%');
 
-    // Close Settings, enter Play mode, pull 60A disconnect + keep wind muted, verify liveFanGain === 0 & liveWindGain === 0
-    await reloadedModal.getByRole('button', { name: 'Resume (Esc)', exact: true }).click();
+    // Close Settings (Main Menu uses Close (Esc)), enter Play mode, pull 60A disconnect + keep wind muted, verify liveFanGain === 0 & liveWindGain === 0
+    await reloadedModal.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
     await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
     await waitForPlayReady(page);
 
@@ -2209,7 +2209,7 @@ test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckabl
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.7');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.11.8');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2226,7 +2226,7 @@ test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckabl
     await expect(page.getByRole('button', { name: 'Goth House (Lo-Fi)' })).toBeVisible();
     await page.getByRole('button', { name: 'Horizon (Ambient)' }).click();
     await page.getByRole('button', { name: 'Adventure (Upbeat)' }).click();
-    await page.getByRole('button', { name: 'Resume (Esc)' }).click();
+    await page.getByRole('button', { name: 'Close (Esc)' }).click();
 
     // 2. Start career & verify reworked OB-03 photo step pulses Photo [P] and completes on click
     await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
@@ -3176,10 +3176,13 @@ test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckabl
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getLoadedGlbSummary?.()), { timeout: 15_000 })
       .toMatchObject({ pitcoCount: 2, kitchenCount: 5, yardCount: 5 });
 
-    // Place bag -> open front door -> pull out meter -> mV DC -> probe TP <-> TH_TP in PILOT (OC mV)
+    // Place bag -> verify physical door step highlights 3D fryer_door without pulsing Tablet Work Order (#6) -> open front door
     await page.locator('.bag-controls').getByRole('button', { name: 'SET BAG [B]', exact: true }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getHighlightState?.()?.targetId ?? null))
+      .toBe('fryer_door');
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
-    await expect(page.locator('.tablet-body button[data-tut-target="true"]')).toBeVisible();
+    await expect(page.locator('.tablet-body button[data-tut-target="true"]')).toHaveCount(0);
     await page.locator('.tablet-body').getByRole('button', { name: /Front Door: CLOSED/ }).click();
     await page.keyboard.press('Escape');
     await expect(page.locator('.tablet-shell')).toBeHidden();
@@ -4443,6 +4446,199 @@ test.describe('FieldCraft 3D v0.11.7 — Contactor COIL B Fix, Drag-Drop Tuckabl
     expect(resetSwap?.settledOldParts).toEqual([]);
     expect(resetSwap?.ghostSocketsVisible).toEqual([]);
 
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 24 — v0.11.8 Playtest Polish Regressions (#1 Sign-Off Gate, #3 BR Ladder, #4 Date-Season Sync, #5 Zero PCFSoftShadowMap, #7 Sandbox Env, #16 Pitco Door)', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') {
+        consoleWarnings.push(msg.text());
+      }
+    });
+
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // -------------------------------------------------------------------------
+    // #1: Step-1 OB-01 Sign-Off button disabled & blocked with checklist items
+    // -------------------------------------------------------------------------
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId))
+      .toBe('OB-01');
+
+    const ob01Gate = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.signOffGate);
+    expect(ob01Gate?.canSignOff).toBe(false);
+    expect((ob01Gate?.items ?? []).some((it: { passed: boolean }) => !it.passed)).toBe(true);
+
+    // Open Tablet Work Order and assert Complete & Sign Off button is disabled + checklist visible
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    const signOffBtn = page.getByTestId('signoff-submit-btn');
+    await expect(signOffBtn).toBeVisible();
+    await expect(signOffBtn).toBeDisabled();
+    const checklist = page.getByTestId('signoff-checklist');
+    await expect(checklist).toBeVisible();
+    await expect(checklist.locator('.signoff-check-item.pending').first()).toBeVisible();
+
+    // Close Tablet before testing raw worker SUBMIT_DIAGNOSIS rejection
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    // Direct worker SUBMIT_DIAGNOSIS at Step 1 must also reject with integrityBlocked & $0 payout
+    await sendAndStep(page, { type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' }, 80);
+    const blockedInv = await page.evaluate(() => window.__SIM_DEBUG__?.getInvoice?.());
+    expect(blockedInv?.integrityBlocked).toBe(true);
+    expect(blockedInv?.totalPayoutUsd).toBe(0);
+    expect(blockedInv?.xpEarned).toBe(0);
+    await expect(page.locator('.job-complete-shell.blocked')).toBeVisible();
+    await page.locator('.job-complete-shell.blocked').getByRole('button', { name: 'Back to Unit', exact: true }).click();
+    await expect(page.locator('.job-complete-shell')).toBeHidden();
+
+    // -------------------------------------------------------------------------
+    // #3: SchematicModal on OB-01 labels OFM S -> FAN 5uF as BR (not PR) & hides Ghost Node
+    // -------------------------------------------------------------------------
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 40);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: true }, 40);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 30);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 40);
+    await page.keyboard.press('l');
+    const schBox = page.locator('.schematic-modal-box');
+    await expect(schBox).toBeVisible();
+    const ob01SchAudit = await page.evaluate(() => {
+      const box = document.querySelector('.schematic-modal-box');
+      const fullText = box?.textContent || '';
+      const wireTags = Array.from(box?.querySelectorAll('svg text') ?? []).map((el) => (el.textContent || '').trim());
+      return {
+        hasGhostNode: /Ghost Node/i.test(fullText),
+        hasBRWireTag: wireTags.includes('BR'),
+        hasStandalonePRWireTag: wireTags.includes('PR')
+      };
+    });
+    expect(ob01SchAudit.hasBRWireTag, 'OFM S -> FAN 5uF wire tag must be BR').toBe(true);
+    expect(ob01SchAudit.hasStandalonePRWireTag, 'No standalone PR wire tag may remain on Carrier ladder').toBe(false);
+    expect(ob01SchAudit.hasGhostNode, 'Ghost Node footer readout must be hidden on OB-01').toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(schBox).toBeHidden();
+
+    // Confirm Ghost Node readout IS shown on LAB-03 (remove cover so schematic is accessible)
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('LAB-03', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId))
+      .toBe('LAB-03');
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 30);
+    await sendAndStep(page, { type: 'TOGGLE_BAG_OPEN', open: true }, 30);
+    await sendAndStep(page, { type: 'EQUIP_TOOL', toolId: 'driver_manual_5_16' }, 20);
+    for (const sid of ['SCREW_ELEC_1', 'SCREW_ELEC_2', 'SCREW_ELEC_3', 'SCREW_ELEC_4']) {
+      await sendAndStep(page, { type: 'REMOVE_SCREW', screwId: sid }, 20);
+    }
+    await sendAndStep(page, { type: 'TOGGLE_PANEL', panel: 'elec', removed: true }, 40);
+    await page.keyboard.press('l');
+    await expect(schBox).toContainText(/Ghost Node:/i);
+    await page.keyboard.press('Escape');
+    await expect(schBox).toBeHidden();
+
+    // -------------------------------------------------------------------------
+    // #4: Jun 16 never pairs with Fall across Career / Daily / Sandbox pills
+    // -------------------------------------------------------------------------
+    const assertPillConsistent = async (contextLabel: string) => {
+      const pill = (await page.locator('.calendar-hud-pill').textContent()) ?? '';
+      expect(pill, `${contextLabel}: Jun must never pair with Fall`).not.toMatch(/Jun\s+\d+.*Fall/i);
+      const env = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.environment);
+      if (env?.calendarDateLabel && /^Jun\b/i.test(env.calendarDateLabel)) {
+        expect(env.season, `${contextLabel}: Jun date must have summer season`).toBe('summer');
+      }
+    };
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId))
+      .toBe('OB-01');
+    await assertPillConsistent('Career OB-01');
+
+    // Launch Daily Call from Tablet Dispatch and assert date <-> season consistency
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await page.locator('.tablet-body button', { hasText: /Launch Daily/i }).first().click();
+    await expect
+      .poll(async () => page.evaluate(() => Boolean(window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId?.includes('DAILY'))))
+      .toBe(true);
+    await assertPillConsistent('Daily Call');
+
+    // -------------------------------------------------------------------------
+    // #10: Bag placement immediately hides bag_ring + macro beacon
+    // -------------------------------------------------------------------------
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId))
+      .toBe('OB-01');
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 60);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => ({
+          ringVisible: window.__SIM_DEBUG__?.getToolDeployState?.()?.bagRingVisible,
+          beaconVisible: window.__SIM_DEBUG__?.getHighlightState?.()?.macroBeaconVisible
+        }))
+      )
+      .toEqual({ ringVisible: false, beaconVisible: false });
+
+    // -------------------------------------------------------------------------
+    // #7: Sandbox Environment Bar toggles dusk_night live & syncs season/date
+    // -------------------------------------------------------------------------
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'sandbox'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.mode))
+      .toBe('sandbox');
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('select[aria-label="Time of Day"]').first().selectOption('dusk_night');
+    await page.locator('select[aria-label="Season"]').first().selectOption('fall');
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.environment))
+      .toMatchObject({ timeOfDay: 'dusk_night', season: 'fall' });
+    await assertPillConsistent('Sandbox Fall Dusk/Night');
+    await page.keyboard.press('Escape');
+
+    // -------------------------------------------------------------------------
+    // #1 + #16: Pitco FRY-01 is NOT soft-locked by AC closeout rules & Burners respects requireManualDoorOpen
+    // -------------------------------------------------------------------------
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('FRY-01', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('FRY-01');
+
+    const pitcoCheck = await page.evaluate(() => {
+      const s = window.__SIM_DEBUG__?.getSnapshot?.();
+      return {
+        requireManualDoorOpen: s?.workspace?.requireManualDoorOpen,
+        gateIds: (s?.signOffGate?.items ?? []).map((it: { id: string }) => it.id),
+        gateLabels: (s?.signOffGate?.items ?? []).map((it: { label: string }) => it.label).join(' | ')
+      };
+    });
+    expect(pitcoCheck.requireManualDoorOpen).toBe(true);
+    expect(pitcoCheck.gateIds).not.toContain('carrier_cover_screws');
+    expect(pitcoCheck.gateIds).not.toContain('carrier_loto_disconnect');
+    expect(pitcoCheck.gateLabels).not.toMatch(/Electrical cover|60A disconnect|LOTO/i);
+
+    // Clicking Burners cam button while door is closed on FRY-01 must NOT auto-open door
+    await page.locator('.cam-rail').getByRole('button', { name: 'Burners', exact: true }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.doorOpen))
+      .toBe(false);
+
+    // -------------------------------------------------------------------------
+    // #5: Zero PCFSoftShadowMap console warnings & <= 45 draw calls
+    // -------------------------------------------------------------------------
+    const pcfWarnings = consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w));
+    expect(pcfWarnings, 'Zero THREE.PCFSoftShadowMap deprecation warnings allowed').toEqual([]);
+    const finalStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(finalStats!.drawCalls).toBeLessThanOrEqual(45);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });

@@ -510,7 +510,7 @@ function resolveScenarioEnvironment(
     calendar,
     dateIso: ticket.dailySeedDate
   });
-  if (!isTutorialFixed && Number.isFinite(ticket.ambientTempF)) {
+  if (!isTutorialFixed && seedSource !== 'daily_date' && Number.isFinite(ticket.ambientTempF)) {
     const isPitco = getApplianceKind(ticket.applianceId) === 'pitco_sg14';
     env.ambientTempF = isPitco
       ? Math.max(74, Math.min(104, Math.round(ticket.ambientTempF)))

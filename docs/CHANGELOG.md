@@ -2,6 +2,46 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.11.8] - 2026-12-30
+
+### Added
+- **Work-Order Sign-Off Gate & Readiness Checklist (`#1`, `packages/schema`, `simEngine.ts`, `ServiceTabletModal.tsx`)**:
+  - Added `SignOffGate` / `SignOffGateItem` (plus Zod `SignOffGateSchema` / `SignOffGateItemSchema`) onto `SimSnapshot.signOffGate`, and enforced `evaluateSignOffGate()` on both `SUBMIT_DIAGNOSIS` and `COMPLETE_TICKET` across Guided Tutorials (all steps excl. meta sign-off), active faults, and strictly appliance-isolated closeout rules (Carrier AC cover/4 screws/wiring/LOTO/60A disconnect/tools vs. Pitco SG14 door/gas valve/pilot/hi-limit/drain/wiring/tools; Mistake Labs gate strictly on lab steps; Sandbox reports status with `canSignOff: true`).
+  - Bound `Complete & Sign Off Work Order` (`data-testid="signoff-submit-btn"`) to `disabled={!snapshot.signOffGate.canSignOff}` alongside a live `Sign-Off Readiness Checklist` (`data-testid="signoff-checklist"`, `✓`/`○`), blocking premature sign-off with `$0` / `0 XP` blocked invoices (`integrityBlocked: true`).
+- **Always-Visible Sandbox Environment Bar (`#7`, `packages/schema`, `simEngine.ts`, `ServiceTabletModal.tsx`, `atmosphereController.ts`)**:
+  - Added `SandboxEnvironmentPatch` & `SET_SANDBOX_ENVIRONMENT` updating Seed, Season, Time of Day (incl. `dusk_night`), Weather, Layout Preset, and Ambient Temp across both Carrier AC and Pitco SG14 (auto-syncing date label to season, disabling mismatched Yard/Kitchen optgroups, and keeping Pitco indoor lighting isolated from `yardLayout`).
+  - Mounted the full Sandbox Environment Bar at the top of `Dispatch / Sandbox` plus a compact quick-bar across all other Tablet tabs while in Sandbox mode.
+- **Walk Mode Pointer-Lock Reminder & Fallback Entry (`#2`, `App.tsx`, `fpsController.ts`, `sceneManager.ts`)**:
+  - Added a live pointer-lock reminder pill (`Press ESC for menu/camera buttons • Press E for Work Mode`) whenever `controlState.mode === 'walk' && controlState.pointerLocked`, removed the 2.6 m `E` dead zone by falling back to the nearest valid appliance zone (Carrier or Pitco; `service_van` gated to `<= 2.2 m`), and synced `pointerLocked = false` immediately on `exitPointerLockSafe()`.
+- **Dispatch Ticket Badges, Compact Coach & Active vs. Pulsing Cam-Rail (`#19b/c/e`, `TutorialCoach.tsx`, `ServiceTabletModal.tsx`, `App.tsx`, `styles.css`)**:
+  - Added explicit `OB-01`–`OB-04`, `LAB-01`–`LAB-04`, `FRY-01`–`FRY-03`, and `PITCO-01`–`PITCO-03` pill badges on Dispatch cards, auto-collapsed `WHY THAT WORKED` to a 1-line toggle on step advance with verbatim instruction/callout deduplication, and visually separated `.cam-btn-active` (solid blue fill) from suggested `.cam-btn-pulse` (pulsing cyan ring).
+
+### Fixed
+- **Calendar Date ↔ Season & Daily Winter Ambient Sync (`#4`, `packages/sim-career/src/calendar.ts`, `scenarioGenerator.ts`, `careerEngine.ts`, `simEngine.ts`)**:
+  - Added single-source-of-truth `seasonFromMonth`, `parseDateIso`, `seasonFromDateIso`, `formatDateIsoLabel`, `defaultDateLabelForSeason`, `seasonFromDateLabel`, and `isDateLabelConsistentWithSeason`, ensuring `Jun 16` never pairs with `Fall` across Career, Daily, Random, and Sandbox calls, and keeping Daily Challenge `ambientTempF` faithful to the daily date's winter/seasonal climate profile (e.g. `Dec 30 • Winter • Golden Hour • 50°F`).
+- **Zero `PCFSoftShadowMap` Warnings & Zero-DC Invisible Raycast Proxies (`#5`, `#19a`, `sceneManager.ts`, `graphicsPresets.ts`, `fastenerMount.ts`, `toolBagActor.ts`, `carrierSplitAc.ts`)**:
+  - Replaced deprecated `THREE.PCFSoftShadowMap` with `THREE.PCFShadowMap` and tuned `sun.shadow.radius` (`2.75 / 3.5 / 4.0` per tier), eliminating all Three.js deprecation console warnings.
+  - Added forgiving invisible seated-screw click proxies (`FASTENER_SCREW_HIT_INST`) and set `material.visible = false` on all 4 invisible raycast-only hitboxes (`screwHitMat`, `holeMat`, `bag_ring` click disc, `haspHitboxMesh`) plus far-exterior LOD culling on `capDomeMesh`/`mountScrewInstMesh`/`terminalInstMesh` (`<= 45` DC even in worst-case dual-instrument `Unit` view).
+- **Yard Grounding, Service Van Concrete Driveway & Bag Placement Beacon (`#8`–`#10`, `yardLayout.ts`, `carrierSplitAc.ts`, `toolBagActor.ts`, `tutorialGuidance.ts`, `sceneManager.ts`)**:
+  - Expanded `apronFootprint` (`x[-0.96, -0.02], z[0.545, 1.02]`) under the rubber mat/bag/tablet, replaced overlapping GLB edging with flush non-overlapping perimeter rails, added a concrete foundation skirt + return cedar fences (`fence_l` on `open_patio`, `fence_r_wing`/`fence_l_wing` on `side_yard_alley`) + grounded concrete driveway under `service_van` (raised Y `-0.036 → -0.020`, front tire cleanly off grass & clear of `shrub_l0`), all folded into `YardStatic_Matte` (`+0` DC).
+  - Demoted `bag_body` from `MACRO_TARGET_KEYS` to direct flap emissive glow (`Tool Bag — Click to Unzip [B]`) and immediately cleared `bag_ring` + green cone beacon on `bagPlaced === true`.
+- **Midday Contrast, Anti-Glare Olive 3D Meter LCD, `dusk_night` IBL & `OB-04` Manifold (`#11`–`#12`, `atmosphereController.ts`, `yardLayout.ts`, `carrierSplitAc.ts`, `meterActor.ts`, `manifoldActor.ts`)**:
+  - Scoped `Summer • Midday` glare trim (`YardStatic_Matte` `0xe0ddd5`, exposure trim `0.94`) strictly to outdoor summer midday, matte-tuned outer NFPA `WARNING` sticker (`roughness: 0.80`) & LOTO hasp (`0xd97706`, `roughness: 0.52`), upgraded the 3D multimeter LCD to high-contrast anti-glare olive (`#8fa382`, `#111820` ink, `envMapIntensity: 0.08`, `roughness: 0.88`), and scaled `scene.environmentIntensity` by time of day (`0.14` outdoor `dusk_night`, `0.65` `golden_hour`, `1.0` daytime/Pitco) so night calls show authentic twilight contrast with warm porch sconce and crisp bay readability.
+  - Routed the `OB-04` yellow center manifold hose downward clear of the glowing `7/8"` suction valve and trimmed/capped the thin chrome hanger rod (`maxLocalY = 0.114`).
+- **Pitco SG14 Perimeter Millivolt Wires, Grounded Drain Bracket, Safe Door Hitbox & `Burners` Preset (`#13`, `#15`–`#16`, `verletCable.ts`, `pitcoSg14.ts`, `sceneManager.ts`, `simEngine.ts`)**:
+  - Added `VerletCable.setRouteWaypoints()` routing all 6 Pitco millivolt wires neatly along the Robertshaw gas valve perimeter (zero diagonal `X`), seated the red drain-switch arm onto a grounded steel/brass `DrainSwitchBracket`, guarded open `fryer_door` raycasts away from the open bay/drain (`x > -0.17 && z < 0.025`), and exposed `workspace.requireManualDoorOpen` so the `Burners` camera respects manual door-open onboarding on `FRY-01..03`.
+- **2D Ladder `BR` Label, `OB-01` Ghost Node Hiding & HUD Polish (`#3`, `#6`, `#14`, `#18`, `#19d`, `LadderSchematic.tsx`, `SettingsModal.tsx`, `tutorialGuidance.ts`, `App.tsx`)**:
+  - Changed `OFM S → CAP FAN (5µF)` on `LadderSchematic.tsx` from `PR` to `BR` (`#92400e` brown / `#CC79A7` CVD) and hid the `Ghost Node` footer readout on `OB-01` (kept on `LAB-03`, `sandbox`, and non-onboarding calls).
+  - Made Walk Mode hint environment-aware (`kitchen` vs. `yard`), stopped pulsing Tablet `Work Order` on physical `fry_door_opened`, synced Settings `Auto` LOD readout + `P` (`Before Wiring Photo`) keybind + `Close (Esc)` (Main Menu) vs. `Resume (Esc)` (in-game), clamped `.target-micro-label` clear of `.tutorial-coach`, auto-closed `.bag-drawer` on tool select / `focusCam`, and removed duplicate `Stow All` from `.bag-drawer`.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **11/11** Vitest files, **109/109** tests PASS (`0` failed, `0` skipped).
+- `npm run validate:assets`: **33/33** Meshopt GLBs PASS (`0` errors).
+- `npm run build`: clean Vite production build (`dist/assets/index-BFKejqGT.js`, `490.61 kB` gzipped JS, `13.57 kB` gzipped CSS, `257.86 kB` worker).
+- `npm run test:e2e`: **24/24** Playwright E2E tests PASS (`3.9m`, incl. new `Test 24` verifying `#1`, `#3`, `#4`, `#5`, `#7`, `#10`, `#16`, `Test 8 <= 45 DC`, `Test 21` flat leak plateau `B_geom=65/B_tex=21 → 66/21`, `0` fallbacks, `0` console/deprecation/page/network errors).
+- Live Chromium `1280×800` visual re-audit on production `apps/web/dist` (`11` screenshots inspected via `read_file`): `16–38 DC`, `0` GLB fallbacks, `0` console errors, `0` `PCFSoftShadowMap` warnings, `0` page errors, `0` failed requests.
+
 ## [0.11.7] - 2026-12-29
 
 ### Fixed

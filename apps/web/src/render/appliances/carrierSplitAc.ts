@@ -1791,10 +1791,10 @@ export class CarrierSplitAcRig {
     });
     boxGroup.add(lotoHasp);
 
-    // Expanded invisible raycast hitbox on padlock hasp for forgiving beginner clicking (+0 visible tris/DC)
+    // Expanded invisible raycast hitbox on padlock hasp for forgiving beginner clicking (material.visible=false => 0 DC!)
     const haspHitbox = new THREE.Mesh(
       new THREE.BoxGeometry(0.068, 0.058, 0.056),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      new THREE.MeshBasicMaterial({ visible: false })
     );
     haspHitbox.position.set(0.0, -0.106, 0.068);
     this.haspHitboxMesh = haspHitbox;
@@ -2908,7 +2908,7 @@ export class CarrierSplitAcRig {
     this.bayLight.visible = alwaysFull || bayOpen || camDist < 2.2 * lodScale;
     this.terminalInstMesh.visible =
       (alwaysFull || bayOpen || snap.workspace.disconnectDoorOpen || snap.workspace.fusiteCoverRemoved || camDist < 2.4 * lodScale) &&
-      (lodScale >= 1.95 || bayOpen || camDist <= 2.15);
+      (lodScale >= 1.95 || camDist <= 2.25);
     if (this.ferruleInstMesh) {
       const hasMergedHw = Boolean(
         this.bayHardwareGeos.spadeBoot ||
@@ -3122,6 +3122,7 @@ export class CarrierSplitAcRig {
     const showBayInterior = alwaysFull || bayOpen || options.xray || this.elecPanelT > 0.02;
     this.contactorLegendMesh.visible = showBayInterior && camDist < 1.35;
     if (this.capSideDecalMesh) this.capSideDecalMesh.visible = showBayInterior && camDist < 2.0;
+    if (this.capDomeMesh) this.capDomeMesh.visible = showBayInterior && (lodScale >= 1.95 || camDist < 2.25);
     if (showBayInterior !== this.lastBayVisible) {
       this.lastBayVisible = showBayInterior;
       this.contactorGroup.visible = showBayInterior;
@@ -3235,8 +3236,8 @@ export class CarrierSplitAcRig {
         this.terminalInstMesh.computeBoundingSphere();
       }
 
-      // Sync component mounting screws (0 DC when bay/top closed, +1 DC only when open!)
-      const showMountScrews = bayOpen || snap.workspace.topGrilleRemoved;
+      // Sync component mounting screws (0 DC when bay/top closed or far exterior view, +1 DC only when close & open!)
+      const showMountScrews = (bayOpen || snap.workspace.topGrilleRemoved) && (lodScale >= 1.95 || camDist < 2.25);
       this.mountScrewInstMesh.visible = showMountScrews;
       const msKey = `${bayOpen ? 1 : 0}|${snap.workspace.topGrilleRemoved ? 1 : 0}|${pp.cap_dual.mountingScrewsRemoved.join(',')}|${pp.contactor.mountingScrewsRemoved.join(',')}|${pp.fan_motor.mountingScrewsRemoved.join(',')}`;
       if (msKey !== this.lastMountScrewKey && this.mountScrewInstMesh) {

@@ -2631,6 +2631,10 @@ export class SceneManager {
             this.partOverlay?.hide();
             anchorMode = 'above';
             hasProjPos = this.bagActor.getToolLabelAnchorWorldPos(tid, this.beaconVec);
+          } else if (tid === 'bag_body') {
+            this.partOverlay?.hide();
+            anchorMode = 'above';
+            hasProjPos = activeAdapter?.getBeaconWorldPos('bag_body', this.beaconVec) ?? false;
           } else if (isPitco && this.pitcoRig) {
             this.partOverlay?.hide();
             hasProjPos = this.pitcoRig.getBeaconWorldPos(tid, this.beaconVec);
