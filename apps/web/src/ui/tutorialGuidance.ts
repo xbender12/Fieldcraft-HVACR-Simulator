@@ -1,6 +1,110 @@
-import { CameraPresetKey, getApplianceKind, MeterMode, SimSnapshot } from '@hvac/schema';
-import { WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
+import {
+  CameraPresetKey,
+  getApplianceKind,
+  MeterMode,
+  PITCO_DIAGNOSTIC_THRESHOLDS,
+  PITCO_SWAP_PART_KEYS,
+  PitcoSwapPartKey,
+  SimSnapshot,
+  SwappablePartKey
+} from '@hvac/schema';
+import {
+  PITCO_PART_TERMINALS,
+  PITCO_PART_WIRES,
+  PITCO_WIRE_ENDPOINT_SPECS,
+  WIRE_ENDPOINT_SPECS
+} from '@hvac/sim-electrical';
 import type { CarrierSwapPartKey } from '../render/appliances/carrierPartSwapController.js';
+
+export interface PitcoSwapPartMeta {
+  key: PitcoSwapPartKey;
+  displayName: string;
+  shortName: string;
+  partId: string;
+  oldKey: string;
+  newKey: string;
+  ghostKey: string;
+  vanLabel: string;
+  camPreset: CameraPresetKey;
+}
+
+export const PITCO_SWAP_PART_META: Record<PitcoSwapPartKey, PitcoSwapPartMeta> = {
+  thermopile: {
+    key: 'thermopile',
+    displayName: 'Pitco 60125501 750 mV Thermopile',
+    shortName: 'Thermopile',
+    partId: 'thermopile',
+    oldKey: 'old_part_thermopile',
+    newKey: 'new_part_thermopile',
+    ghostKey: 'thermopile_ghost_socket',
+    vanLabel: 'Grab New Thermopile (60125501)',
+    camPreset: 'gas_valve'
+  },
+  hi_limit: {
+    key: 'hi_limit',
+    displayName: 'Pitco PP10084 450°F Manual-Reset Hi-Limit',
+    shortName: '450°F Hi-Limit',
+    partId: 'hi_limit',
+    oldKey: 'old_part_hi_limit',
+    newKey: 'new_part_hi_limit',
+    ghostKey: 'hi_limit_ghost_socket',
+    vanLabel: 'Grab New 450°F Hi-Limit (PP10084)',
+    camPreset: 'control_bay'
+  },
+  operating_tstat: {
+    key: 'operating_tstat',
+    displayName: 'Pitco P5047588 Operating Thermostat (200–400°F)',
+    shortName: 'Operating Tstat',
+    partId: 'operating_tstat',
+    oldKey: 'old_part_operating_tstat',
+    newKey: 'new_part_operating_tstat',
+    ghostKey: 'operating_tstat_ghost_socket',
+    vanLabel: 'Grab New Operating Tstat (P5047588)',
+    camPreset: 'control_bay'
+  },
+  gas_valve: {
+    key: 'gas_valve',
+    displayName: 'Robertshaw 7000MVRLC Millivolt Gas Valve',
+    shortName: 'Gas Valve',
+    partId: 'gas_valve',
+    oldKey: 'old_part_gas_valve',
+    newKey: 'new_part_gas_valve',
+    ghostKey: 'gas_valve_ghost_socket',
+    vanLabel: 'Grab New Gas Valve (7000MVRLC)',
+    camPreset: 'gas_valve'
+  },
+  drain_switch: {
+    key: 'drain_switch',
+    displayName: 'Drain-Valve Safety Interlock Switch',
+    shortName: 'Drain Switch',
+    partId: 'drain_switch',
+    oldKey: 'old_part_drain_switch',
+    newKey: 'new_part_drain_switch',
+    ghostKey: 'drain_switch_ghost_socket',
+    vanLabel: 'Grab New Drain Switch',
+    camPreset: 'control_bay'
+  }
+};
+
+export function isPitcoSwapPartKey(part: string): part is PitcoSwapPartKey {
+  return (PITCO_SWAP_PART_KEYS as readonly string[]).includes(part);
+}
+
+export function getWireEndpointSpec(wireId: string): { fromDefault: string; toDefault: string; movableEnd: 'from' | 'to' | 'both' } | null {
+  if (wireId in WIRE_ENDPOINT_SPECS) return WIRE_ENDPOINT_SPECS[wireId];
+  if (wireId in PITCO_WIRE_ENDPOINT_SPECS) {
+    return PITCO_WIRE_ENDPOINT_SPECS[wireId as keyof typeof PITCO_WIRE_ENDPOINT_SPECS];
+  }
+  return null;
+}
+
+const PITCO_FAULT_TO_SWAP_PART: Record<string, PitcoSwapPartKey> = {
+  pitco_welded_tstat: 'operating_tstat',
+  pitco_open_tstat: 'operating_tstat',
+  pitco_weak_thermopile: 'thermopile',
+  pitco_failed_gas_valve: 'gas_valve',
+  pitco_open_drain_switch: 'drain_switch'
+};
 
 const CAP_SWAP_WIRES = ['W_T1_CAPC', 'W_CAPC_FANR', 'W_HERM_COMPS', 'W_FAN_FANS'] as const;
 const CONTACTOR_SWAP_WIRES = [
@@ -115,11 +219,25 @@ export function resolveTargetCamPreset(targetId: string | null): CameraPresetKey
     targetId === 'gas_knob' ||
     targetId === 'gas_supply_valve' ||
     targetId === 'gas_valve' ||
+    targetId === 'gas_valve_union' ||
+    targetId === 'thermopile' ||
+    targetId === 'thermopile_ghost_socket' ||
+    targetId === 'gas_valve_ghost_socket' ||
     targetId === 'TP' ||
     targetId === 'TH_TP' ||
     targetId === 'TH'
   ) {
     return 'gas_valve';
+  }
+  if (
+    targetId === 'hi_limit' ||
+    targetId === 'operating_tstat' ||
+    targetId === 'drain_switch' ||
+    targetId === 'hi_limit_ghost_socket' ||
+    targetId === 'operating_tstat_ghost_socket' ||
+    targetId === 'drain_switch_ghost_socket'
+  ) {
+    return 'control_bay';
   }
   return null;
 }
@@ -164,6 +282,22 @@ export function getMicroTargetLabel(targetId: string | null, nextNodeLead: 'red'
   if (targetId === 'gas_knob') return 'Gas Valve Knob';
   if (targetId === 'gas_supply_valve') return 'Manual Gas Shutoff';
   if (targetId === 'gas_valve') return 'Gas Valve — Press [L]';
+  if (targetId === 'gas_valve_union') return 'Gas Valve Union — Soap Leak Check [4]';
+  if (targetId === 'thermopile') return 'Click to pull weak thermopile';
+  if (targetId === 'hi_limit') return 'Click to pull failed 450°F hi-limit';
+  if (targetId === 'operating_tstat') return 'Click to pull failed operating tstat';
+  if (targetId === 'drain_switch') return 'Click to pull failed drain switch';
+  if (targetId === 'thermopile_ghost_socket') return 'Thermopile Socket — Drag or Click to Snap In';
+  if (targetId === 'hi_limit_ghost_socket') return 'Hi-Limit Socket — Drag or Click to Snap In';
+  if (targetId === 'operating_tstat_ghost_socket') return 'Operating Tstat Socket — Drag or Click to Snap In';
+  if (targetId === 'gas_valve_ghost_socket') return 'Gas Valve Socket — Drag or Click to Snap In';
+  if (targetId === 'drain_switch_ghost_socket') return 'Drain Switch Socket — Drag or Click to Snap In';
+  if (targetId.startsWith('new_part_')) {
+    const pk = targetId.slice('new_part_'.length);
+    if (isPitcoSwapPartKey(pk)) {
+      return `New ${PITCO_SWAP_PART_META[pk].shortName} — Drag or Click to Install`;
+    }
+  }
   if (targetId === 'hi_limit_reset') return '450°F Hi-Limit Reset';
   if (targetId === 'tstat_dial') return 'Operating Tstat Dial';
   if (targetId === 'drain_handle') return 'Drain Valve Handle';
@@ -290,7 +424,13 @@ export const WIRE_PLAIN_ROLES: Record<string, string> = {
   W_Y_HPS: 'W_Y_HPS (Yellow) • Thermostat Y → High-Pressure Switch',
   W_HPS_LPS: 'W_HPS_LPS (Orange) • HPS Out → Low-Pressure Switch',
   W_LPS_COIL: 'W_LPS_COIL (Orange) • LPS Out → Contactor 24V Coil A',
-  W_COIL_C: '24V Common (Brown) • Transformer C → Contactor Coil B'
+  W_COIL_C: '24V Common (Brown) • Transformer C → Contactor Coil B',
+  W_TP_VALVE_POS: 'TP+ (Red Lead) • Thermopile + → Gas Valve TP',
+  W_TP_VALVE_NEG: 'TP− (White Lead) • Thermopile − → Gas Valve TH-TP',
+  W_TP_HL1: 'Red 16 AWG (TP → HL1) • Gas Valve TP → Hi-Limit 1',
+  W_HL2_DRAIN1: 'Orange 16 AWG (HL2 → DR1) • Hi-Limit 2 → Drain Sw 1',
+  W_DRAIN2_TSTAT1: 'Yellow 16 AWG (DR2 → TS1) • Drain Sw 2 → T-Stat 1',
+  W_TSTAT2_TH: 'White 16 AWG (TS2 → TH) • T-Stat 2 → Gas Valve TH'
 };
 
 export interface WireTargetCue {
@@ -311,7 +451,13 @@ const WIRE_TARGET_CUES: Record<string, WireTargetCue> = {
   W_T1_FANC: { colorName: 'Blue', shortLabel: 'Blue (T1)', expectedNode: 'T1', expectedLabel: 'T1' },
   W_T2_COMPR: { colorName: 'Red', shortLabel: 'Red (T2)', expectedNode: 'T2', expectedLabel: 'T2' },
   W_LPS_COIL: { colorName: 'Orange', shortLabel: 'Orange (COIL A)', expectedNode: 'COIL_A', expectedLabel: 'COIL A' },
-  W_COIL_C: { colorName: 'Brown', shortLabel: 'Brown (COIL B)', expectedNode: 'COIL_B', expectedLabel: 'COIL B' }
+  W_COIL_C: { colorName: 'Brown', shortLabel: 'Brown (COIL B)', expectedNode: 'COIL_B', expectedLabel: 'COIL B' },
+  W_TP_VALVE_POS: { colorName: 'Red', shortLabel: 'TP+ Red (TP)', expectedNode: 'TP', expectedLabel: 'TP' },
+  W_TP_VALVE_NEG: { colorName: 'White', shortLabel: 'TP− White (TH-TP)', expectedNode: 'TH_TP', expectedLabel: 'TH-TP' },
+  W_TP_HL1: { colorName: 'Red', shortLabel: 'Red (TP↔HL1)', expectedNode: 'HL_1', expectedLabel: 'HL1' },
+  W_HL2_DRAIN1: { colorName: 'Orange', shortLabel: 'Orange (HL2↔DR1)', expectedNode: 'DRAIN_1', expectedLabel: 'DR1' },
+  W_DRAIN2_TSTAT1: { colorName: 'Yellow', shortLabel: 'Yellow (DR2↔TS1)', expectedNode: 'TSTAT_1', expectedLabel: 'TS1' },
+  W_TSTAT2_TH: { colorName: 'White', shortLabel: 'White (TS2↔TH)', expectedNode: 'TH', expectedLabel: 'TH' }
 };
 
 export function getWireTargetCue(wireId: string): WireTargetCue | null {
@@ -333,6 +479,9 @@ export function formatGuidedHoverTooltip(
   if (!guidedHints) return hover.label;
   if (hover.kind === 'loto_hasp') {
     return 'Steel LOTO Hasp — Click to lock out with red padlock';
+  }
+  if (hover.kind === 'gas_valve_union') {
+    return 'Gas Valve Union — Click with [4] Big Blu Soap for NFPA 54 leak check';
   }
   if (hover.kind === 'terminal' && hover.nodeId) {
     if (heldWireId) {
@@ -551,16 +700,68 @@ export function getMicroStepsForKey(checkKey: string, snap: SimSnapshot): MicroS
       ];
     case 'fry_fault_repaired': {
       const f = snap.fryer;
+      const activePitcoSwaps = getActivePitcoSwapParts(snap);
+      if (activePitcoSwaps.length > 0) {
+        const ws = snap.workspace;
+        const allPulledOrNew = activePitcoSwaps.every((pk) => ws.physicalParts?.[pk]?.mountedState !== 'original');
+        const allStagedOrNew = activePitcoSwaps.every(
+          (pk) => ws.physicalParts?.[pk]?.stagedNew || ws.physicalParts?.[pk]?.mountedState === 'new_installed'
+        );
+        const allNewInstalled = activePitcoSwaps.every((pk) => ws.physicalParts?.[pk]?.mountedState === 'new_installed');
+        const anyDetached = activePitcoSwaps.some((pk) =>
+          PITCO_PART_WIRES[pk].some((wid) => e.wires[wid]?.status === 'detached')
+        );
+        const anyMiswired = ws.miswiredWireIds.some((wid) =>
+          activePitcoSwaps.some((pk) => (PITCO_PART_WIRES[pk] as readonly string[]).includes(wid))
+        );
+        const names = activePitcoSwaps.map((pk) => PITCO_SWAP_PART_META[pk].shortName).join(' & ');
+        return [
+          {
+            label: `Unplug leads & pull failed ${names}`,
+            done: allPulledOrNew
+          },
+          {
+            label: `Grab new ${names} (Tablet [T] → Van Parts → beside bag)`,
+            done: allStagedOrNew
+          },
+          {
+            label: `Snap new ${names} into glowing green Ghost Socket(s)`,
+            done: allNewInstalled
+          },
+          {
+            label: 'Reconnect all millivolt spade leads',
+            done: allNewInstalled && !anyDetached && !anyMiswired
+          },
+          ...(f?.gasFittingsDisturbed
+            ? [{ label: 'Soap-check gas valve union with [4] Soap (NFPA 54)', done: Boolean(f.gasLeakSoapChecked) }]
+            : []),
+          ...(f?.hiLimitTripped || snap.activeFaultIds.includes('pitco_tripped_hi_limit')
+            ? [{
+                label: `Reset ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF}°F Hi-Limit (cooled < ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitResetBelowF}°F)`,
+                done: Boolean(!f?.hiLimitTripped)
+              }]
+            : [])
+        ];
+      }
       return [
         { label: `Clear active fryer faults (${snap.activeFaultIds.length} remaining)`, done: snap.activeFaultIds.length === 0 },
+        ...(f?.gasFittingsDisturbed
+          ? [{ label: 'Soap-check gas valve union with [4] Soap (NFPA 54)', done: Boolean(f.gasLeakSoapChecked) }]
+          : []),
         ...(f?.hiLimitTripped
-          ? [{ label: 'Reset 450°F Hi-Limit (once cooled < 405°F)', done: !f.hiLimitTripped }]
+          ? [{
+              label: `Reset ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF}°F Hi-Limit (once cooled < ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitResetBelowF}°F)`,
+              done: !f.hiLimitTripped
+            }]
           : [])
       ];
     }
     case 'fry_returned_to_service': {
       const f = snap.fryer;
       return [
+        ...(f?.gasFittingsDisturbed
+          ? [{ label: 'Soap-check disturbed gas valve union ([4] Soap)', done: Boolean(f.gasLeakSoapChecked) }]
+          : []),
         { label: 'Gas supply ON & pilot lit', done: Boolean(f?.gasSupplyOpen && f?.pilotLit) },
         { label: 'Gas knob switched to ON', done: f?.gasKnob === 'ON' },
         { label: 'Drain valve closed & front door shut', done: Boolean(f?.drainValveClosed && !f?.doorOpen) },
@@ -712,7 +913,7 @@ function getMissingOrMiswiredNodesForPart(part: 'cap_dual' | 'contactor', snap: 
 function resolveCarrierPartSwapGuidance(
   part: CarrierSwapPartKey,
   snap: SimSnapshot,
-  selectedSwapPart: CarrierSwapPartKey | null
+  selectedSwapPart: SwappablePartKey | null
 ): PartSwapGuidance | null {
   const ws = snap.workspace;
   const pp = ws.physicalParts?.[part];
@@ -933,10 +1134,168 @@ function resolveCarrierPartSwapGuidance(
   return null;
 }
 
+function getActivePitcoSwapParts(snap: SimSnapshot): PitcoSwapPartKey[] {
+  const parts = new Set<PitcoSwapPartKey>();
+  for (const fid of snap.activeFaultIds) {
+    const mapped = PITCO_FAULT_TO_SWAP_PART[fid];
+    if (mapped) parts.add(mapped);
+  }
+  for (const pk of PITCO_SWAP_PART_KEYS) {
+    const pp = snap.workspace.physicalParts?.[pk];
+    if (!pp) continue;
+    if (pp.mountedState === 'removed' || pp.stagedNew) {
+      parts.add(pk);
+    } else if (pp.mountedState === 'new_installed') {
+      const anyDetached = PITCO_PART_WIRES[pk].some((wid) => snap.electrical.wires[wid]?.status === 'detached');
+      const anyMiswired = snap.workspace.miswiredWireIds.some((wid) =>
+        (PITCO_PART_WIRES[pk] as readonly string[]).includes(wid)
+      );
+      if (anyDetached || anyMiswired) parts.add(pk);
+    }
+  }
+  return Array.from(parts);
+}
+
+function getAttachedPitcoNodesForPart(part: PitcoSwapPartKey, snap: SimSnapshot): string[] {
+  const wireIds = PITCO_PART_WIRES[part];
+  const partTerms = new Set<string>(PITCO_PART_TERMINALS[part]);
+  const nodes = new Set<string>();
+  for (const wid of wireIds) {
+    const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+    const ws = snap.electrical.wires[wid];
+    if (!spec || !ws || ws.status === 'detached') continue;
+    const f = ws.fromNodeId ?? spec.fromDefault;
+    const t = ws.toNodeId ?? spec.toDefault;
+    if (partTerms.size === 0) {
+      // Thermopile leads terminate on gas valve TP / TH_TP
+      if (t) nodes.add(t);
+    } else {
+      if (f && partTerms.has(f)) nodes.add(f);
+      if (t && partTerms.has(t)) nodes.add(t);
+    }
+  }
+  return Array.from(nodes);
+}
+
+function resolvePitcoPartSwapGuidance(
+  part: PitcoSwapPartKey,
+  snap: SimSnapshot,
+  selectedSwapPart: SwappablePartKey | null
+): PartSwapGuidance | null {
+  const ws = snap.workspace;
+  const pp = ws.physicalParts?.[part];
+  if (!pp) return null;
+  const meta = PITCO_SWAP_PART_META[part];
+
+  if (!ws.bagPlaced) {
+    return {
+      beaconKey: 'bag_ring',
+      batchTargetIds: [],
+      batchMicroLabel: null,
+      substepCallout: 'Set down your Tool Bag first so replacement fryer parts have a clean staging box',
+      requiredDockTool: null
+    };
+  }
+
+  if (pp.mountedState === 'original') {
+    const attached = getAttachedPitcoNodesForPart(part, snap);
+    if (attached.length > 0) {
+      return {
+        beaconKey: attached[0],
+        batchTargetIds: attached,
+        batchMicroLabel: `Unplug ${meta.shortName} leads (${attached.length} left)`,
+        substepCallout: `Unplug millivolt lead(s) from ${meta.shortName}: ${attached.map(shortNodeLabel).join(', ')}`,
+        requiredDockTool: null
+      };
+    }
+    return {
+      beaconKey: part,
+      batchTargetIds: [],
+      batchMicroLabel: `Click to pull failed ${meta.shortName}`,
+      substepCallout: `Pull the failed ${meta.shortName} to the salvage mat beside your bag to reveal the green Ghost Socket`,
+      requiredDockTool: null
+    };
+  }
+
+  if (pp.mountedState === 'removed') {
+    if (!pp.stagedNew) {
+      return {
+        beaconKey: 'tablet',
+        batchTargetIds: [],
+        batchMicroLabel: null,
+        substepCallout: `Open Tablet [T] → Van Parts → ${meta.vanLabel} (spawns beside your Tool Bag)`,
+        requiredDockTool: null
+      };
+    }
+    if (selectedSwapPart === part) {
+      return {
+        beaconKey: meta.ghostKey,
+        batchTargetIds: [],
+        batchMicroLabel: `${meta.shortName} Ghost Socket — Click to Snap In`,
+        substepCallout: `Holding new ${meta.shortName} — click (or drag into) the glowing green Ghost Socket to snap it in!`,
+        requiredDockTool: null
+      };
+    }
+    return {
+      beaconKey: meta.newKey,
+      batchTargetIds: [],
+      batchMicroLabel: `New ${meta.shortName} — Drag or Click to Install`,
+      substepCallout: `Drag the new ${meta.shortName} from the box beside your bag into the green Ghost Socket (or click it, then click the socket)`,
+      requiredDockTool: null
+    };
+  }
+
+  // New part installed -> check for miswired or detached leads
+  const wireIds = PITCO_PART_WIRES[part];
+  const partTerms = new Set<string>(PITCO_PART_TERMINALS[part]);
+  for (const wid of wireIds) {
+    const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+    const wst = snap.electrical.wires[wid];
+    const cue = getWireTargetCue(wid);
+    if (!spec || !wst || !cue) continue;
+    if (wst.status === 'detached') {
+      const targetNode =
+        wst.toNodeId === null
+          ? spec.toDefault
+          : wst.fromNodeId === null
+            ? spec.fromDefault
+            : partTerms.size > 0 && partTerms.has(spec.toDefault)
+              ? spec.toDefault
+              : spec.fromDefault;
+      return {
+        beaconKey: targetNode,
+        batchTargetIds: [targetNode],
+        batchMicroLabel: `Reconnect ${cue.shortLabel} → ${shortNodeLabel(targetNode)}`,
+        substepCallout: `Reconnect ${cue.shortLabel} onto glowing ${shortNodeLabel(targetNode)}`,
+        requiredDockTool: null
+      };
+    }
+    const f = wst.fromNodeId ?? spec.fromDefault;
+    const t = wst.toNodeId ?? spec.toDefault;
+    const ok =
+      (f === spec.fromDefault && t === spec.toDefault) ||
+      (f === spec.toDefault && t === spec.fromDefault);
+    if (!ok) {
+      const wrongNode = t !== spec.toDefault && t !== spec.fromDefault ? t : f;
+      const msg = `Wrong terminal: ${cue.shortLabel} is on ${shortNodeLabel(wrongNode)} — click to lift & move to ${cue.expectedLabel}!`;
+      return {
+        beaconKey: wrongNode,
+        batchTargetIds: [wrongNode],
+        batchMicroLabel: 'Wrong terminal — click to move lead',
+        substepCallout: msg,
+        wrongTerminalWarning: msg,
+        requiredDockTool: null
+      };
+    }
+  }
+
+  return null;
+}
+
 export function getActiveObjective(
   snap: SimSnapshot,
   tapProbeTarget: 'red' | 'black',
-  selectedSwapPart: CarrierSwapPartKey | null = null
+  selectedSwapPart: SwappablePartKey | null = null
 ): ActiveObjectiveInfo | null {
   const steps = snap.ticket.onboardingSteps;
   if (!snap.ticket.isOnboarding || !steps || steps.length === 0) return null;
@@ -1523,21 +1882,64 @@ export function getActiveObjective(
       batchMicroLabel = 'Manual Gas Shutoff — OFF';
       substepCallout = 'Shut off manual gas supply (or set Gas Knob to OFF) before servicing combustion parts';
       break;
-    case 'fry_fault_repaired':
-      if (snap.activeFaultIds.length > 0) {
-        beaconKey = 'tablet';
-        substepCallout = 'Open Tablet [T] → Van Parts to repair/replace the faulty fryer component(s)';
+    case 'fry_fault_repaired': {
+      const activeSwaps = getActivePitcoSwapParts(snap);
+      const needsSoap = Boolean(snap.fryer?.gasFittingsDisturbed && !snap.fryer?.gasLeakSoapChecked);
+      if (snap.activeFaultIds.length > 0 || activeSwaps.length > 0) {
+        // Prioritize any removed/staged swap part first, then active faulty swappable part
+        const prioritized = [
+          ...activeSwaps.filter((pk) => snap.workspace.physicalParts?.[pk]?.mountedState === 'removed'),
+          ...activeSwaps.filter((pk) => snap.workspace.physicalParts?.[pk]?.mountedState === 'original'),
+          ...activeSwaps.filter((pk) => snap.workspace.physicalParts?.[pk]?.mountedState === 'new_installed')
+        ];
+        const nextSwap = prioritized.find((pk) => {
+          const g = resolvePitcoPartSwapGuidance(pk, snap, selectedSwapPart);
+          return g !== null;
+        });
+        if (nextSwap) {
+          const g = resolvePitcoPartSwapGuidance(nextSwap, snap, selectedSwapPart);
+          if (g) {
+            beaconKey = g.beaconKey;
+            batchTargetIds = g.batchTargetIds;
+            batchMicroLabel = g.batchMicroLabel;
+            substepCallout = g.substepCallout;
+            requiredDockTool = g.requiredDockTool;
+            if (g.wrongTerminalWarning) swapWrongTerminalWarning = g.wrongTerminalWarning;
+            break;
+          }
+        }
+        if (snap.activeFaultIds.length > 0) {
+          beaconKey = 'tablet';
+          substepCallout = 'Open Tablet [T] → Van Parts to repair/replace the remaining fryer fault(s)';
+          break;
+        }
+      }
+      if (needsSoap) {
+        requiredDockTool = snap.workspace.activeToolId === 'leak_big_blu' ? null : 'soap';
+        beaconKey = snap.workspace.bagOpen && snap.workspace.activeToolId !== 'leak_big_blu'
+          ? 'bag_tool_soap'
+          : 'gas_valve_union';
+        batchMicroLabel = beaconKey === 'bag_tool_soap'
+          ? 'Big Blu Soap — Grab'
+          : 'Gas Valve Union — Soap Leak Check [4]';
+        substepCallout = 'Equip [4] Big Blu Soap and click the gas valve union to complete the NFPA 54 leak check';
       } else if (snap.fryer?.hiLimitTripped) {
         beaconKey = 'hi_limit_reset';
-        batchMicroLabel = '450°F Hi-Limit — Reset';
-        substepCallout = 'Once oil cools below 405°F, click the red Hi-Limit reset button (or Tablet → Van Parts)';
+        batchMicroLabel = `${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF}°F Hi-Limit — Reset`;
+        substepCallout = `Once oil cools below ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitResetBelowF}°F, click the red Hi-Limit reset button (or Tablet → Van Parts)`;
       } else {
         beaconKey = null;
       }
       break;
+    }
     case 'fry_returned_to_service': {
       const f = snap.fryer;
-      if (f && !f.gasSupplyOpen) {
+      if (f && f.gasFittingsDisturbed && !f.gasLeakSoapChecked) {
+        requiredDockTool = snap.workspace.activeToolId === 'leak_big_blu' ? null : 'soap';
+        beaconKey = 'gas_valve_union';
+        batchMicroLabel = 'Gas Valve Union — Soap Leak Check [4]';
+        substepCallout = 'Equip [4] Big Blu Soap and click the disturbed gas valve union (NFPA 54)';
+      } else if (f && !f.gasSupplyOpen) {
         beaconKey = 'gas_supply_valve';
         batchMicroLabel = 'Manual Gas Supply — ON';
         substepCallout = 'Reopen the manual gas supply valve';
@@ -1832,6 +2234,11 @@ export function getTabletTutorialTarget(snap: SimSnapshot): TabletTutorialTarget
         : null;
     case 'fry_fault_repaired': {
       for (const fid of snap.activeFaultIds) {
+        const swapPart = PITCO_FAULT_TO_SWAP_PART[fid];
+        if (swapPart) {
+          const pp = snap.workspace.physicalParts?.[swapPart];
+          if (pp && (pp.stagedNew || pp.mountedState === 'new_installed')) continue;
+        }
         const mapped = FAULT_TO_TABLET_ACTION[fid];
         if (mapped) return { tab: 'parts', action: mapped.action, label: mapped.label };
       }

@@ -3,7 +3,7 @@ import { CameraPresetKey, getApplianceKind, SimSnapshot } from '@hvac/schema';
 import { getTermsForStep, TRADE_GLOSSARY } from './glossary.js';
 import { getActiveObjective, getGeneralWrongRangeWarning, hasAnyToolDeployed, translateLiveReading } from './tutorialGuidance.js';
 import type { HighlightTargetSpec } from '../render/sceneManager.js';
-import type { CarrierSwapPartKey } from '../render/appliances/carrierPartSwapController.js';
+import type { SwappablePartKey } from '@hvac/schema';
 
 interface Props {
   snapshot: SimSnapshot;
@@ -12,7 +12,7 @@ interface Props {
   fadingScaffolds: boolean;
   schematicOpen?: boolean;
   tapProbeTarget: 'red' | 'black';
-  selectedSwapPart?: CarrierSwapPartKey | null;
+  selectedSwapPart?: SwappablePartKey | null;
   onMinimizedChange?: (minimized: boolean) => void;
   onToggleGuidedHints: () => void;
   onHighlightChange: (spec: HighlightTargetSpec) => void;

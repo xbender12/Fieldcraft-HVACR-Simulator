@@ -4589,5 +4589,245 @@ button.danger {
   color: #a7f3d0;
 }
 
+/* Hot-Side Pocket Reference Card & Pitco Staged Part / NFPA 54 Soap Cues */
+.hot-card-backdrop {
+  z-index: 160;
+}
+
+.hot-card-modal {
+  width: min(560px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 32px);
+  border-color: rgba(249, 115, 22, 0.65);
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+}
+
+.hot-card-head {
+  background: linear-gradient(90deg, rgba(67, 20, 7, 0.94), rgba(15, 23, 42, 0.94));
+  border-bottom: 1px solid rgba(249, 115, 22, 0.45);
+  gap: 8px;
+}
+
+.hot-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px;
+}
+
+.hot-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hot-card-content.compact {
+  gap: 7px;
+}
+
+.hot-card-section {
+  background: rgba(2, 6, 23, 0.48);
+  border: 1px solid #334155;
+  border-left: 3px solid #f97316;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hot-card-section-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fdba74;
+}
+
+.hot-card-formulas {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  word-break: break-word;
+}
+
+.hot-card-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.hot-card-kv {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+
+.hot-card-kv-label {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+}
+
+.hot-card-kv b {
+  font-size: 11px;
+  color: #f8fafc;
+  font-family: monospace;
+  white-space: nowrap;
+}
+
+.hot-card-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hot-card-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid #334155;
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+}
+
+.hot-card-check.ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+
+.hot-card-check.warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.hot-card-check.alert {
+  border-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.48);
+  color: #fef3c7;
+  font-weight: 700;
+}
+
+.hot-card-check.muted {
+  color: #94a3b8;
+}
+
+.hot-card-soap-cta {
+  width: 100%;
+  padding: 8px 10px;
+  background: rgba(180, 83, 9, 0.9);
+  border: 1px solid #fbbf24;
+  color: #fef3c7;
+  font-weight: 800;
+  font-size: 11.5px;
+}
+
+.pitco-part-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  min-width: 0;
+}
+
+.pitco-part-status {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.pitco-part-status.staged {
+  background: rgba(2, 132, 199, 0.28);
+  border: 1px solid #38bdf8;
+  color: #bae6fd;
+}
+
+.pitco-part-status.pulled {
+  background: rgba(180, 83, 9, 0.3);
+  border: 1px solid #f59e0b;
+  color: #fde68a;
+}
+
+.pitco-part-status.installed {
+  background: rgba(5, 150, 105, 0.28);
+  border: 1px solid #10b981;
+  color: #a7f3d0;
+}
+
+.soap-btn-due {
+  border-color: #f59e0b !important;
+  background: rgba(120, 53, 15, 0.65) !important;
+  color: #fef3c7 !important;
+}
+
+.soap-reminder-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  background: #f59e0b;
+  color: #0f172a;
+  vertical-align: middle;
+}
+
+.soap-alert-strip {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid #f59e0b;
+  background: rgba(120, 53, 15, 0.42);
+  color: #fef3c7;
+  font-size: 11px;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.soap-hud-badge {
+  border-color: #f59e0b !important;
+  color: #fef3c7 !important;
+  animation: pulseGlow 1.8s ease-in-out infinite;
+}
+
+@media (max-width: 520px) {
+  .hot-card-kv-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hot-card-kv b {
+    font-size: 10.5px;
+  }
+  .hot-card-head h3 {
+    font-size: 12.5px !important;
+  }
+}
+
+
 
 

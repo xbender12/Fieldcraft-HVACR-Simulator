@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getApplianceKind, JobTicket, SimSnapshot } from '@hvac/schema';
+import { getApplianceKind, JobTicket, PITCO_DIAGNOSTIC_THRESHOLDS, SimSnapshot } from '@hvac/schema';
 import {
   CARRIER_24SCA536_DEF,
   FRYER_ONBOARDING_TICKETS,
@@ -9,14 +9,19 @@ import {
   PITCO_SG14_FAULTS,
   SPLIT_AC_FAULTS
 } from '@hvac/catalog';
+import { PITCO_WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
 import { createSimEngine } from '../../worker/simEngine.js';
 import { getTermsForStep, TRADE_GLOSSARY } from '../glossary.js';
 import {
   classifyHighlightKind,
+  formatGuidedHoverTooltip,
   getActiveObjective,
   getMicroTargetLabel,
   getTabletTutorialTarget,
+  getWireEndpointSpec,
+  getWireTargetCue,
   METER_MODE_LABELS,
+  PITCO_SWAP_PART_META,
   resolveTargetCamPreset,
   TabletTargetAction,
   TabletTargetTab
@@ -494,5 +499,109 @@ describe('tutorialGuidance & glossary coverage across OB-01..04, FRY-01..03, LAB
       expect(target!.tab).toBe('parts');
       expect(VALID_TABLET_ACTIONS.has(target!.action)).toBe(true);
     }
+  });
+
+  it('guides FRY-03 physical swaps, Pitco wire cues, gas_valve_union soap check, and Hi-Limit reset', () => {
+    // Check all 6 Pitco wires expose valid endpoint specs, target cues, and tooltips
+    for (const [wireId, spec] of Object.entries(PITCO_WIRE_ENDPOINT_SPECS)) {
+      expect(getWireEndpointSpec(wireId)).toEqual(spec);
+      const cue = getWireTargetCue(wireId);
+      expect(cue, `missing cue for ${wireId}`).not.toBeNull();
+      const tip = formatGuidedHoverTooltip(
+        { label: spec.label, kind: 'terminal', nodeId: cue!.expectedNode },
+        'red',
+        true,
+        wireId
+      );
+      expect(tip).toContain(cue!.shortLabel);
+    }
+    expect(resolveTargetCamPreset('gas_valve_union')).toBe('gas_valve');
+    expect(formatGuidedHoverTooltip({ label: 'Gas Union', kind: 'gas_valve_union' }, 'red', true)).toContain('NFPA 54');
+
+    const fry3 = makeInitialSnap(FRYER_ONBOARDING_TICKETS[2]);
+    expect(fry3.ticket.onboardingSteps?.map((s) => s.checkKey)).toEqual([
+      'fry_door_opened',
+      'fry_probed_loaded_mv',
+      'wiring_photo_snapped',
+      'fry_gas_off',
+      'fry_fault_repaired',
+      'fry_returned_to_service'
+    ]);
+
+    const repairBase: SimSnapshot = {
+      ...fry3,
+      completedOnboardingSteps: ['fry_door_opened', 'fry_probed_loaded_mv', 'wiring_photo_snapped', 'fry_gas_off'],
+      workspace: { ...fry3.workspace, bagPlaced: true },
+      fryer: fry3.fryer ? { ...fry3.fryer, doorOpen: true, gasSupplyOpen: false, gasKnob: 'OFF' } : undefined
+    };
+
+    // 1. Starts by unplugging leads on failed operating_tstat
+    const s1 = getActiveObjective(repairBase, 'red');
+    expect(s1?.checkKey).toBe('fry_fault_repaired');
+    expect(s1?.microLabel).toContain(PITCO_SWAP_PART_META.operating_tstat.shortName);
+    expect(s1?.microSteps.some((m) => m.label.includes('Unplug leads'))).toBe(true);
+    expect(s1?.microSteps.some((m) => m.label.includes('Ghost Socket'))).toBe(true);
+
+    // 2. Leads detached on operating_tstat -> highlights pulling failed operating_tstat
+    const tstatDetachedWires = { ...repairBase.electrical.wires };
+    for (const wid of ['W_DRAIN2_TSTAT1', 'W_TSTAT2_TH']) {
+      tstatDetachedWires[wid] = { ...tstatDetachedWires[wid], status: 'detached', toNodeId: null };
+    }
+    const s2 = getActiveObjective(
+      { ...repairBase, electrical: { ...repairBase.electrical, wires: tstatDetachedWires } },
+      'red'
+    );
+    expect(s2?.highlightTargetId).toBe('operating_tstat');
+
+    // 3. Operating tstat pulled & staged -> highlights new_part_operating_tstat then ghost socket when held
+    const tstatRemovedStaged: SimSnapshot = {
+      ...repairBase,
+      electrical: { ...repairBase.electrical, wires: tstatDetachedWires },
+      workspace: {
+        ...repairBase.workspace,
+        physicalParts: {
+          ...repairBase.workspace.physicalParts,
+          operating_tstat: {
+            ...repairBase.workspace.physicalParts.operating_tstat,
+            mountedState: 'removed',
+            stagedNew: true
+          }
+        }
+      }
+    };
+    expect(getActiveObjective(tstatRemovedStaged, 'red', null)?.highlightTargetId).toBe('new_part_operating_tstat');
+    expect(getActiveObjective(tstatRemovedStaged, 'red', 'operating_tstat')?.highlightTargetId).toBe(
+      'operating_tstat_ghost_socket'
+    );
+
+    // 4. Both faults cleared, gas fittings disturbed & not soap-checked -> highlights gas_valve_union & pulses soap tool
+    const soapPending: SimSnapshot = {
+      ...repairBase,
+      activeFaultIds: [],
+      fryer: repairBase.fryer
+        ? { ...repairBase.fryer, gasFittingsDisturbed: true, gasLeakSoapChecked: false, hiLimitTripped: true }
+        : undefined
+    };
+    const s4 = getActiveObjective(soapPending, 'red');
+    expect(s4?.highlightTargetId).toBe('gas_valve_union');
+    expect(s4?.requiredDockTool).toBe('soap');
+    expect(s4?.microSteps.some((m) => m.label.includes('NFPA 54') && !m.done)).toBe(true);
+
+    // 5. Soap checked, hi-limit still tripped -> highlights hi_limit_reset with threshold numbers from PITCO_DIAGNOSTIC_THRESHOLDS
+    const hiLimitPending: SimSnapshot = {
+      ...soapPending,
+      fryer: soapPending.fryer ? { ...soapPending.fryer, gasLeakSoapChecked: true } : undefined
+    };
+    const s5 = getActiveObjective(hiLimitPending, 'red');
+    expect(s5?.highlightTargetId).toBe('hi_limit_reset');
+    expect(s5?.substepCallout).toContain(String(PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitResetBelowF));
+    expect(s5?.microLabel).toContain(String(PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF));
+
+    // 6. Tablet target skips already-staged Pitco parts so Van Parts stops pulsing once staged
+    expect(getTabletTutorialTarget(tstatRemovedStaged)).toEqual({
+      tab: 'parts',
+      action: 'replace_thermopile',
+      label: 'Replace Thermopile'
+    });
   });
 });
