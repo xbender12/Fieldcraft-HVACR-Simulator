@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PITCO_DIAGNOSTIC_THRESHOLDS,
+  PITCO_SWAP_PART_KEYS,
+  PitcoSwapPartKeySchema,
+  SwappablePartKeySchema
+} from '@hvac/schema';
+import {
   APPLIANCE_PLUGIN_REGISTRY,
   FRYER_ONBOARDING_TICKETS,
   getAppliancePlugin,
@@ -8,6 +14,7 @@ import {
   PITCO_DISPATCH_TICKETS,
   PITCO_SANDBOX_TICKET
 } from '@hvac/catalog';
+import { PITCO_PART_WIRES, PITCO_WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
 import { isDateLabelConsistentWithSeason } from '@hvac/sim-career';
 import { createSimEngine, getWorkerApplianceAdapter } from './simEngine.js';
 
@@ -258,10 +265,16 @@ describe('Work-Order Sign-Off Gate, requireManualDoorOpen & Sandbox Environment 
     expect(pitco01.workspace.requireManualDoorOpen).toBe(false);
     expect(pitco01.signOffGate.canSignOff).toBe(false);
 
-    // Resolve weak thermopile cleanly on Pitco without touching any Carrier screws/LOTO
+    // Resolve weak thermopile cleanly via real physical swap lifecycle on Pitco (without touching Carrier screws/LOTO or needing gas-union soap check)
     engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true });
     engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: false });
-    engine.dispatch({ type: 'REPLACE_FRYER_PART', part: 'thermopile' });
+    engine.dispatch({ type: 'STAGE_PART', part: 'thermopile' });
+    engine.dispatch({ type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_POS', hold: false });
+    engine.dispatch({ type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_NEG', hold: false });
+    engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'thermopile' });
+    engine.dispatch({ type: 'INSTALL_STAGED_PART', part: 'thermopile' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP' });
     engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: true });
     engine.dispatch({ type: 'SET_GAS_KNOB', position: 'PILOT' });
     engine.dispatch({ type: 'HOLD_PILOT_IGNITE', holdSec: 5 });
@@ -269,6 +282,8 @@ describe('Work-Order Sign-Off Gate, requireManualDoorOpen & Sandbox Environment 
     engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: false });
     const pitcoReady = engine.dispatch({ type: 'STOW_TOOL' }).snapshot;
 
+    expect(pitcoReady.fryer?.gasFittingsDisturbed).toBe(false);
+    expect(pitcoReady.signOffGate.items.some((i) => i.id === 'pitco_soap_leak_check')).toBe(false);
     expect(pitcoReady.signOffGate.canSignOff).toBe(true);
     const pitcoSubmit = engine.dispatch({ type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' });
     expect(pitcoSubmit.invoice?.integrityBlocked).toBe(false);
@@ -363,5 +378,238 @@ describe('Work-Order Sign-Off Gate, requireManualDoorOpen & Sandbox Environment 
     expect(
       isDateLabelConsistentWithSeason(snap.environment?.calendarDateLabel, snap.environment!.season)
     ).toBe(true);
+  });
+});
+
+describe('Pitco SG14 Physical Swap Lifecycle, Safety Guards & NFPA 54 Sign-Off Gate', () => {
+  it('enforces fuel-side gas-OFF guard and wires-first guard across all 5 swappable Pitco parts', () => {
+    const engine = createSimEngine();
+    engine.dispatch({
+      type: 'LOAD_TICKET',
+      ticket: PITCO_SANDBOX_TICKET,
+      mode: 'sandbox'
+    });
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true });
+
+    // 1. Fuel-side parts (thermopile, gas_valve) blocked while gas is live & knob ON, recording safety violation
+    let snap = engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'thermopile' }).snapshot;
+    expect(snap.workspace.physicalParts.thermopile.mountedState).toBe('original');
+    expect(snap.statusMessages[0]).toMatch(/SAFETY BLOCK|OFF/i);
+    expect(snap.safetyViolations.length).toBe(1);
+
+    snap = engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'gas_valve' }).snapshot;
+    expect(snap.workspace.physicalParts.gas_valve.mountedState).toBe('original');
+    expect(snap.statusMessages[0]).toMatch(/SAFETY BLOCK|OFF/i);
+    expect(snap.safetyViolations.length).toBe(2);
+
+    // Shut off gas -> now wires-first guard blocks removal and lists exact remaining leads for every part
+    engine.dispatch({ type: 'SET_GAS_KNOB', position: 'OFF' });
+    for (const part of PITCO_SWAP_PART_KEYS) {
+      expect(() => PitcoSwapPartKeySchema.parse(part)).not.toThrow();
+      expect(() => SwappablePartKeySchema.parse(part)).not.toThrow();
+      snap = engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part }).snapshot;
+      expect(snap.workspace.physicalParts[part].mountedState, `${part} blocked by seated leads`).toBe('original');
+      for (const wid of PITCO_PART_WIRES[part]) {
+        expect(snap.statusMessages[0], `${part} message lists ${wid}`).toContain(wid);
+      }
+    }
+  });
+
+  it('redirects REPLACE_FRYER_PART to staging for swappable parts while keeping pilot_orifice & clean_spades direct', () => {
+    const engine = createSimEngine();
+    engine.dispatch({
+      type: 'LOAD_TICKET',
+      ticket: {
+        ...PITCO_SANDBOX_TICKET,
+        ticketId: 'PITCO-DIRECT-TEST',
+        activeFaultIds: ['pitco_weak_thermopile', 'pitco_clogged_pilot', 'pitco_corroded_spades']
+      },
+      mode: 'career'
+    });
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true });
+    engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: false });
+
+    // REPLACE_FRYER_PART on swappable thermopile stages it (no instant teleport-replace)
+    let snap = engine.dispatch({ type: 'REPLACE_FRYER_PART', part: 'thermopile' }).snapshot;
+    expect(snap.workspace.physicalParts.thermopile.stagedNew).toBe(true);
+    expect(snap.workspace.physicalParts.thermopile.mountedState).toBe('original');
+    expect(snap.activeFaultIds).toContain('pitco_weak_thermopile');
+
+    // Direct non-swap actions clean_spades & pilot_orifice resolve immediately
+    snap = engine.dispatch({ type: 'REPLACE_FRYER_PART', part: 'clean_spades' }).snapshot;
+    expect(snap.activeFaultIds).not.toContain('pitco_corroded_spades');
+    snap = engine.dispatch({ type: 'REPLACE_FRYER_PART', part: 'pilot_orifice' }).snapshot;
+    expect(snap.activeFaultIds).not.toContain('pitco_clogged_pilot');
+  });
+
+  it('reflects physical removal in MNA/vat, gives Wrong terminal feedback, and enforces NFPA 54 soap gate only when gas_valve disturbed', () => {
+    const engine = createSimEngine();
+    engine.dispatch({
+      type: 'LOAD_TICKET',
+      ticket: {
+        ...PITCO_DISPATCH_TICKETS[2],
+        ticketId: 'PITCO-VALVE-SWAP',
+        activeFaultIds: ['pitco_failed_gas_valve']
+      },
+      mode: 'career'
+    });
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true });
+    engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: false });
+
+    // Stage new gas valve, unplug all 4 leads, remove old valve
+    engine.dispatch({ type: 'STAGE_PART', part: 'gas_valve' });
+    for (const wid of PITCO_PART_WIRES.gas_valve) {
+      engine.dispatch({ type: 'DETACH_WIRE', wireId: wid, hold: false });
+    }
+    let snap = engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'gas_valve' }).snapshot;
+    expect(snap.workspace.physicalParts.gas_valve.mountedState).toBe('removed');
+    expect(snap.fryer!.pilotLit).toBe(false);
+    expect(snap.fryer!.mainBurnersFiring).toBe(false);
+    expect(snap.fryer!.gasFittingsDisturbed).toBe(true);
+    expect(snap.fryer!.gasLeakSoapChecked).toBe(false);
+    expect(snap.signOffGate.items.some((i) => i.id === 'pitco_parts_mounted' && !i.passed)).toBe(true);
+
+    // Soap check blocked while gas valve is still removed
+    snap = engine.dispatch({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' }).snapshot;
+    expect(snap.fryer!.gasLeakSoapChecked).toBe(false);
+
+    // Install staged gas valve -> clears pitco_failed_gas_valve & keeps gasFittingsDisturbed = true
+    snap = engine.dispatch({ type: 'INSTALL_STAGED_PART', part: 'gas_valve' }).snapshot;
+    expect(snap.workspace.physicalParts.gas_valve.mountedState).toBe('new_installed');
+    expect(snap.workspace.physicalParts.gas_valve.stagedNew).toBe(false);
+    expect(snap.activeFaultIds).toEqual([]);
+    expect(snap.fryer!.gasFittingsDisturbed).toBe(true);
+    expect(snap.fryer!.gasLeakSoapChecked).toBe(false);
+
+    // Wrong terminal feedback on Pitco wire
+    snap = engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TH' }).snapshot;
+    expect(snap.statusMessages[0]).toMatch(/^Wrong terminal:/);
+    expect(snap.workspace.miswiredWireIds).toContain('W_TP_VALVE_POS');
+    expect(snap.signOffGate.items.some((i) => i.id === 'pitco_wiring_intact' && !i.passed)).toBe(true);
+
+    // Re-land all 4 gas valve wires onto their proper terminals
+    engine.dispatch({ type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_POS' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_HL1', targetNodeId: 'HL_1' });
+    snap = engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TSTAT2_TH', targetNodeId: 'TH' }).snapshot;
+    expect(snap.workspace.miswiredWireIds).toEqual([]);
+
+    // Restore gas, relight pilot, turn ON, close door, stow tools -> STILL blocked by NFPA 54 soap leak check!
+    engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: true });
+    engine.dispatch({ type: 'SET_GAS_KNOB', position: 'PILOT' });
+    engine.dispatch({ type: 'HOLD_PILOT_IGNITE', holdSec: 3 });
+    engine.dispatch({ type: 'SET_GAS_KNOB', position: 'ON' });
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: false });
+    snap = engine.dispatch({ type: 'STOW_TOOL' }).snapshot;
+
+    expect(snap.fryer!.mainBurnersFiring).toBe(true);
+    expect(snap.fryer!.manifoldPressureInWc).toBe(PITCO_DIAGNOSTIC_THRESHOLDS.ngManifoldInWc);
+    expect(snap.signOffGate.canSignOff).toBe(false);
+    expect(snap.signOffGate.items.some((i) => i.id === 'pitco_soap_leak_check' && !i.passed)).toBe(true);
+
+    // Run NFPA 54 soap-bubble leak check -> clears gate cleanly!
+    snap = engine.dispatch({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' }).snapshot;
+    expect(snap.fryer!.gasLeakSoapChecked).toBe(true);
+    expect(snap.signOffGate.items.some((i) => i.id === 'pitco_soap_leak_check' && i.passed)).toBe(true);
+    expect(snap.signOffGate.canSignOff).toBe(true);
+
+    const inv = engine.dispatch({ type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' });
+    expect(inv.invoice?.integrityBlocked).toBe(false);
+    expect(inv.invoice?.totalPayoutUsd).toBeGreaterThan(0);
+  });
+
+  it('isolates Carrier and Pitco physicalParts and part-swap commands across appliances', () => {
+    const engine = createSimEngine();
+
+    // Carrier rejects Pitco swap parts
+    engine.dispatch({ type: 'LOAD_TICKET', ticket: ONBOARDING_TICKETS[0], mode: 'career' });
+    let snap = engine.dispatch({ type: 'STAGE_PART', part: 'thermopile' }).snapshot;
+    expect(snap.workspace.physicalParts.thermopile.stagedNew).toBe(false);
+    expect(snap.statusMessages[0]).toContain('Pitco SG14');
+
+    // Pitco rejects Carrier swap parts
+    engine.dispatch({ type: 'LOAD_TICKET', ticket: PITCO_SANDBOX_TICKET, mode: 'sandbox' });
+    snap = engine.dispatch({ type: 'STAGE_PART', part: 'cap_dual' }).snapshot;
+    expect(snap.workspace.physicalParts.cap_dual.stagedNew).toBe(false);
+    expect(snap.statusMessages[0]).toContain('Carrier AC');
+
+    // Remove hi_limit on Pitco -> opens hi-limit in MNA; then switching to Carrier resets all physicalParts cleanly
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true });
+    engine.dispatch({ type: 'DETACH_WIRE', wireId: 'W_TP_HL1', hold: false });
+    engine.dispatch({ type: 'DETACH_WIRE', wireId: 'W_HL2_DRAIN1', hold: false });
+    snap = engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'hi_limit' }).snapshot;
+    expect(snap.workspace.physicalParts.hi_limit.mountedState).toBe('removed');
+    expect(snap.fryer!.hiLimitClosed).toBe(false);
+    expect(snap.fryer!.mainBurnersFiring).toBe(false);
+
+    const carrierSnap = engine.dispatch({
+      type: 'LOAD_TICKET',
+      ticket: ONBOARDING_TICKETS[0],
+      mode: 'career'
+    }).snapshot;
+    expect(carrierSnap.workspace.physicalParts.hi_limit.mountedState).toBe('original');
+    expect(carrierSnap.workspace.physicalParts.cap_dual.mountedState).toBe('original');
+  });
+
+  it('completes FRY-03 end-to-end with Before Photo and full physical swap of operating_tstat & thermopile', () => {
+    const fry03 = FRYER_ONBOARDING_TICKETS[2];
+    expect(fry03.ticketId).toBe('FRY-03');
+    const stepKeys = fry03.onboardingSteps!.map((st) => st.checkKey);
+    expect(stepKeys).toEqual([
+      'fry_door_opened',
+      'fry_probed_loaded_mv',
+      'wiring_photo_snapped',
+      'fry_gas_off',
+      'fry_fault_repaired',
+      'fry_returned_to_service'
+    ]);
+
+    const engine = createSimEngine();
+    engine.dispatch({ type: 'LOAD_TICKET', ticket: fry03, mode: 'career' });
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true });
+    engine.dispatch({ type: 'SET_METER_MODE', mode: 'VDC_2000MV' });
+    engine.dispatch({ type: 'SET_METER_PROBES', redNode: 'TP', blackNode: 'TH_TP' });
+    engine.dispatch({ type: 'MARK_PHOTO_TAKEN' });
+    engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: false });
+
+    // Swap operating_tstat physically
+    engine.dispatch({ type: 'STAGE_PART', part: 'operating_tstat' });
+    for (const wid of PITCO_PART_WIRES.operating_tstat) {
+      engine.dispatch({ type: 'DETACH_WIRE', wireId: wid, hold: false });
+    }
+    engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'operating_tstat' });
+    engine.dispatch({ type: 'INSTALL_STAGED_PART', part: 'operating_tstat' });
+    for (const wid of PITCO_PART_WIRES.operating_tstat) {
+      const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+      engine.dispatch({ type: 'LAND_WIRE', wireId: wid, targetNodeId: spec.toDefault });
+    }
+
+    // Swap thermopile physically
+    engine.dispatch({ type: 'STAGE_PART', part: 'thermopile' });
+    for (const wid of PITCO_PART_WIRES.thermopile) {
+      engine.dispatch({ type: 'DETACH_WIRE', wireId: wid, hold: false });
+    }
+    engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'thermopile' });
+    let midSnap = engine.getSnapshot();
+    expect(midSnap.fryer!.thermopileOpenCircuitMv).toBe(0);
+    engine.dispatch({ type: 'INSTALL_STAGED_PART', part: 'thermopile' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP' });
+    engine.dispatch({ type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP' });
+
+    // Return to service
+    engine.dispatch({ type: 'TOGGLE_GAS_SUPPLY', open: true });
+    engine.dispatch({ type: 'SET_GAS_KNOB', position: 'PILOT' });
+    engine.dispatch({ type: 'HOLD_PILOT_IGNITE', holdSec: 3 });
+    engine.dispatch({ type: 'SET_GAS_KNOB', position: 'ON' });
+    engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: false });
+    engine.dispatch({ type: 'STOW_TOOL' });
+    const doneSnap = engine.dispatch({ type: 'TOGGLE_BAG_OPEN', open: false }).snapshot;
+
+    expect(doneSnap.completedOnboardingSteps).toEqual(expect.arrayContaining(stepKeys));
+    expect(doneSnap.signOffGate.canSignOff).toBe(true);
+    const submitRes = engine.dispatch({ type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' });
+    expect(submitRes.invoice?.integrityBlocked).toBe(false);
+    expect(submitRes.invoice?.totalPayoutUsd).toBeGreaterThan(0);
   });
 });

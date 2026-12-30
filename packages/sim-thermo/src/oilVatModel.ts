@@ -1,4 +1,4 @@
-import { FryerSurfaceTemps } from '@hvac/schema';
+import { FryerSurfaceTemps, PITCO_DIAGNOSTIC_THRESHOLDS } from '@hvac/schema';
 
 export interface OilVatState {
   oilTempF: number;
@@ -36,9 +36,9 @@ export interface OilVatStepResult {
   surfaceTemps: FryerSurfaceTemps;
 }
 
-export const HI_LIMIT_TRIP_TEMP_F = 450;
-export const HI_LIMIT_RESET_TEMP_F = 405;
-export const OIL_SMOKE_START_TEMP_F = 375;
+export const HI_LIMIT_TRIP_TEMP_F = PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF;
+export const HI_LIMIT_RESET_TEMP_F = PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitResetBelowF;
+export const OIL_SMOKE_START_TEMP_F = PITCO_DIAGNOSTIC_THRESHOLDS.oilSmokeStartF;
 
 export function createInitialOilVatState(
   initialOilTempF = 75,
@@ -99,7 +99,7 @@ export function stepOilVat(state: OilVatState, input: OilVatStepInput): OilVatSt
 
   // First-order energy balance for ~45 lb frying oil vat coupled to kitchen ambient (74..104°F)
   const burnerScale = Number.isFinite(input.manifoldPressureInWc)
-    ? Math.max(0, Math.min(1.3, input.manifoldPressureInWc / 4.0))
+    ? Math.max(0, Math.min(1.3, input.manifoldPressureInWc / PITCO_DIAGNOSTIC_THRESHOLDS.ngManifoldInWc))
     : 0;
   const restingTempF = input.pilotLit ? state.ambientTempF + 7 : state.ambientTempF;
   const coolingRateFPerSec = (state.oilTempF - restingTempF) * 0.0024;

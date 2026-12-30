@@ -2,6 +2,7 @@ import {
   ApplianceKind,
   BlackBoxEvent,
   CareerCalendarState,
+  CARRIER_SWAP_PART_KEYS_LIST,
   FryerSnapshot,
   getApplianceKind,
   InvoiceBreakdown,
@@ -9,7 +10,10 @@ import {
   KitchenLayoutPreset,
   MeterMode,
   PhysicalPartState,
+  PITCO_DIAGNOSTIC_THRESHOLDS,
+  PITCO_SWAP_PART_KEYS,
   PitcoGasKnobState,
+  PitcoSwapPartKey,
   RefrigerantId,
   SafetyStrikeEvent,
   ScenarioEnvironmentConfig,
@@ -45,6 +49,8 @@ import {
   createDefaultPitcoWireStates,
   evaluateMeter,
   evaluatePitcoMeter,
+  PITCO_PART_TERMINALS,
+  PITCO_PART_WIRES,
   PITCO_WIRE_ENDPOINT_SPECS,
   PITCO_WIRE_IDS,
   PitcoMillivoltCircuitParams,
@@ -75,6 +81,16 @@ const TOOL_MAP = new Map(TOOL_CATALOG.map((t) => [t.id, t]));
 const CARRIER_FAULT_ID_SET = new Set(SPLIT_AC_FAULTS.map((f) => f.id));
 const PITCO_FAULT_ID_SET = new Set(PITCO_SG14_FAULTS.map((f) => f.id));
 const PITCO_WIRE_ID_SET = new Set<string>(PITCO_WIRE_IDS);
+const CARRIER_SWAP_PART_SET = new Set<string>(CARRIER_SWAP_PART_KEYS_LIST);
+const PITCO_SWAP_PART_SET = new Set<string>(PITCO_SWAP_PART_KEYS);
+const PITCO_FUEL_SIDE_PARTS = new Set<PitcoSwapPartKey>(['thermopile', 'gas_valve']);
+const PITCO_PART_DISPLAY_NAMES: Record<PitcoSwapPartKey, string> = {
+  thermopile: 'Pitco 60125501 750 mV Thermopile',
+  hi_limit: 'Pitco PP10084 450°F Manual-Reset Hi-Limit',
+  operating_tstat: 'Pitco P5047588 Operating Thermostat (200–400°F)',
+  gas_valve: 'Robertshaw 7000MVRLC Millivolt Gas Valve',
+  drain_switch: 'Drain-Valve Safety Interlock Switch'
+};
 const YARD_LAYOUT_PRESET_SET = new Set<string>(YARD_LAYOUT_PRESETS);
 const KITCHEN_LAYOUT_PRESET_SET = new Set<string>(KITCHEN_LAYOUT_PRESETS);
 
@@ -123,11 +139,7 @@ const CARRIER_ONLY_COMMANDS = new Set<SimCommand['type']>([
   'CLEAR_JUMPERS',
   'REMOVE_SCREW',
   'INSTALL_SCREW',
-  'TOGGLE_PANEL',
-  'STAGE_PART',
-  'TOGGLE_MOUNT_SCREW',
-  'REMOVE_MOUNTED_PART',
-  'INSTALL_STAGED_PART'
+  'TOGGLE_PANEL'
 ]);
 
 const PITCO_ONLY_COMMANDS = new Set<SimCommand['type']>([
@@ -273,6 +285,18 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
           reason: `Fault ${cmd.faultId} does not apply to Carrier 24SCA536.`
         };
       }
+      if (
+        (cmd.type === 'STAGE_PART' ||
+          cmd.type === 'TOGGLE_MOUNT_SCREW' ||
+          cmd.type === 'REMOVE_MOUNTED_PART' ||
+          cmd.type === 'INSTALL_STAGED_PART') &&
+        !CARRIER_SWAP_PART_SET.has(cmd.part)
+      ) {
+        return {
+          allowed: false,
+          reason: `Part ${cmd.part} is a Pitco SG14 component and is not valid on Carrier 24SCA536.`
+        };
+      }
       return { allowed: true };
     }
   },
@@ -282,6 +306,7 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
     resetForTicket(s) {
       resetCommonWorkspaceState(s);
       s.meterMode = 'VDC_2000MV';
+      s.physicalParts = createDefaultPhysicalParts();
       s.fryer = createInitialFryerState(s.ticket, s.activeFaultIds, s.environment.ambientTempF);
     },
     initState(s) {
@@ -365,6 +390,18 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
           reason: `Fault ${cmd.faultId} does not apply to Pitco SG14.`
         };
       }
+      if (
+        (cmd.type === 'STAGE_PART' ||
+          cmd.type === 'TOGGLE_MOUNT_SCREW' ||
+          cmd.type === 'REMOVE_MOUNTED_PART' ||
+          cmd.type === 'INSTALL_STAGED_PART') &&
+        !PITCO_SWAP_PART_SET.has(cmd.part)
+      ) {
+        return {
+          allowed: false,
+          reason: `Part ${cmd.part} is a Carrier AC component and does not apply to Pitco SG14.`
+        };
+      }
       return { allowed: true };
     }
   }
@@ -386,6 +423,8 @@ interface FryerRuntimeState {
   drainValveClosed: boolean;
   doorOpen: boolean;
   gasLeakSoapBubbles: boolean;
+  gasFittingsDisturbed: boolean;
+  gasLeakSoapChecked: boolean;
   wireStates: Record<string, PitcoWireState>;
   oilVat: OilVatState;
   lastCircuit: PitcoMillivoltCircuitResult;
@@ -396,18 +435,54 @@ function isPitcoState(s: WorkerState): boolean {
   return getApplianceKind(s.ticket.applianceId) === 'pitco_sg14' && s.fryer !== null;
 }
 
+function isPitcoSwapPartKey(part: string): part is PitcoSwapPartKey {
+  return PITCO_SWAP_PART_SET.has(part);
+}
+
+function getSeatedPitcoWiresForPart(f: FryerRuntimeState, part: PitcoSwapPartKey): PitcoWireId[] {
+  if (part === 'thermopile') {
+    return PITCO_PART_WIRES.thermopile.filter((wid) => {
+      const ws = f.wireStates[wid];
+      return !ws || ws.status !== 'detached';
+    });
+  }
+  const partNodes = new Set<string>(PITCO_PART_TERMINALS[part]);
+  const remaining: PitcoWireId[] = [];
+  for (const wid of PITCO_WIRE_IDS) {
+    const spec = PITCO_WIRE_ENDPOINT_SPECS[wid];
+    const ws = f.wireStates[wid];
+    if (ws && ws.status === 'detached') continue;
+    const from = ws?.fromNodeId !== undefined ? ws.fromNodeId : spec.fromDefault;
+    const to = ws?.toNodeId !== undefined ? ws.toNodeId : spec.toDefault;
+    if ((from && partNodes.has(from)) || (to && partNodes.has(to))) {
+      remaining.push(wid);
+    }
+  }
+  return remaining;
+}
+
 function buildPitcoCircuitParams(s: WorkerState, f: FryerRuntimeState): PitcoMillivoltCircuitParams {
+  const thermopileRemoved = s.physicalParts.thermopile.mountedState === 'removed';
+  const gasValveRemoved = s.physicalParts.gas_valve.mountedState === 'removed';
+  const hiLimitRemoved = s.physicalParts.hi_limit.mountedState === 'removed';
+  const operatingTstatRemoved = s.physicalParts.operating_tstat.mountedState === 'removed';
+  const drainSwitchRemoved = s.physicalParts.drain_switch.mountedState === 'removed';
   return {
     gasKnob: f.gasKnob,
-    pilotLit: f.pilotLit && f.gasSupplyOpen,
+    pilotLit: f.pilotLit && f.gasSupplyOpen && !gasValveRemoved,
     weakThermopile: s.activeFaultIds.has('pitco_weak_thermopile'),
     cloggedPilot: s.activeFaultIds.has('pitco_clogged_pilot'),
-    hiLimitClosed: !f.oilVat.hiLimitTripped,
-    drainSwitchClosed: f.drainValveClosed && !s.activeFaultIds.has('pitco_open_drain_switch'),
-    tstatClosed: f.oilVat.tstatClosed,
+    hiLimitClosed: !f.oilVat.hiLimitTripped && !hiLimitRemoved,
+    drainSwitchClosed: f.drainValveClosed && !s.activeFaultIds.has('pitco_open_drain_switch') && !drainSwitchRemoved,
+    tstatClosed: f.oilVat.tstatClosed && !operatingTstatRemoved,
     corrodedSpades: s.activeFaultIds.has('pitco_corroded_spades'),
-    mainValveCoilOpen: s.activeFaultIds.has('pitco_failed_gas_valve'),
-    wireStates: f.wireStates
+    mainValveCoilOpen: s.activeFaultIds.has('pitco_failed_gas_valve') || gasValveRemoved,
+    wireStates: f.wireStates,
+    thermopileRemoved,
+    gasValveRemoved,
+    hiLimitRemoved,
+    operatingTstatRemoved,
+    drainSwitchRemoved
   };
 }
 
@@ -472,6 +547,8 @@ function createInitialFryerState(
     drainValveClosed: true,
     doorOpen: false,
     gasLeakSoapBubbles: false,
+    gasFittingsDisturbed: false,
+    gasLeakSoapChecked: false,
     wireStates: createDefaultPitcoWireStates(),
     oilVat,
     lastCircuit: null as unknown as PitcoMillivoltCircuitResult,
@@ -580,7 +657,8 @@ function applyEnvironmentUpdate(
 
 function recomputePitco(s: WorkerState, dtSec: number): void {
   const f = s.fryer!;
-  if (!f.gasSupplyOpen || f.gasKnob === 'OFF') {
+  const gasValveRemoved = s.physicalParts.gas_valve.mountedState === 'removed';
+  if (!f.gasSupplyOpen || f.gasKnob === 'OFF' || gasValveRemoved) {
     f.pilotLit = false;
   }
   if (f.oilVat.hiLimitTripped && f.gasKnob === 'ON') {
@@ -592,14 +670,14 @@ function recomputePitco(s: WorkerState, dtSec: number): void {
   const circuit = solvePitcoMillivoltCircuit(circuitParams);
   f.lastCircuit = circuit;
 
-  const mainBurnersFiring = f.gasSupplyOpen && circuit.mainValvePullsIn;
-  const manifoldPressureInWc = mainBurnersFiring ? 4.0 : 0.0;
+  const mainBurnersFiring = f.gasSupplyOpen && !gasValveRemoved && circuit.mainValvePullsIn;
+  const manifoldPressureInWc = mainBurnersFiring ? PITCO_DIAGNOSTIC_THRESHOLDS.ngManifoldInWc : 0.0;
 
   // Step oil vat thermal physics
   const vatStep = stepOilVat(f.oilVat, {
     dtSec,
     mainBurnersFiring,
-    pilotLit: f.pilotLit && f.gasSupplyOpen,
+    pilotLit: f.pilotLit && f.gasSupplyOpen && !gasValveRemoved,
     cloggedPilot: s.activeFaultIds.has('pitco_clogged_pilot'),
     weldedTstat: s.activeFaultIds.has('pitco_welded_tstat'),
     openTstat: s.activeFaultIds.has('pitco_open_tstat'),
@@ -612,7 +690,7 @@ function recomputePitco(s: WorkerState, dtSec: number): void {
     f.pilotLit = false;
     pushMsg(
       s,
-      `450°F Hi-Limit (PP10084) TRIPPED! Pilot & main gas killed. Cool oil below ${HI_LIMIT_RESET_TEMP_F}°F before reset.`
+      `${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF}°F Hi-Limit (PP10084) TRIPPED! Pilot & main gas killed. Cool oil below ${HI_LIMIT_RESET_TEMP_F}°F before reset.`
     );
   }
 
@@ -638,10 +716,14 @@ function recomputePitco(s: WorkerState, dtSec: number): void {
 }
 
 function buildFryerSnapshot(s: WorkerState, f: FryerRuntimeState): FryerSnapshot {
-  const mainBurnersFiring = f.gasSupplyOpen && f.lastCircuit.mainValvePullsIn;
+  const gasValveRemoved = s.physicalParts.gas_valve.mountedState === 'removed';
+  const hiLimitRemoved = s.physicalParts.hi_limit.mountedState === 'removed';
+  const operatingTstatRemoved = s.physicalParts.operating_tstat.mountedState === 'removed';
+  const drainSwitchRemoved = s.physicalParts.drain_switch.mountedState === 'removed';
+  const mainBurnersFiring = f.gasSupplyOpen && !gasValveRemoved && f.lastCircuit.mainValvePullsIn;
   const cloggedPilot = s.activeFaultIds.has('pitco_clogged_pilot');
   const pilotFlameQuality: FryerSnapshot['pilotFlameQuality'] =
-    !f.pilotLit || !f.gasSupplyOpen
+    !f.pilotLit || !f.gasSupplyOpen || gasValveRemoved
       ? 'off'
       : cloggedPilot
         ? 'lazy_yellow'
@@ -651,19 +733,20 @@ function buildFryerSnapshot(s: WorkerState, f: FryerRuntimeState): FryerSnapshot
     gasSupplyOpen: f.gasSupplyOpen,
     gasKnob: f.gasKnob,
     pilotHeldSec: f.pilotHeldSec,
-    pilotLit: f.pilotLit && f.gasSupplyOpen,
+    pilotLit: f.pilotLit && f.gasSupplyOpen && !gasValveRemoved,
     pilotFlameQuality,
     mainBurnersFiring,
-    manifoldPressureInWc: mainBurnersFiring ? 4.0 : 0.0,
+    manifoldPressureInWc: mainBurnersFiring ? PITCO_DIAGNOSTIC_THRESHOLDS.ngManifoldInWc : 0.0,
     operatingDialTempF: f.oilVat.operatingDialTempF,
     oilTempF: f.lastVatStep.oilTempF,
     vatOilSmokeLevel: f.lastVatStep.vatOilSmokeLevel,
     oilBoilingActivity: f.lastVatStep.oilBoilingActivity,
     hiLimitTripped: f.oilVat.hiLimitTripped,
-    hiLimitClosed: !f.oilVat.hiLimitTripped,
-    tstatClosed: f.oilVat.tstatClosed,
+    hiLimitClosed: !f.oilVat.hiLimitTripped && !hiLimitRemoved,
+    tstatClosed: f.oilVat.tstatClosed && !operatingTstatRemoved,
     drainValveClosed: f.drainValveClosed,
-    drainSwitchClosed: f.drainValveClosed && !s.activeFaultIds.has('pitco_open_drain_switch'),
+    drainSwitchClosed:
+      f.drainValveClosed && !s.activeFaultIds.has('pitco_open_drain_switch') && !drainSwitchRemoved,
     doorOpen: f.doorOpen,
     thermopileOpenCircuitMv: f.lastCircuit.openCircuitMv,
     thermopileLoadedMv: f.lastCircuit.thermopileLoadedMv,
@@ -673,6 +756,8 @@ function buildFryerSnapshot(s: WorkerState, f: FryerRuntimeState): FryerSnapshot
     drainSwitchDropMv: f.lastCircuit.drainSwitchDropMv,
     loopCurrentMa: f.lastCircuit.loopCurrentMa,
     gasLeakSoapBubbles: f.gasLeakSoapBubbles,
+    gasFittingsDisturbed: f.gasFittingsDisturbed,
+    gasLeakSoapChecked: f.gasLeakSoapChecked,
     surfaceTemps: { ...f.lastVatStep.surfaceTemps }
   };
 }
@@ -791,8 +876,89 @@ function createDefaultPhysicalParts(): Record<SwappablePartKey, PhysicalPartStat
       stagedNew: false,
       mountingScrewsRemoved: [],
       requiredMountingScrews: ['FAN_MOUNT_1', 'FAN_MOUNT_2', 'FAN_MOUNT_3', 'FAN_MOUNT_4']
+    },
+    thermopile: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    hi_limit: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    operating_tstat: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    gas_valve: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    drain_switch: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
     }
   };
+}
+
+function clonePhysicalParts(
+  parts: Record<SwappablePartKey, PhysicalPartState>
+): Record<SwappablePartKey, PhysicalPartState> {
+  const cloneOne = (p: PhysicalPartState): PhysicalPartState => ({
+    mountedState: p.mountedState,
+    stagedNew: p.stagedNew,
+    mountingScrewsRemoved: [...p.mountingScrewsRemoved],
+    requiredMountingScrews: [...p.requiredMountingScrews]
+  });
+  return {
+    fuse_3a: cloneOne(parts.fuse_3a),
+    cap_dual: cloneOne(parts.cap_dual),
+    contactor: cloneOne(parts.contactor),
+    fan_motor: cloneOne(parts.fan_motor),
+    thermopile: cloneOne(parts.thermopile),
+    hi_limit: cloneOne(parts.hi_limit),
+    operating_tstat: cloneOne(parts.operating_tstat),
+    gas_valve: cloneOne(parts.gas_valve),
+    drain_switch: cloneOne(parts.drain_switch)
+  };
+}
+
+function stageSwappablePart(s: WorkerState, part: SwappablePartKey): void {
+  const pp = s.physicalParts[part];
+  pp.stagedNew = true;
+  if (part !== 'fan_motor' && !s.bagPlaced) {
+    s.bagPlaced = true;
+  }
+  const names: Record<SwappablePartKey, string> = {
+    fuse_3a: '3A ATC Control Fuse',
+    cap_dual: '45/5 µF Dual-Run Capacitor',
+    contactor: 'Eaton C25CNB130T Contactor',
+    fan_motor: '1/5 HP PSC Condenser Fan Motor',
+    thermopile: PITCO_PART_DISPLAY_NAMES.thermopile,
+    hi_limit: PITCO_PART_DISPLAY_NAMES.hi_limit,
+    operating_tstat: PITCO_PART_DISPLAY_NAMES.operating_tstat,
+    gas_valve: PITCO_PART_DISPLAY_NAMES.gas_valve,
+    drain_switch: PITCO_PART_DISPLAY_NAMES.drain_switch
+  };
+  if (part === 'fan_motor') {
+    pushMsg(s, `Fetched fresh ${names[part]} into 3D Staging Holder beside top shroud.`);
+  } else {
+    pushMsg(
+      s,
+      pp.mountedState === 'removed'
+        ? `Ordered new ${names[part]} into the New Part Box beside your Tool Bag — drag or click it into the glowing green socket.`
+        : `Ordered new ${names[part]} into the New Part Box beside your Tool Bag — unplug wires & pull old part first.`
+    );
+  }
 }
 
 const CAP_NODES = new Set(['CAP_C', 'CAP_HERM', 'CAP_FAN']);
@@ -1243,11 +1409,22 @@ function checkOnboardingMilestones(s: WorkerState): void {
     if (!f.gasSupplyOpen || f.gasKnob === 'OFF') {
       s.completedSteps.add('fry_gas_off');
     }
-    if (s.activeFaultIds.size === 0) {
+    const pitcoPartsMounted = PITCO_SWAP_PART_KEYS.every(
+      (k) => s.physicalParts[k].mountedState !== 'removed'
+    );
+    const pitcoWiresClean =
+      PITCO_WIRE_IDS.every((wid) => f.wireStates[wid]?.status !== 'detached') &&
+      computePitcoMiswiredIds(f).length === 0;
+    const pitcoSoapOk = !f.gasFittingsDisturbed || f.gasLeakSoapChecked;
+    if (s.activeFaultIds.size === 0 && !f.oilVat.hiLimitTripped && pitcoPartsMounted && pitcoWiresClean) {
       s.completedSteps.add('fry_fault_repaired');
     }
     if (
       s.activeFaultIds.size === 0 &&
+      !f.oilVat.hiLimitTripped &&
+      pitcoPartsMounted &&
+      pitcoWiresClean &&
+      pitcoSoapOk &&
       f.gasSupplyOpen &&
       f.gasKnob === 'ON' &&
       f.pilotLit &&
@@ -1522,6 +1699,27 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
   // Appliance-specific closeout checks
   if (isPitco) {
     const f = s.fryer!;
+    const uninstalledPitcoParts = PITCO_SWAP_PART_KEYS.filter(
+      (k) => s.physicalParts[k].mountedState === 'removed'
+    );
+    if (uninstalledPitcoParts.length > 0) {
+      items.push({
+        id: 'pitco_parts_mounted',
+        label: `Install removed fryer component(s): ${uninstalledPitcoParts.join(', ')}`,
+        passed: false
+      });
+    }
+
+    if (f.gasFittingsDisturbed) {
+      items.push({
+        id: 'pitco_soap_leak_check',
+        label: f.gasLeakSoapChecked
+          ? 'NFPA 54 soap-bubble leak check passed on gas valve union'
+          : 'Run NFPA 54 soap-bubble leak check on disturbed gas valve union',
+        passed: f.gasLeakSoapChecked
+      });
+    }
+
     items.push({
       id: 'pitco_door_closed',
       label: f.doorOpen ? 'Close fryer front access door' : 'Front access door closed',
@@ -1531,7 +1729,7 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
     const gasIssues: string[] = [];
     if (!f.drainValveClosed) gasIssues.push('close oil drain valve');
     if (!f.gasSupplyOpen) gasIssues.push('open manual gas shutoff valve');
-    if (f.oilVat.hiLimitTripped) gasIssues.push('reset 450°F Hi-Limit (cool oil < 405°F)');
+    if (f.oilVat.hiLimitTripped) gasIssues.push(`reset ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitTripF}°F Hi-Limit (cool oil < ${PITCO_DIAGNOSTIC_THRESHOLDS.hiLimitResetBelowF}°F)`);
     if (!f.pilotLit) gasIssues.push('relight standing pilot flame');
     if (f.gasKnob !== 'ON') gasIssues.push('turn gas valve knob to ON');
     items.push({
@@ -1595,13 +1793,11 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
       passed: coverAndScrewsOk
     });
 
-    const uninstalledParts = (
-      Object.entries(s.physicalParts) as Array<[SwappablePartKey, PhysicalPartState]>
-    )
-      .filter(([, p]) => p.mountedState === 'removed')
-      .map(([k]) => k);
-    const missingMountScrews = (Object.values(s.physicalParts) as PhysicalPartState[]).reduce(
-      (sum, p) => sum + p.mountingScrewsRemoved.length,
+    const uninstalledParts = CARRIER_SWAP_PART_KEYS_LIST.filter(
+      (k) => s.physicalParts[k].mountedState === 'removed'
+    );
+    const missingMountScrews = CARRIER_SWAP_PART_KEYS_LIST.reduce(
+      (sum, k) => sum + s.physicalParts[k].mountingScrewsRemoved.length,
       0
     );
     const detachedWireCount =
@@ -1769,12 +1965,7 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
         installedPartIds: [...s.installedPartIds],
         heldWireId: s.heldWireId,
         heldWireEnd: s.heldWireEnd,
-        physicalParts: {
-          fuse_3a: { ...s.physicalParts.fuse_3a, mountingScrewsRemoved: [], requiredMountingScrews: [] },
-          cap_dual: { ...s.physicalParts.cap_dual, mountingScrewsRemoved: [], requiredMountingScrews: [] },
-          contactor: { ...s.physicalParts.contactor, mountingScrewsRemoved: [], requiredMountingScrews: [] },
-          fan_motor: { ...s.physicalParts.fan_motor, mountingScrewsRemoved: [], requiredMountingScrews: [] }
-        },
+        physicalParts: clonePhysicalParts(s.physicalParts),
         miswiredWireIds: computePitcoMiswiredIds(f),
         requireManualDoorOpen
       },
@@ -1927,12 +2118,7 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
       installedPartIds: [...s.installedPartIds],
       heldWireId: s.heldWireId,
       heldWireEnd: s.heldWireEnd,
-      physicalParts: {
-        fuse_3a: { ...s.physicalParts.fuse_3a, mountingScrewsRemoved: [...s.physicalParts.fuse_3a.mountingScrewsRemoved], requiredMountingScrews: [...s.physicalParts.fuse_3a.requiredMountingScrews] },
-        cap_dual: { ...s.physicalParts.cap_dual, mountingScrewsRemoved: [...s.physicalParts.cap_dual.mountingScrewsRemoved], requiredMountingScrews: [...s.physicalParts.cap_dual.requiredMountingScrews] },
-        contactor: { ...s.physicalParts.contactor, mountingScrewsRemoved: [...s.physicalParts.contactor.mountingScrewsRemoved], requiredMountingScrews: [...s.physicalParts.contactor.requiredMountingScrews] },
-        fan_motor: { ...s.physicalParts.fan_motor, mountingScrewsRemoved: [...s.physicalParts.fan_motor.mountingScrewsRemoved], requiredMountingScrews: [...s.physicalParts.fan_motor.requiredMountingScrews] }
-      },
+      physicalParts: clonePhysicalParts(s.physicalParts),
       miswiredWireIds: computeMiswiredWireIds(s),
       requireManualDoorOpen
     },
@@ -2278,27 +2464,7 @@ function createSimEngineImpl(
     }
 
     case 'STAGE_PART': {
-      const pp = state.physicalParts[cmd.part];
-      pp.stagedNew = true;
-      if (cmd.part !== 'fan_motor' && !state.bagPlaced) {
-        state.bagPlaced = true;
-      }
-      const names: Record<SwappablePartKey, string> = {
-        fuse_3a: '3A ATC Control Fuse',
-        cap_dual: '45/5 µF Dual-Run Capacitor',
-        contactor: 'Eaton C25CNB130T Contactor',
-        fan_motor: '1/5 HP PSC Condenser Fan Motor'
-      };
-      if (cmd.part === 'fan_motor') {
-        pushMsg(state, `Fetched fresh ${names[cmd.part]} into 3D Staging Holder beside top shroud.`);
-      } else {
-        pushMsg(
-          state,
-          pp.mountedState === 'removed'
-            ? `Ordered new ${names[cmd.part]} into the New Part Box beside your Tool Bag — drag or click it into the glowing green socket.`
-            : `Ordered new ${names[cmd.part]} into the New Part Box beside your Tool Bag — unplug wires & pull old part first.`
-        );
-      }
+      stageSwappablePart(state, cmd.part);
       break;
     }
 
@@ -2320,16 +2486,27 @@ function createSimEngineImpl(
           fromNodeId: spec.fromDefault,
           toNodeId: spec.toDefault
         };
-        const end: 'from' | 'to' = cmd.end ?? (spec.movableEnd === 'from' ? 'from' : 'to');
+        const end: 'from' | 'to' =
+          spec.movableEnd === 'to'
+            ? 'to'
+            : spec.movableEnd === 'from'
+              ? 'from'
+              : (cmd.end ?? 'to');
         f.wireStates[cmd.wireId] = {
           status: 'detached',
           partialResistanceOhm: 0,
           fromNodeId: end === 'from' ? null : (existing.fromNodeId ?? spec.fromDefault),
           toNodeId: end === 'to' ? null : (existing.toNodeId ?? spec.toDefault)
         };
-        state.heldWireId = cmd.wireId;
-        state.heldWireEnd = end;
-        pushMsg(state, `Pulled ${spec.label} free — click any Pitco terminal to land it.`);
+        if (cmd.hold === false) {
+          state.heldWireId = null;
+          state.heldWireEnd = null;
+          pushMsg(state, `Unplugged ${spec.label} (dangling free).`);
+        } else {
+          state.heldWireId = cmd.wireId;
+          state.heldWireEnd = end;
+          pushMsg(state, `Pulled ${spec.label} free — click any Pitco terminal to land it.`);
+        }
         break;
       }
       if (!state.elecPanelRemoved) {
@@ -2430,9 +2607,18 @@ function createSimEngineImpl(
           fromNodeId: spec.fromDefault,
           toNodeId: spec.toDefault
         };
-        const end: 'from' | 'to' = cmd.end ?? state.heldWireEnd ?? (existing.fromNodeId === null ? 'from' : 'to');
+        const end: 'from' | 'to' =
+          spec.movableEnd === 'to'
+            ? 'to'
+            : spec.movableEnd === 'from'
+              ? 'from'
+              : (cmd.end ?? state.heldWireEnd ?? (existing.fromNodeId === null ? 'from' : 'to'));
         const nextFrom = end === 'from' ? cmd.targetNodeId : (existing.fromNodeId ?? spec.fromDefault);
         const nextTo = end === 'to' ? cmd.targetNodeId : (existing.toNodeId ?? spec.toDefault);
+        if (nextFrom && nextTo && nextFrom === nextTo) {
+          pushMsg(state, `Choose the opposite terminal — ${spec.label} is already anchored on ${cmd.targetNodeId}.`);
+          break;
+        }
         f.wireStates[cmd.wireId] = {
           status: nextFrom && nextTo ? 'seated' : 'detached',
           partialResistanceOhm: 0,
@@ -2444,12 +2630,15 @@ function createSimEngineImpl(
         const ok =
           (nextFrom === spec.fromDefault && nextTo === spec.toDefault) ||
           (nextFrom === spec.toDefault && nextTo === spec.fromDefault);
-        pushMsg(
-          state,
-          ok
-            ? `Landed ${spec.label} → ${cmd.targetNodeId}.`
-            : `Landed ${spec.label} → ${cmd.targetNodeId} (verify against Pitco millivolt ladder!).`
-        );
+        if (ok) {
+          pushMsg(state, `Landed ${spec.label} → ${cmd.targetNodeId}.`);
+        } else {
+          const expectedTarget = end === 'from' ? spec.fromDefault : spec.toDefault;
+          pushMsg(
+            state,
+            `Wrong terminal: ${spec.label} is on ${cmd.targetNodeId} — expected ${expectedTarget} (check Pitco millivolt ladder!).`
+          );
+        }
         break;
       }
       if (!state.elecPanelRemoved) {
@@ -2560,6 +2749,42 @@ function createSimEngineImpl(
     case 'REMOVE_MOUNTED_PART': {
       const pp = state.physicalParts[cmd.part];
       if (!pp || pp.mountedState === 'removed') break;
+      if (isPitcoState(state) && isPitcoSwapPartKey(cmd.part)) {
+        const f = state.fryer!;
+        if (!f.doorOpen) {
+          pushMsg(state, 'Open the fryer front cabinet door before removing components.');
+          break;
+        }
+        if (PITCO_FUEL_SIDE_PARTS.has(cmd.part) && !(f.gasKnob === 'OFF' || !f.gasSupplyOpen)) {
+          state.safetyViolations.push(`Attempted to remove fuel-side ${cmd.part} while gas supply was live`);
+          pushMsg(
+            state,
+            `SAFETY BLOCK (NFPA 54): Shut off manual gas supply or turn gas knob to OFF before removing ${PITCO_PART_DISPLAY_NAMES[cmd.part]}!`
+          );
+          break;
+        }
+        const remainingLeads = getSeatedPitcoWiresForPart(f, cmd.part);
+        if (remainingLeads.length > 0) {
+          pushMsg(
+            state,
+            `Unplug all electrical leads from ${PITCO_PART_DISPLAY_NAMES[cmd.part]} first (${remainingLeads.join(', ')}).`
+          );
+          break;
+        }
+        pp.mountedState = 'removed';
+        if (cmd.part === 'gas_valve') {
+          f.pilotLit = false;
+          f.gasFittingsDisturbed = true;
+          f.gasLeakSoapChecked = false;
+        }
+        pushMsg(
+          state,
+          pp.stagedNew
+            ? `Pulled old ${PITCO_PART_DISPLAY_NAMES[cmd.part]} to salvage mat beside your bag — drag or click the new part into the glowing green socket!`
+            : `Pulled old ${PITCO_PART_DISPLAY_NAMES[cmd.part]} to salvage mat beside your bag — order a replacement from Tablet [T] → Van Parts.`
+        );
+        break;
+      }
       if (cmd.part === 'fan_motor') {
         if (!state.topGrilleRemoved) {
           pushMsg(state, 'Remove the 4× 1/4" top grille screws and lift the top shroud first.');
@@ -2637,12 +2862,80 @@ function createSimEngineImpl(
         break;
       }
       if (pp.mountedState !== 'removed') {
-        pushMsg(state, `Remove the old ${cmd.part} first (pull wires & mounting screws).`);
+        pushMsg(
+          state,
+          isPitcoState(state)
+            ? `Remove the old ${cmd.part} first (shut off gas if fuel-side & unplug all leads).`
+            : `Remove the old ${cmd.part} first (pull wires & mounting screws).`
+        );
         break;
       }
       pp.mountedState = 'new_installed';
       pp.stagedNew = false;
       state.installedPartIds.push(cmd.part);
+
+      if (isPitcoState(state) && isPitcoSwapPartKey(cmd.part)) {
+        const f = state.fryer!;
+        switch (cmd.part) {
+          case 'thermopile':
+            if (state.activeFaultIds.has('pitco_weak_thermopile')) {
+              state.activeFaultIds.delete('pitco_weak_thermopile');
+              pushMsg(state, 'Mounted new Pitco 60125501 750 mV thermopile — reconnect TP & TH_TP leads!');
+            } else {
+              state.wastedParts.push('pitco_thermopile');
+              pushMsg(state, 'Mounted new thermopile (old thermopile was healthy) — reconnect TP & TH_TP leads.');
+            }
+            break;
+          case 'hi_limit':
+            f.oilVat.hiLimitTripped = false;
+            if (state.activeFaultIds.has('pitco_tripped_hi_limit')) {
+              state.activeFaultIds.delete('pitco_tripped_hi_limit');
+              pushMsg(state, 'Mounted new Pitco PP10084 450°F manual-reset Hi-Limit — reconnect HL_1 & HL_2 leads!');
+            } else {
+              state.wastedParts.push('pitco_hi_limit');
+              pushMsg(state, 'Mounted new Hi-Limit (old Hi-Limit was healthy) — reconnect HL_1 & HL_2 leads.');
+            }
+            break;
+          case 'operating_tstat':
+            if (state.activeFaultIds.has('pitco_welded_tstat') || state.activeFaultIds.has('pitco_open_tstat')) {
+              state.activeFaultIds.delete('pitco_welded_tstat');
+              state.activeFaultIds.delete('pitco_open_tstat');
+              f.oilVat.tstatClosed = f.oilVat.oilTempF <= f.oilVat.operatingDialTempF - 5;
+              pushMsg(state, 'Mounted new Pitco P5047588 operating thermostat — reconnect TSTAT_1 & TSTAT_2 leads!');
+            } else {
+              state.wastedParts.push('pitco_operating_tstat');
+              pushMsg(state, 'Mounted new operating thermostat (old thermostat was healthy) — reconnect TSTAT_1 & TSTAT_2 leads.');
+            }
+            break;
+          case 'gas_valve':
+            f.gasFittingsDisturbed = true;
+            f.gasLeakSoapChecked = false;
+            if (state.activeFaultIds.has('pitco_failed_gas_valve')) {
+              state.activeFaultIds.delete('pitco_failed_gas_valve');
+              pushMsg(
+                state,
+                'Mounted new Robertshaw 7000MVRLC gas valve (2.0 Ω main coil) — reconnect TP/TH_TP/TH leads & run NFPA 54 soap-bubble leak check!'
+              );
+            } else {
+              state.wastedParts.push('pitco_gas_valve');
+              pushMsg(
+                state,
+                'Mounted new gas valve (old gas valve was healthy) — reconnect leads & run NFPA 54 soap-bubble leak check!'
+              );
+            }
+            break;
+          case 'drain_switch':
+            if (state.activeFaultIds.has('pitco_open_drain_switch')) {
+              state.activeFaultIds.delete('pitco_open_drain_switch');
+              pushMsg(state, 'Mounted new drain-valve safety interlock switch — reconnect DRAIN_1 & DRAIN_2 leads!');
+            } else {
+              state.wastedParts.push('pitco_drain_switch');
+              pushMsg(state, 'Mounted new drain switch (old switch was healthy) — reconnect DRAIN_1 & DRAIN_2 leads.');
+            }
+            break;
+        }
+        break;
+      }
 
       if (cmd.part === 'fuse_3a') {
         state.fuseReplaced = true;
@@ -2889,9 +3182,20 @@ function createSimEngineImpl(
 
     case 'APPLY_SOAP_BUBBLES':
       if (isPitcoState(state)) {
+        const f = state.fryer!;
+        if (state.physicalParts.gas_valve.mountedState === 'removed') {
+          pushMsg(state, 'Install the Robertshaw 7000MVRLC gas valve before running the NFPA 54 soap-bubble leak check.');
+          break;
+        }
         state.soapAppliedOnPort = true;
-        state.fryer!.gasLeakSoapBubbles = false;
-        pushMsg(state, 'NFPA 54 gas union soap check: zero bubbles — leak-tight PASS.');
+        f.gasLeakSoapBubbles = false;
+        f.gasLeakSoapChecked = true;
+        const targetLabel =
+          cmd.target === 'gas_valve_union' || !cmd.target ? 'gas valve union' : cmd.target;
+        pushMsg(
+          state,
+          `NFPA 54 soap-bubble leak test on ${targetLabel}: zero bubbles — leak-tight PASS.`
+        );
         break;
       }
       state.soapAppliedOnPort = true;
@@ -3095,7 +3399,9 @@ function createSimEngineImpl(
       if (isPitcoState(state)) {
         const f = state.fryer!;
         const holdSec = Math.max(0.2, Math.min(10, cmd.holdSec ?? 1.5));
-        if (!f.gasSupplyOpen) {
+        if (state.physicalParts.gas_valve.mountedState === 'removed') {
+          pushMsg(state, 'Reinstall the Robertshaw 7000MVRLC gas valve before lighting the standing pilot.');
+        } else if (!f.gasSupplyOpen) {
           pushMsg(state, 'Open the manual gas shutoff valve before lighting the pilot.');
         } else if (f.gasKnob === 'OFF') {
           pushMsg(state, 'Rotate gas valve knob to PILOT before holding to ignite.');
@@ -3122,7 +3428,10 @@ function createSimEngineImpl(
 
     case 'SET_FRYER_TSTAT_TEMP':
       if (isPitcoState(state) && Number.isFinite(cmd.tempF)) {
-        const clamped = Math.max(200, Math.min(400, Math.round(cmd.tempF)));
+        const clamped = Math.max(
+          PITCO_DIAGNOSTIC_THRESHOLDS.operatingDialMinF,
+          Math.min(PITCO_DIAGNOSTIC_THRESHOLDS.operatingDialMaxF, Math.round(cmd.tempF))
+        );
         state.fryer!.oilVat.operatingDialTempF = clamped;
         pushMsg(state, `Operating thermostat dial set to ${clamped}°F.`);
       }
@@ -3166,52 +3475,16 @@ function createSimEngineImpl(
     case 'REPLACE_FRYER_PART':
       if (isPitcoState(state)) {
         const f = state.fryer!;
-        const gasSensitive = cmd.part === 'thermopile' || cmd.part === 'gas_valve' || cmd.part === 'pilot_orifice';
-        if (gasSensitive && f.gasSupplyOpen) {
+        if (isPitcoSwapPartKey(cmd.part)) {
+          stageSwappablePart(state, cmd.part);
+          break;
+        }
+        if (cmd.part === 'pilot_orifice' && f.gasSupplyOpen) {
           state.safetyViolations.push(`Serviced ${cmd.part} with manual gas valve open`);
           pushMsg(state, `Safety note: Close the manual gas shutoff valve before servicing ${cmd.part}!`);
         }
         state.installedPartIds.push(cmd.part);
         switch (cmd.part) {
-          case 'thermopile':
-            if (state.activeFaultIds.has('pitco_weak_thermopile')) {
-              state.activeFaultIds.delete('pitco_weak_thermopile');
-              pushMsg(state, 'Installed new 750 mV thermopile (Pitco 60125501)!');
-            } else {
-              state.wastedParts.push('pitco_thermopile');
-              pushMsg(state, 'Replaced healthy thermopile (wasted part noted).');
-            }
-            break;
-          case 'hi_limit':
-            f.oilVat.hiLimitTripped = false;
-            if (state.activeFaultIds.has('pitco_tripped_hi_limit')) {
-              state.activeFaultIds.delete('pitco_tripped_hi_limit');
-              pushMsg(state, 'Installed new 450°F manual-reset Hi-Limit (Pitco PP10084)!');
-            } else {
-              state.wastedParts.push('pitco_hi_limit');
-              pushMsg(state, 'Replaced healthy Hi-Limit (wasted part noted).');
-            }
-            break;
-          case 'operating_tstat':
-            if (state.activeFaultIds.has('pitco_welded_tstat') || state.activeFaultIds.has('pitco_open_tstat')) {
-              state.activeFaultIds.delete('pitco_welded_tstat');
-              state.activeFaultIds.delete('pitco_open_tstat');
-              f.oilVat.tstatClosed = f.oilVat.oilTempF <= f.oilVat.operatingDialTempF - 5;
-              pushMsg(state, 'Installed new operating thermostat (capillary bulb clipped cleanly to heat tube)!');
-            } else {
-              state.wastedParts.push('pitco_operating_tstat');
-              pushMsg(state, 'Replaced healthy operating thermostat (wasted part noted).');
-            }
-            break;
-          case 'gas_valve':
-            if (state.activeFaultIds.has('pitco_failed_gas_valve')) {
-              state.activeFaultIds.delete('pitco_failed_gas_valve');
-              pushMsg(state, 'Installed new millivolt combination gas valve (2.0 Ω main coil)!');
-            } else {
-              state.wastedParts.push('pitco_gas_valve');
-              pushMsg(state, 'Replaced healthy gas valve (wasted part noted).');
-            }
-            break;
           case 'pilot_orifice':
             if (state.activeFaultIds.has('pitco_clogged_pilot')) {
               state.activeFaultIds.delete('pitco_clogged_pilot');
@@ -3219,15 +3492,6 @@ function createSimEngineImpl(
             } else {
               state.wastedParts.push('pitco_pilot_orifice');
               pushMsg(state, 'Serviced already-clean pilot orifice.');
-            }
-            break;
-          case 'drain_switch':
-            if (state.activeFaultIds.has('pitco_open_drain_switch')) {
-              state.activeFaultIds.delete('pitco_open_drain_switch');
-              pushMsg(state, 'Replaced & aligned drain-valve interlock switch!');
-            } else {
-              state.wastedParts.push('pitco_drain_switch');
-              pushMsg(state, 'Replaced healthy drain switch (wasted part noted).');
             }
             break;
           case 'clean_spades':
@@ -3281,7 +3545,16 @@ function createSimEngineImpl(
           (wid) => f.wireStates[wid]?.status === 'detached'
         ).length;
         const miswiredCount = computePitcoMiswiredIds(f).length;
+        const uninstalledPitcoParts = PITCO_SWAP_PART_KEYS.filter(
+          (k) => state.physicalParts[k].mountedState === 'removed'
+        );
         const pitcoBlockReasons: string[] = [];
+        if (uninstalledPitcoParts.length > 0) {
+          pitcoBlockReasons.push(`Reinstall removed fryer component(s): ${uninstalledPitcoParts.join(', ')}.`);
+        }
+        if (f.gasFittingsDisturbed && !f.gasLeakSoapChecked) {
+          pitcoBlockReasons.push('Run NFPA 54 soap-bubble leak check on the disturbed gas valve union.');
+        }
         if (f.doorOpen) pitcoBlockReasons.push('Close the fryer front cabinet door before leaving.');
         if (!f.drainValveClosed) pitcoBlockReasons.push('Close the oil drain valve before returning to service.');
         if (!f.gasSupplyOpen) pitcoBlockReasons.push('Open the manual gas shutoff valve.');
@@ -3322,7 +3595,7 @@ function createSimEngineImpl(
           nitrogenPurgedOnRepair: true,
           usedLoanerRecovery: false,
           chargeMethodViolation: false,
-          uninstalledParts: [],
+          uninstalledParts: uninstalledPitcoParts,
           componentScrewsMissing: 0,
           miswiredCount,
           detachedWireCount: detachedCount
@@ -3389,11 +3662,11 @@ function createSimEngineImpl(
         nitrogenPurgedOnRepair: true,
         usedLoanerRecovery: state.usedLoanerRecovery,
         chargeMethodViolation: state.chargeMethodViolation,
-        uninstalledParts: (Object.entries(state.physicalParts) as Array<[SwappablePartKey, PhysicalPartState]>)
-          .filter(([, p]) => p.mountedState === 'removed')
-          .map(([k]) => k),
-        componentScrewsMissing: (Object.values(state.physicalParts) as PhysicalPartState[]).reduce(
-          (sum, p) => sum + p.mountingScrewsRemoved.length,
+        uninstalledParts: CARRIER_SWAP_PART_KEYS_LIST.filter(
+          (k) => state.physicalParts[k].mountedState === 'removed'
+        ),
+        componentScrewsMissing: CARRIER_SWAP_PART_KEYS_LIST.reduce(
+          (sum, k) => sum + state.physicalParts[k].mountingScrewsRemoved.length,
           0
         ),
         miswiredCount: computeMiswiredWireIds(state).length,

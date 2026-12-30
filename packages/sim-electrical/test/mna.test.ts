@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PITCO_DIAGNOSTIC_THRESHOLDS } from '@hvac/schema';
 import {
   createDefaultCondenserElectricalParams,
   createDefaultPitcoWireStates,
@@ -580,5 +581,67 @@ describe('Pitco SG14 9-Node Millivolt MNA Circuit & Meter', () => {
       clampedWireId: null
     });
     expect(deadCoil.value).toBeCloseTo(2.2, 1); // 2.0 Ω coil + 0.2 Ω test lead
+  });
+
+  it('uses PITCO_DIAGNOSTIC_THRESHOLDS consistently and handles all 32 physical-removal combinations with zero NaN', () => {
+    expect(PITCO_DIAGNOSTIC_THRESHOLDS).toEqual({
+      thermopileOcMinMv: 550,
+      thermopileOcMaxMv: 750,
+      thermopileNominalMv: 720,
+      thermopileLoadedHealthyMv: 325,
+      pilotHoldMinMv: 150,
+      mainValvePullInMinMv: 200,
+      mainCoilOhm: 2.0,
+      pilotCoilOhm: 10.4,
+      healthySwitchDropMaxMv: 25,
+      corrodedSwitchDropWarnMv: 50,
+      ngManifoldInWc: 4.0,
+      lpManifoldInWc: 10.0,
+      burnerBtuHr: 110000,
+      operatingDialMinF: 200,
+      operatingDialMaxF: 400,
+      oilSmokeStartF: 375,
+      hiLimitTripF: 450,
+      hiLimitResetBelowF: 405
+    });
+
+    const healthy = solvePitcoMillivoltCircuit(basePitco());
+    expect(healthy.openCircuitMv).toBe(PITCO_DIAGNOSTIC_THRESHOLDS.thermopileNominalMv);
+    expect(healthy.thermopileLoadedMv).toBeGreaterThanOrEqual(PITCO_DIAGNOSTIC_THRESHOLDS.thermopileLoadedHealthyMv);
+    expect(healthy.gasValveCoilMv).toBeGreaterThanOrEqual(PITCO_DIAGNOSTIC_THRESHOLDS.mainValvePullInMinMv);
+
+    // Exhaustive 32-mask physical part removal torture test (zero NaN, realistic electrical open/0 mV)
+    for (let mask = 0; mask < 32; mask++) {
+      const cfg = {
+        ...basePitco(),
+        thermopileRemoved: Boolean(mask & 1),
+        gasValveRemoved: Boolean(mask & 2),
+        hiLimitRemoved: Boolean(mask & 4),
+        operatingTstatRemoved: Boolean(mask & 8),
+        drainSwitchRemoved: Boolean(mask & 16)
+      };
+      const sol = solvePitcoMillivoltCircuit(cfg);
+      expect(Number.isFinite(sol.thermopileLoadedMv)).toBe(true);
+      expect(Number.isFinite(sol.gasValveCoilMv)).toBe(true);
+      expect(Number.isFinite(sol.loopCurrentMa)).toBe(true);
+      for (const mv of Object.values(sol.nodeVoltagesMv)) {
+        expect(Number.isFinite(mv)).toBe(true);
+      }
+
+      if (cfg.thermopileRemoved) {
+        expect(sol.openCircuitMv).toBe(0);
+        expect(sol.thermopileLoadedMv).toBeLessThan(0.1);
+        expect(sol.pilotCoilHolds).toBe(false);
+        expect(sol.mainValvePullsIn).toBe(false);
+      }
+      if (cfg.gasValveRemoved) {
+        expect(sol.pilotCoilHolds).toBe(false);
+        expect(sol.mainValvePullsIn).toBe(false);
+        expect(sol.loopCurrentMa).toBe(0);
+      }
+      if (cfg.hiLimitRemoved || cfg.operatingTstatRemoved || cfg.drainSwitchRemoved) {
+        expect(sol.mainValvePullsIn).toBe(false);
+      }
+    }
   });
 });

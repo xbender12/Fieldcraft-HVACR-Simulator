@@ -1,3 +1,4 @@
+import { PITCO_DIAGNOSTIC_THRESHOLDS } from '@hvac/schema';
 import { cAbs, cMake } from './complex.js';
 import { getNodeDiff, MnaSolver } from './mnaSolver.js';
 
@@ -44,6 +45,6 @@ export function solveMillivoltLoop(params: MillivoltParams): MillivoltResult {
     gasValveCoilMv,
     safetySwitchDropMv,
     loopCurrentMa,
-    valvePullsIn: gasValveCoilMv >= 200
+    valvePullsIn: gasValveCoilMv >= PITCO_DIAGNOSTIC_THRESHOLDS.mainValvePullInMinMv
   };
 }

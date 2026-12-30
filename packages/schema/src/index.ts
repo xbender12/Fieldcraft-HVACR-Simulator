@@ -60,6 +60,32 @@ export type PitcoPartId = (typeof PITCO_PART_IDS)[number];
 
 export type PitcoGasKnobState = 'OFF' | 'PILOT' | 'ON';
 
+/**
+ * Single source of truth for Pitco Solstice SG14 standing-pilot millivolt & thermal thresholds.
+ * Consumed by @hvac/sim-electrical (pitcoCircuit), @hvac/sim-thermo (oilVatModel),
+ * apps/web/src/worker/simEngine, and the Hot-Side Pocket Reference Card.
+ */
+export const PITCO_DIAGNOSTIC_THRESHOLDS = {
+  thermopileOcMinMv: 550,
+  thermopileOcMaxMv: 750,
+  thermopileNominalMv: 720,
+  thermopileLoadedHealthyMv: 325,
+  pilotHoldMinMv: 150,
+  mainValvePullInMinMv: 200,
+  mainCoilOhm: 2.0,
+  pilotCoilOhm: 10.4,
+  healthySwitchDropMaxMv: 25,
+  corrodedSwitchDropWarnMv: 50,
+  ngManifoldInWc: 4.0,
+  lpManifoldInWc: 10.0,
+  burnerBtuHr: 110000,
+  operatingDialMinF: 200,
+  operatingDialMaxF: 400,
+  oilSmokeStartF: 375,
+  hiLimitTripF: 450,
+  hiLimitResetBelowF: 405
+} as const;
+
 export type Season = 'spring' | 'summer' | 'fall' | 'winter';
 
 export type TimeOfDay = 'morning' | 'midday' | 'golden_hour' | 'dusk_night';
@@ -562,7 +588,26 @@ export interface BlackBoxEvent {
   penaltyUsd: number;
 }
 
-export type SwappablePartKey = 'fuse_3a' | 'cap_dual' | 'contactor' | 'fan_motor';
+export const CARRIER_SWAP_PART_KEYS_LIST = [
+  'fuse_3a',
+  'cap_dual',
+  'contactor',
+  'fan_motor'
+] as const;
+
+export type CarrierSwapPartKey = (typeof CARRIER_SWAP_PART_KEYS_LIST)[number];
+
+export const PITCO_SWAP_PART_KEYS = [
+  'thermopile',
+  'hi_limit',
+  'operating_tstat',
+  'gas_valve',
+  'drain_switch'
+] as const;
+
+export type PitcoSwapPartKey = (typeof PITCO_SWAP_PART_KEYS)[number];
+
+export type SwappablePartKey = CarrierSwapPartKey | PitcoSwapPartKey;
 
 export interface PhysicalPartState {
   mountedState: 'original' | 'removed' | 'new_installed';
@@ -877,6 +922,8 @@ export interface FryerSnapshot {
   drainSwitchDropMv: number;
   loopCurrentMa: number;
   gasLeakSoapBubbles: boolean;
+  gasFittingsDisturbed: boolean;
+  gasLeakSoapChecked: boolean;
   surfaceTemps: FryerSurfaceTemps;
 }
 
@@ -963,7 +1010,7 @@ export type SimCommand =
   | { type: 'START_VACUUM_DECAY' }
   | { type: 'ADD_REFRIGERANT'; oz: number; asLiquid: boolean }
   | { type: 'VENT_REFRIGERANT'; oz: number }
-  | { type: 'APPLY_SOAP_BUBBLES' }
+  | { type: 'APPLY_SOAP_BUBBLES'; target?: 'gas_valve_union' | string }
   | { type: 'CLEAN_CONDENSER' }
   | { type: 'REPLACE_PART'; part: 'cap_dual' | 'contactor' | 'fuse_3a' | 'schrader_core' | 'filter_drier' | 'hps_reset' | 'tighten_spades' | 'compressor_reset' }
   | { type: 'DISMISS_BLACK_BOX' }

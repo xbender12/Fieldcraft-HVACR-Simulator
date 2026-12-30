@@ -172,23 +172,30 @@ export const FRYER_ONBOARDING_TICKETS: JobTicket[] = [
         checkKey: 'fry_probed_loaded_mv'
       },
       {
+        id: 'fry3_photo',
+        instruction: 'Snap a Before Wiring Photo [P] of the Pitco millivolt harness before unplugging any leads — view & pin it anytime via Photos (N) or Tablet [T] → Photos.',
+        actionHint: 'Click "Photo [P]" on the bottom bar (or press [P])',
+        why: 'Swapping both the operating thermostat and thermopile requires unplugging four millivolt leads (TSTAT_1, TSTAT_2, TP, TH_TP). A before photo guarantees zero miswired terminals on reassembly.',
+        checkKey: 'wiring_photo_snapped'
+      },
+      {
         id: 'fry3_gas_off',
-        instruction: 'Shut off the manual gas supply valve (or turn the gas knob to OFF) before servicing any combustion part.',
+        instruction: 'Shut off the manual gas supply valve (or turn the gas knob to OFF) before unplugging leads or removing any fuel-side combustion part.',
         actionHint: 'Click manual gas shutoff behind unit, gas knob OFF, or Tablet → Gas Supply OFF',
-        why: 'NFPA 54 requires isolating gas supply before removing thermostats, valves, or thermopiles so raw natural gas cannot accumulate beneath hot burners.',
+        why: 'NFPA 54 requires isolating gas supply before removing thermostats, gas valves, or thermopiles so raw natural gas cannot accumulate beneath hot burners.',
         checkKey: 'fry_gas_off'
       },
       {
         id: 'fry3_repair',
-        instruction: 'Replace the Operating Thermostat & Thermopile via Tablet → Van Parts, and reset the 450°F Hi-Limit once cooled below 405°F.',
-        actionHint: 'Tablet [T] → Van Parts → Replace Operating Tstat & Thermopile → Reset Hi-Limit',
-        why: 'The PP10084 hi-limit requires a ~45°F cooldown (< 405°F) before latching. Replacing the welded thermostat prevents a repeat grease-fire hazard.',
+        instruction: 'Physically swap the welded Operating Thermostat & weak Thermopile: unplug leads, pull both failed parts, grab new parts beside your bag, drag/click them into the glowing green Ghost Sockets, reconnect all leads, and reset the 450°F Hi-Limit once cooled < 405°F.',
+        actionHint: 'Unplug TSTAT_1/2 & TP/TH_TP leads → pull failed parts → Tablet [T] Van Parts → drag/click new parts into green Ghost Sockets → reconnect leads → Reset Hi-Limit (< 405°F)',
+        why: 'The PP10084 hi-limit requires a ~45°F cooldown (< 405°F) before latching. Physically unplugging leads, seating fresh parts into the sockets, and reconnecting every spade prevents repeat grease-fire runaways.',
         checkKey: 'fry_fault_repaired'
       },
       {
         id: 'fry3_rts',
         instruction: 'Reopen gas supply, relight pilot, turn knob ON, verify steady 350°F cycling, close door, stow tools [X], zip bag [B], & sign off.',
-        actionHint: 'Gas ON → Hold Pilot Ignite → Knob ON → close door → Stow All [X] → Sign Off',
+        actionHint: 'Gas ON → Hold Pilot Ignite → Knob ON → close door → Stow All [X] → close bag [B] → Sign Off',
         why: 'Confirming a clean pilot light and proper thermostatic shutoff returns the kitchen safely to service with zero guesswork.',
         checkKey: 'fry_returned_to_service'
       }

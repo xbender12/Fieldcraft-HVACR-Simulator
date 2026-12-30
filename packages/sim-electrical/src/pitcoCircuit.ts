@@ -1,8 +1,10 @@
 import {
   MeterMode,
   MeterReading,
+  PITCO_DIAGNOSTIC_THRESHOLDS,
   PITCO_TERMINAL_IDS,
   PitcoGasKnobState,
+  PitcoSwapPartKey,
   PitcoTerminalId
 } from '@hvac/schema';
 import { cAbs, cMake } from './complex.js';
@@ -79,6 +81,22 @@ export const PITCO_WIRE_ENDPOINT_SPECS: Record<PitcoWireId, PitcoWireEndpointSpe
   }
 };
 
+export const PITCO_PART_WIRES: Record<PitcoSwapPartKey, readonly PitcoWireId[]> = {
+  thermopile: ['W_TP_VALVE_POS', 'W_TP_VALVE_NEG'],
+  hi_limit: ['W_TP_HL1', 'W_HL2_DRAIN1'],
+  operating_tstat: ['W_DRAIN2_TSTAT1', 'W_TSTAT2_TH'],
+  gas_valve: ['W_TP_VALVE_POS', 'W_TP_VALVE_NEG', 'W_TP_HL1', 'W_TSTAT2_TH'],
+  drain_switch: ['W_HL2_DRAIN1', 'W_DRAIN2_TSTAT1']
+};
+
+export const PITCO_PART_TERMINALS: Record<PitcoSwapPartKey, readonly PitcoTerminalId[]> = {
+  thermopile: [],
+  hi_limit: ['HL_1', 'HL_2'],
+  operating_tstat: ['TSTAT_1', 'TSTAT_2'],
+  gas_valve: ['TP', 'TH_TP', 'TH'],
+  drain_switch: ['DRAIN_1', 'DRAIN_2']
+};
+
 export interface PitcoMillivoltCircuitParams {
   gasKnob: PitcoGasKnobState;
   pilotLit: boolean;
@@ -90,6 +108,11 @@ export interface PitcoMillivoltCircuitParams {
   corrodedSpades: boolean;
   mainValveCoilOpen: boolean;
   wireStates: Record<string, PitcoWireState>;
+  thermopileRemoved?: boolean;
+  gasValveRemoved?: boolean;
+  hiLimitRemoved?: boolean;
+  operatingTstatRemoved?: boolean;
+  drainSwitchRemoved?: boolean;
   probe?: {
     nodeA: string;
     nodeB: string;
@@ -128,7 +151,7 @@ function getThermopileSourceSpec(params: PitcoMillivoltCircuitParams): {
   vocMv: number;
   internalR: number;
 } {
-  if (!params.pilotLit) {
+  if (params.thermopileRemoved || !params.pilotLit) {
     return { vocMv: 0, internalR: 2.2 };
   }
   if (params.cloggedPilot) {
@@ -140,7 +163,7 @@ function getThermopileSourceSpec(params: PitcoMillivoltCircuitParams): {
   // Authentic 750 mV rated thermopile in crisp blue flame:
   // Reads ~594 mV across TP↔TH_TP with 10.4 Ω pilot coil (matches ~600 mV field spec)
   // and holds ~331 mV across TP↔TH_TP / ~290 mV across TH↔TH_TP under main-valve load.
-  return { vocMv: 720, internalR: 2.2 };
+  return { vocMv: PITCO_DIAGNOSTIC_THRESHOLDS.thermopileNominalMv, internalR: 2.2 };
 }
 
 function resolveWireEndpoints(
@@ -174,13 +197,18 @@ function stampPitcoTopology(
 
   const { vocMv, internalR } = getThermopileSourceSpec(params);
 
-  // Thermopile source (shorted out during dead-circuit ohmmeter pass)
-  if (deadOhmmeterMode) {
-    solver.stampResistor('TP_SRC', 'TP_LEAD_NEG', 1e-4);
+  // Thermopile source (shorted out during dead-circuit ohmmeter pass, open when physically removed)
+  if (params.thermopileRemoved) {
+    solver.stampResistor('TP_SRC', 'TP_LEAD_NEG', 1e9);
+    solver.stampResistor('TP_SRC', 'TP_LEAD_POS', 1e9);
   } else {
-    solver.stampVoltageSource('TP_SRC', 'TP_LEAD_NEG', cMake(vocMv / 1000, 0));
+    if (deadOhmmeterMode) {
+      solver.stampResistor('TP_SRC', 'TP_LEAD_NEG', 1e-4);
+    } else {
+      solver.stampVoltageSource('TP_SRC', 'TP_LEAD_NEG', cMake(vocMv / 1000, 0));
+    }
+    solver.stampResistor('TP_SRC', 'TP_LEAD_POS', internalR);
   }
-  solver.stampResistor('TP_SRC', 'TP_LEAD_POS', internalR);
 
   // Tiny bleed resistors keep completely detached nodes non-singular
   for (const nid of PITCO_TERMINAL_IDS) {
@@ -199,23 +227,28 @@ function stampPitcoTopology(
     }
   }
 
-  // Pilot holding coil: 10.4 Ω across TP ↔ TH_TP when knob is PILOT or ON
+  // Pilot holding coil: 10.4 Ω across TP ↔ TH_TP when gas valve mounted and knob is PILOT or ON
   // (during dead Ω check we still keep it present when knob !== 'OFF')
-  if (params.gasKnob === 'PILOT' || params.gasKnob === 'ON') {
-    solver.stampResistor('TP', 'TH_TP', 10.4);
+  if (!params.gasValveRemoved && (params.gasKnob === 'PILOT' || params.gasKnob === 'ON')) {
+    solver.stampResistor('TP', 'TH_TP', PITCO_DIAGNOSTIC_THRESHOLDS.pilotCoilOhm);
   }
 
-  // Series safety switches (healthy 0.08 Ω each; corroded spades add +1.4 Ω HL & +1.1 Ω TSTAT = +2.5 Ω total)
-  const rHiLimit = params.hiLimitClosed ? (params.corrodedSpades ? 1.48 : 0.08) : 1e9;
-  const rDrain = params.drainSwitchClosed ? 0.08 : 1e9;
-  const rTstat = params.tstatClosed ? (params.corrodedSpades ? 1.18 : 0.08) : 1e9;
+  // Series safety switches (healthy 0.08 Ω each; corroded spades add +1.4 Ω HL & +1.1 Ω TSTAT = +2.5 Ω total;
+  // physically removed switches stamp open 1e9 Ω)
+  const hiLimitEffective = params.hiLimitClosed && !params.hiLimitRemoved;
+  const drainEffective = params.drainSwitchClosed && !params.drainSwitchRemoved;
+  const tstatEffective = params.tstatClosed && !params.operatingTstatRemoved;
+  const rHiLimit = hiLimitEffective ? (params.corrodedSpades ? 1.48 : 0.08) : 1e9;
+  const rDrain = drainEffective ? 0.08 : 1e9;
+  const rTstat = tstatEffective ? (params.corrodedSpades ? 1.18 : 0.08) : 1e9;
 
   solver.stampResistor('HL_1', 'HL_2', rHiLimit);
   solver.stampResistor('DRAIN_1', 'DRAIN_2', rDrain);
   solver.stampResistor('TSTAT_1', 'TSTAT_2', rTstat);
 
-  // Main gas valve operator coil: 2.0 Ω across TH ↔ TH_TP (or open OL if coil failed)
-  const rMainCoil = params.mainValveCoilOpen ? 1e9 : 2.0;
+  // Main gas valve operator coil: 2.0 Ω across TH ↔ TH_TP (or open OL if coil failed or valve removed)
+  const rMainCoil =
+    params.mainValveCoilOpen || params.gasValveRemoved ? 1e9 : PITCO_DIAGNOSTIC_THRESHOLDS.mainCoilOhm;
   solver.stampResistor('TH', 'TH_TP', rMainCoil);
 
   // Optional meter probe shunt resistance
@@ -256,27 +289,38 @@ export function solvePitcoMillivoltCircuit(
     }
   }
 
-  const loopCurrentMa = params.mainValveCoilOpen ? 0 : gasValveCoilMv / 2.0;
+  const loopCurrentMa =
+    params.mainValveCoilOpen || params.gasValveRemoved
+      ? 0
+      : gasValveCoilMv / PITCO_DIAGNOSTIC_THRESHOLDS.mainCoilOhm;
 
   const nodeVoltagesMv = {} as Record<PitcoTerminalId, number>;
   for (const nid of PITCO_TERMINAL_IDS) {
     nodeVoltagesMv[nid] = cAbs(getNodeDiff(solution, nid, 'TH_TP')) * 1000;
   }
 
+  const hiLimitEffective = params.hiLimitClosed && !params.hiLimitRemoved;
+  const drainEffective = params.drainSwitchClosed && !params.drainSwitchRemoved;
+  const tstatEffective = params.tstatClosed && !params.operatingTstatRemoved;
+
   const pilotCoilHolds =
+    !params.gasValveRemoved &&
+    !params.thermopileRemoved &&
     (params.gasKnob === 'PILOT' || params.gasKnob === 'ON') &&
     params.pilotLit &&
-    thermopileLoadedMv >= 150 &&
-    params.hiLimitClosed;
+    thermopileLoadedMv >= PITCO_DIAGNOSTIC_THRESHOLDS.pilotHoldMinMv &&
+    hiLimitEffective;
 
   const mainValvePullsIn =
+    !params.gasValveRemoved &&
+    !params.thermopileRemoved &&
     params.gasKnob === 'ON' &&
     params.pilotLit &&
     !params.mainValveCoilOpen &&
-    params.hiLimitClosed &&
-    params.drainSwitchClosed &&
-    params.tstatClosed &&
-    gasValveCoilMv >= 200;
+    hiLimitEffective &&
+    drainEffective &&
+    tstatEffective &&
+    gasValveCoilMv >= PITCO_DIAGNOSTIC_THRESHOLDS.mainValvePullInMinMv;
 
   return {
     solution,
@@ -413,8 +457,10 @@ export function evaluatePitcoMeter(
       displayText: over ? 'OL' : `${signedMv.toFixed(1)} mV`,
       isOverLimit: over,
       note:
-        absMv >= 100 && absMv <= 260 && (meter.redNode.startsWith('HL_') || meter.redNode.startsWith('TSTAT_'))
-          ? 'Excessive switch/spade drop (> 100 mV) — clean corroded terminals!'
+        absMv > PITCO_DIAGNOSTIC_THRESHOLDS.corrodedSwitchDropWarnMv &&
+        absMv <= 260 &&
+        (meter.redNode.startsWith('HL_') || meter.redNode.startsWith('TSTAT_'))
+          ? `Excessive switch/spade drop (> ${PITCO_DIAGNOSTIC_THRESHOLDS.corrodedSwitchDropWarnMv} mV) — clean corroded terminals!`
           : undefined
     };
   }
@@ -454,7 +500,7 @@ export function evaluatePitcoMeter(
     meter.mode === 'OHMS_20K' ||
     meter.mode === 'CONT'
   ) {
-    if (absMv > 150) {
+    if (absMv > PITCO_DIAGNOSTIC_THRESHOLDS.pilotHoldMinMv) {
       return {
         ...base,
         unit: 'Ω',

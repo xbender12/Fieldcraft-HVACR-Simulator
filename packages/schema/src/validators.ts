@@ -31,6 +31,33 @@ export const ApplianceSchematicTypeSchema = z.enum(['ac_240v_24v', 'dc_millivolt
 
 export const PitcoGasKnobStateSchema = z.enum(['OFF', 'PILOT', 'ON']);
 
+export const CarrierSwapPartKeySchema = z.enum([
+  'fuse_3a',
+  'cap_dual',
+  'contactor',
+  'fan_motor'
+]);
+
+export const PitcoSwapPartKeySchema = z.enum([
+  'thermopile',
+  'hi_limit',
+  'operating_tstat',
+  'gas_valve',
+  'drain_switch'
+]);
+
+export const SwappablePartKeySchema = z.union([
+  CarrierSwapPartKeySchema,
+  PitcoSwapPartKeySchema
+]);
+
+export const PhysicalPartStateSchema = z.object({
+  mountedState: z.enum(['original', 'removed', 'new_installed']),
+  stagedNew: z.boolean(),
+  mountingScrewsRemoved: z.array(z.string()),
+  requiredMountingScrews: z.array(z.string())
+});
+
 export const SeasonSchema = z.enum(['spring', 'summer', 'fall', 'winter']);
 
 export const TimeOfDaySchema = z.enum(['morning', 'midday', 'golden_hour', 'dusk_night']);
