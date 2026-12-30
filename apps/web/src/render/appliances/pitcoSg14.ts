@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { SimSnapshot, WireColor } from '@hvac/schema';
+import { PITCO_WIRE_ENDPOINT_SPECS, type PitcoWireId } from '@hvac/sim-electrical';
 import { mergeVertexColoredParts, type VertexColoredPart } from '../meshBatcher.js';
-import { VerletCable } from '../verletCable.js';
+import { VerletCable, type WireCollider } from '../verletCable.js';
 import { MicroMapSet, ResolvedGraphicsConfig } from '../graphicsPresets.js';
 import { collapseGlbNodeToTwoBucketMeshes, type LoadedGlbAsset } from '../gltfLoader.js';
 import { PITCO_ANIMATED_NODES, PITCO_SOCKETS, type ModelRegistry } from '../modelRegistry.js';
 import { disposeObjectSubtree } from '../disposal.js';
+import { PitcoPartSwapController } from './pitcoPartSwapController.js';
 
 /** Maps °F to FLIR Ironbow RGB color for authentic thermal camera vision */
 function tempFToIronbow(tempF: number, minF = 70, maxF = 460): THREE.Color {
@@ -24,7 +26,7 @@ function tempFToIronbow(tempF: number, minF = 70, maxF = 460): THREE.Color {
 }
 
 interface PitcoWireSpec {
-  id: string;
+  id: PitcoWireId;
   color: WireColor;
   fromNode: string;
   toNode: string;
@@ -35,46 +37,72 @@ const PITCO_WIRE_SPECS: readonly PitcoWireSpec[] = [
   {
     id: 'W_TP_VALVE_POS',
     color: 'RD',
-    fromNode: 'TP',
+    fromNode: 'TP_LEAD_POS',
     toNode: 'TP',
-    waypoints: [[0.035, 0.34, -0.27], [0.005, 0.39, -0.23], [-0.045, 0.44, -0.175]]
+    waypoints: [[0.035, 0.34, -0.27], [0.005, 0.39, -0.23], [-0.045, 0.44, -0.165]]
   },
   {
     id: 'W_TP_VALVE_NEG',
     color: 'WH',
-    fromNode: 'TH_TP',
+    fromNode: 'TP_LEAD_NEG',
     toNode: 'TH_TP',
-    waypoints: [[0.042, 0.34, -0.27], [0.018, 0.40, -0.22], [-0.015, 0.44, -0.175]]
+    waypoints: [[0.042, 0.34, -0.27], [0.018, 0.40, -0.22], [-0.015, 0.44, -0.165]]
   },
   {
     id: 'W_TP_HL1',
     color: 'YL',
     fromNode: 'TP',
     toNode: 'HL_1',
-    waypoints: [[-0.045, 0.44, -0.175], [-0.075, 0.51, -0.16], [0.055, 0.585, -0.16]]
+    waypoints: [[-0.045, 0.44, -0.165], [-0.075, 0.51, -0.15], [0.055, 0.585, -0.16]]
   },
   {
     id: 'W_HL2_DRAIN1',
     color: 'BL',
     fromNode: 'HL_2',
     toNode: 'DRAIN_1',
-    waypoints: [[0.085, 0.585, -0.16], [0.135, 0.50, -0.16], [0.11, 0.365, -0.16]]
+    waypoints: [[0.085, 0.585, -0.16], [0.135, 0.50, -0.15], [0.11, 0.365, -0.158]]
   },
   {
     id: 'W_DRAIN2_TSTAT1',
     color: 'OR',
     fromNode: 'DRAIN_2',
     toNode: 'TSTAT_1',
-    waypoints: [[0.11, 0.345, -0.16], [0.14, 0.46, -0.155], [-0.085, 0.585, -0.16]]
+    waypoints: [[0.11, 0.345, -0.158], [0.14, 0.46, -0.145], [-0.085, 0.585, -0.16]]
   },
   {
     id: 'W_TSTAT2_TH',
     color: 'RD',
     fromNode: 'TSTAT_2',
     toNode: 'TH',
-    waypoints: [[-0.055, 0.585, -0.16], [-0.025, 0.52, -0.155], [0.015, 0.44, -0.175]]
+    waypoints: [[-0.055, 0.585, -0.16], [-0.025, 0.52, -0.145], [0.015, 0.44, -0.165]]
   }
 ];
+
+const PITCO_TERMINAL_LABELS: Record<string, string> = {
+  TP: 'TP',
+  TH_TP: 'TH-TP',
+  TH: 'TH',
+  HL_1: 'HL1',
+  HL_2: 'HL2',
+  DRAIN_1: 'DRAIN1',
+  DRAIN_2: 'DRAIN2',
+  TSTAT_1: 'TSTAT1',
+  TSTAT_2: 'TSTAT2'
+};
+
+const PITCO_CANDIDATE_TERMINALS = [
+  'TP',
+  'TH_TP',
+  'TH',
+  'HL_1',
+  'HL_2',
+  'DRAIN_1',
+  'DRAIN_2',
+  'TSTAT_1',
+  'TSTAT_2'
+] as const;
+
+const SOAP_BUBBLE_COUNT = 14;
 
 function createFryerBadgeTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -131,10 +159,14 @@ function createGasKnobLabelTexture(): THREE.CanvasTexture {
  * Pitco SG14 Solstice 14" Tube-Fired Standing-Pilot Commercial Gas Fryer (`397 × 876 × 1172 mm`).
  * Loads Blender-authored `pitco_sg14_shell.glb` & `pitco_sg14_parts.glb` via `ModelRegistry` with
  * complete millimeter-accurate procedural fallback, true solid-door occlusion, animated controls,
- * pilot/burner flames, oil boiling/smoke FX, and FLIR Ironbow thermal mapping.
+ * physical 5-part swap controller (`thermopile`, `hi_limit`, `operating_tstat`, `gas_valve`,
+ * `drain_switch`), collider-contained millivolt `VerletCable` drag-and-drop leads, NFPA 54
+ * `gas_valve_union` soap-bubble leak target, pilot/burner flames, oil boiling/smoke FX, and
+ * FLIR Ironbow thermal mapping.
  */
 export class PitcoSg14Rig {
   public readonly root = new THREE.Group();
+  public readonly partSwapController = new PitcoPartSwapController();
   public readonly interactiveMeshes: THREE.Object3D[] = [];
   public readonly occluderMeshes: THREE.Object3D[] = [];
   public readonly terminalAnchors = new Map<string, THREE.Object3D>();
@@ -156,7 +188,16 @@ export class PitcoSg14Rig {
   private oilSurfaceMesh: THREE.Mesh | null = null;
   private terminalInst!: THREE.InstancedMesh;
   private terminalPinMeta: Array<{ nodeId: string; socketName: string; label: string }> = [];
+  private readonly terminalMatrices = new Map<string, THREE.Matrix4>();
   private readonly _pinDummy = new THREE.Object3D();
+
+  // Tactile NFPA 54 gas valve inlet/union fitting + instanced soap bubbles (0 DC idle / +1 DC active)
+  private gasValveUnionMesh!: THREE.Mesh;
+  private gasValveUnionMat!: THREE.MeshStandardMaterial;
+  private soapBubbleInst!: THREE.InstancedMesh;
+  private soapBubbleSeeds: Array<{ angle: number; r: number; oy: number; phase: number; baseScale: number }> = [];
+  private soapBubblesActive = false;
+
   private oilMat!: THREE.MeshStandardMaterial;
   private pilotFlameMesh!: THREE.Mesh;
   private pilotFlameMat!: THREE.MeshBasicMaterial;
@@ -170,9 +211,27 @@ export class PitcoSg14Rig {
   private hiLimitBodyMat!: THREE.MeshStandardMaterial;
   private smokeInst!: THREE.InstancedMesh;
   private smokeSeeds: Array<{ ox: number; oz: number; phase: number; speed: number }> = [];
-  private readonly _dummy = new THREE.Object3D();
 
-  private wires = new Map<string, VerletCable>();
+  private readonly _dummy = new THREE.Object3D();
+  private readonly _tmpPos = new THREE.Vector3();
+  private readonly _tmpColor = new THREE.Color();
+  private readonly _tmpQuat = new THREE.Quaternion();
+  private readonly _tmpScale = new THREE.Vector3();
+
+  private wires = new Map<PitcoWireId, VerletCable>();
+  private readonly wireCollidersScratch: WireCollider[] = [];
+  private readonly wireBayBounds: Extract<WireCollider, { kind: 'bounds' }> = {
+    kind: 'bounds',
+    id: 'pitco_bay_interior',
+    minX: -0.172,
+    maxX: 0.172,
+    minY: 0.258,
+    maxY: 0.658,
+    minZ: -0.345,
+    maxZ: -0.026
+  };
+  private glbPartsLoaded = false;
+
   private glbAssets: LoadedGlbAsset[] = [];
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
@@ -188,11 +247,17 @@ export class PitcoSg14Rig {
   private lastColorblind = false;
   private envMapIntensity = 1.0;
 
+  private highlightTargetKey: string | null = null;
+  private highlightColorHex = '#00E5FF';
+  private highlightBrightness = 1.0;
+
   constructor() {
     this.root.name = 'PitcoSG14Rig';
     this.buildProceduralShell();
     this.buildProceduralPartsAndControls();
+    this.buildGasValveUnionAndSoapBubbles();
     this.buildTerminalAnchorsAndPins();
+    this.rebuildWireColliders();
     this.buildVerletWires();
     this.buildFlamesAndSmokeFx();
 
@@ -202,6 +267,29 @@ export class PitcoSg14Rig {
     this.root.add(this.glbPartsGroup);
     this.root.add(this.cablesGroup);
     this.root.add(this.fxGroup);
+    this.root.add(this.partSwapController.root);
+
+    this.interactiveMeshes.push(...this.partSwapController.getInteractiveMeshes());
+  }
+
+  private rebuildWireColliders(): void {
+    this.wireCollidersScratch.length = 0;
+    this.wireCollidersScratch.push(this.wireBayBounds);
+    if (this.glbPartsLoaded) {
+      // Exact Robertshaw 7000MVRLC body behind front terminal strip (z = -0.078) & control housings
+      this.wireCollidersScratch.push(
+        { kind: 'aabb', id: 'gas_valve_body', minX: -0.102, maxX: 0.012, minY: 0.392, maxY: 0.486, minZ: -0.220, maxZ: -0.098 },
+        { kind: 'aabb', id: 'hi_limit_body', minX: -0.108, maxX: -0.052, minY: 0.592, maxY: 0.652, minZ: -0.145, maxZ: -0.090 },
+        { kind: 'aabb', id: 'tstat_body', minX: 0.052, maxX: 0.108, minY: 0.592, maxY: 0.652, minZ: -0.145, maxZ: -0.090 },
+        { kind: 'cylinder', id: 'burner_tube_pilot', cx: 0.0, cz: -0.295, radius: 0.016, minY: 0.310, maxY: 0.415 }
+      );
+    } else {
+      // Procedural Robertshaw gas valve body behind terminal strip (z = -0.165) & burner tubing
+      this.wireCollidersScratch.push(
+        { kind: 'aabb', id: 'gas_valve_body', minX: -0.074, maxX: 0.044, minY: 0.361, maxY: 0.459, minZ: -0.249, maxZ: -0.181 },
+        { kind: 'cylinder', id: 'burner_tube_pilot', cx: 0.038, cz: -0.270, radius: 0.012, minY: 0.290, maxY: 0.368 }
+      );
+    }
   }
 
   private buildProceduralShell(): void {
@@ -244,37 +332,29 @@ export class PitcoSg14Rig {
     }
 
     // Hollow cabinet wrapper around control bay (open front face Z = 0, Y = 0.23..0.67)
-    // Left wall, right wall, rear panel, floor pan, upper front header bezel, vat apron
     addBox(0.022, 0.635, 0.876, -0.1875, 0.5465, -0.438, 0xc3ccd6, ssParts);
     addBox(0.022, 0.635, 0.876, 0.1875, 0.5465, -0.438, 0xc3ccd6, ssParts);
     addBox(0.397, 0.635, 0.024, 0, 0.5465, -0.864, 0xa8b3bd, ssParts);
     addBox(0.397, 0.026, 0.876, 0, 0.242, -0.438, 0x9aa6b2, ssParts);
-    // Top front lip / control deck bullnose above door
     addBox(0.397, 0.195, 0.024, 0, 0.766, -0.012, 0xd0d7df, ssParts);
-    // Upper stainless vat outer rim (4 walls forming deep open fry tank)
     addBox(0.397, 0.032, 0.036, 0, 0.864, -0.018, 0xd5dce3, ssParts);
     addBox(0.397, 0.032, 0.044, 0, 0.864, -0.70, 0xd5dce3, ssParts);
     addBox(0.036, 0.032, 0.68, -0.18, 0.864, -0.358, 0xd5dce3, ssParts);
     addBox(0.036, 0.032, 0.68, 0.18, 0.864, -0.358, 0xd5dce3, ssParts);
-    // Inner frypot sloped floor / cold zone walls
     addBox(0.324, 0.21, 0.022, 0, 0.74, -0.042, 0x8d99a6, ssParts);
     addBox(0.324, 0.21, 0.022, 0, 0.74, -0.66, 0x8d99a6, ssParts);
     addBox(0.324, 0.02, 0.62, 0, 0.64, -0.35, 0x73808e, ssParts);
-    // Twin wire fry baskets hanging on rear basket hanger bar
     addBox(0.36, 0.018, 0.02, 0, 1.03, -0.74, 0xdbe2e8, ssParts);
     for (const bx of [-0.085, 0.085]) {
       addBox(0.145, 0.135, 0.29, bx, 0.90, -0.46, 0x94a3b8, ssParts);
-      // Insulated blue rubber basket handle
       addBox(0.026, 0.026, 0.20, bx, 0.99, -0.22, 0x1d4ed8, darkParts);
     }
 
-    // Drain pipe stub exiting lower bay front-left
     addCyl(0.020, 0.020, 0.16, -0.09, 0.30, -0.08, 0x7c8794, ssParts, Math.PI / 2);
 
     const ssGeo = mergeVertexColoredParts(ssParts);
     const darkGeo = mergeVertexColoredParts(darkParts);
 
-    // Separate rear flue riser so FLIR Ironbow highlights hot flue exhaust independently!
     const flueParts: VertexColoredPart[] = [];
     const fg = new THREE.BoxGeometry(0.36, 0.308, 0.145);
     fg.translate(0, 1.018, -0.80);
@@ -286,7 +366,6 @@ export class PitcoSg14Rig {
     flueParts.push({ geo: flueDeflector, color: 0x94a3b8 });
     const flueGeo = mergeVertexColoredParts(flueParts);
 
-    // 4× horizontal tube-fired heat-exchanger tubes inside frypot
     const tubeParts: VertexColoredPart[] = [];
     for (let i = 0; i < 4; i++) {
       const tx = -0.112 + i * 0.075;
@@ -341,7 +420,6 @@ export class PitcoSg14Rig {
     this.geometries.push(ssGeo, darkGeo, flueGeo, tubeGeo);
     this.materials.push(this.cabinetMat, darkMat, this.flueMat, this.heatTubesMat);
 
-    // Front header brand badge
     const badgeTex = createFryerBadgeTexture();
     this.textures.push(badgeTex);
     const badgeGeo = new THREE.PlaneGeometry(0.28, 0.105);
@@ -352,7 +430,6 @@ export class PitcoSg14Rig {
     this.geometries.push(badgeGeo);
     this.materials.push(badgeMat);
 
-    // Animated glistening frying OIL_SURFACE plane inside vat
     const oilGeo = new THREE.PlaneGeometry(0.32, 0.61, 8, 10);
     oilGeo.rotateX(-Math.PI / 2);
     this.oilMat = new THREE.MeshStandardMaterial({
@@ -375,7 +452,6 @@ export class PitcoSg14Rig {
     this.geometries.push(oilGeo);
     this.materials.push(this.oilMat);
 
-    // Left-hinged solid front access door (`FRYER_DOOR`) — TRUE solid-door raycast occluder!
     this.doorPivot.name = PITCO_ANIMATED_NODES.FRYER_DOOR;
     this.doorPivot.position.set(-0.192, 0.46, -0.004);
     const doorGeo = new THREE.BoxGeometry(0.384, 0.43, 0.018);
@@ -393,7 +469,6 @@ export class PitcoSg14Rig {
       kind: 'fryer_door',
       label: 'Pitco SG14 Front Control Door (Click to open / close)'
     };
-    // Recessed chrome finger handle bar
     const handleGeo = new THREE.BoxGeometry(0.018, 0.095, 0.028);
     const handleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.15 });
     const handleMesh = new THREE.Mesh(handleGeo, handleMat);
@@ -409,7 +484,6 @@ export class PitcoSg14Rig {
   }
 
   private buildProceduralPartsAndControls(): void {
-    // 1. Robertshaw 7000MVRLC standing-pilot gas valve body
     const vGeo = new THREE.BoxGeometry(0.118, 0.098, 0.068);
     this.valveBodyMat = new THREE.MeshStandardMaterial({
       color: 0x8f99a6,
@@ -427,7 +501,6 @@ export class PitcoSg14Rig {
     this.geometries.push(vGeo);
     this.materials.push(this.valveBodyMat);
 
-    // Phenolic terminal strip (`TP`, `TH-TP`, `TH`) on upper front of valve
     const stripGeo = new THREE.BoxGeometry(0.092, 0.026, 0.018);
     const stripMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72, metalness: 0.06 });
     const strip = new THREE.Mesh(stripGeo, stripMat);
@@ -436,7 +509,6 @@ export class PitcoSg14Rig {
     this.geometries.push(stripGeo);
     this.materials.push(stripMat);
 
-    // Rotating GAS_KNOB (`OFF` → `PILOT` → `ON`)
     this.gasKnobPivot.name = PITCO_ANIMATED_NODES.GAS_KNOB;
     this.gasKnobPivot.position.set(-0.015, 0.398, -0.172);
     const knobTex = createGasKnobLabelTexture();
@@ -460,7 +532,6 @@ export class PitcoSg14Rig {
     this.geometries.push(dialPlateGeo, barGeo);
     this.materials.push(dialPlateMat, barMat);
 
-    // Dedicated small yellow piezo/lighter ignition button beside pilot tube
     const ignGeo = new THREE.CylinderGeometry(0.012, 0.014, 0.018, 10);
     ignGeo.rotateX(Math.PI / 2);
     const ignMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42 });
@@ -475,7 +546,6 @@ export class PitcoSg14Rig {
     this.geometries.push(ignGeo);
     this.materials.push(ignMat);
 
-    // 2. Operating Thermostat (`200–400°F`) + rotating TSTAT_DIAL
     const tstatBodyGeo = new THREE.BoxGeometry(0.068, 0.056, 0.044);
     const tstatBodyMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
     const tstatBody = new THREE.Mesh(tstatBodyGeo, tstatBodyMat);
@@ -503,7 +573,6 @@ export class PitcoSg14Rig {
     this.geometries.push(tstatBodyGeo, tdGeo, tdPtrGeo);
     this.materials.push(tstatBodyMat, tdMat, tdPtrMat);
 
-    // 3. 450°F Manual-Reset Hi-Limit Switch (`PP10084`) + red HI_LIMIT_RESET_BTN
     const hlGeo = new THREE.BoxGeometry(0.062, 0.056, 0.044);
     this.hiLimitBodyMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6 });
     const hlBody = new THREE.Mesh(hlGeo, this.hiLimitBodyMat);
@@ -525,7 +594,6 @@ export class PitcoSg14Rig {
     this.geometries.push(hlGeo, hlBtnGeo);
     this.materials.push(this.hiLimitBodyMat, hlBtnMat);
 
-    // 4. Drain Valve Handle (`DRAIN_HANDLE`) + Drain Safety Interlock Microswitch
     this.drainHandlePivot.name = PITCO_ANIMATED_NODES.DRAIN_HANDLE;
     this.drainHandlePivot.position.set(-0.09, 0.30, -0.05);
     const dhGeo = new THREE.BoxGeometry(0.115, 0.022, 0.018);
@@ -550,7 +618,6 @@ export class PitcoSg14Rig {
     this.geometries.push(dsGeo);
     this.materials.push(dsMat);
 
-    // 5. Pilot hood + Thermopile probe rod (lower combustion bay)
     const tpGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.072, 8);
     const tpMat = new THREE.MeshStandardMaterial({ color: 0xc8a24a, roughness: 0.32, metalness: 0.88 });
     const tpMesh = new THREE.Mesh(tpGeo, tpMat);
@@ -558,6 +625,64 @@ export class PitcoSg14Rig {
     this.proceduralPartsGroup.add(tpMesh);
     this.geometries.push(tpGeo);
     this.materials.push(tpMat);
+  }
+
+  private buildGasValveUnionAndSoapBubbles(): void {
+    // Forged brass 3/4" hex inlet union right on the Robertshaw gas valve supply side
+    const uGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.030, 6);
+    uGeo.rotateZ(Math.PI / 2);
+    this.gasValveUnionMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a441,
+      roughness: 0.28,
+      metalness: 0.86,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0
+    });
+    this.gasValveUnionMesh = new THREE.Mesh(uGeo, this.gasValveUnionMat);
+    this.gasValveUnionMesh.name = 'PITCO_GAS_VALVE_UNION';
+    this.gasValveUnionMesh.position.set(-0.088, 0.410, -0.215);
+    this.gasValveUnionMesh.userData = {
+      kind: 'gas_valve_union',
+      label: 'Gas Valve Union (Soap-Check NFPA 54)'
+    };
+    this.fxGroup.add(this.gasValveUnionMesh);
+    this.interactiveMeshes.push(this.gasValveUnionMesh);
+    this.geometries.push(uGeo);
+    this.materials.push(this.gasValveUnionMat);
+
+    // Instanced soap-bubble ring (+1 DC ONLY while gasLeakSoapChecked || gasLeakSoapBubbles, 0 DC idle)
+    const bGeo = new THREE.SphereGeometry(0.0065, 8, 6);
+    const bMat = new THREE.MeshStandardMaterial({
+      color: 0xdcfce7,
+      emissive: new THREE.Color(0x38bdf8),
+      emissiveIntensity: 0.22,
+      roughness: 0.08,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false
+    });
+    this.soapBubbleInst = new THREE.InstancedMesh(bGeo, bMat, SOAP_BUBBLE_COUNT);
+    this.soapBubbleInst.name = 'PITCO_SOAP_BUBBLES_INST';
+    this.soapBubbleInst.visible = false;
+    this.soapBubbleInst.frustumCulled = false;
+    for (let i = 0; i < SOAP_BUBBLE_COUNT; i++) {
+      this.soapBubbleSeeds.push({
+        angle: (i / SOAP_BUBBLE_COUNT) * Math.PI * 2,
+        r: 0.019 + (i % 3) * 0.0035,
+        oy: ((i % 4) - 1.5) * 0.006,
+        phase: i * 0.71,
+        baseScale: 0.65 + (i % 3) * 0.32
+      });
+      this._dummy.position.set(0, 0, 0);
+      this._dummy.scale.setScalar(0.0001);
+      this._dummy.updateMatrix();
+      this.soapBubbleInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    this.soapBubbleInst.instanceMatrix.needsUpdate = true;
+    this.fxGroup.add(this.soapBubbleInst);
+    this.geometries.push(bGeo);
+    this.materials.push(bMat);
   }
 
   private buildTerminalAnchorsAndPins(): void {
@@ -578,11 +703,11 @@ export class PitcoSg14Rig {
     this.geometries.push(pinGeo);
     this.materials.push(pinMat);
 
-    // Single InstancedMesh for all 9 Pitco brass screw terminals (1 DC instead of 9 DC!)
     this.terminalInst = new THREE.InstancedMesh(pinGeo, pinMat, pinDefs.length);
     this.terminalInst.name = 'PitcoTerminals_Inst';
     const instMeta: Array<Record<string, unknown>> = [];
     this.terminalPinMeta = [];
+    this.terminalMatrices.clear();
 
     pinDefs.forEach((def, idx) => {
       const anchor = new THREE.Object3D();
@@ -597,6 +722,7 @@ export class PitcoSg14Rig {
       this._pinDummy.scale.set(1, 1, 1);
       this._pinDummy.updateMatrix();
       this.terminalInst.setMatrixAt(idx, this._pinDummy.matrix);
+      this.terminalMatrices.set(def.nodeId, this._pinDummy.matrix.clone());
 
       this.terminalPinMeta.push({ nodeId: def.nodeId, socketName: def.socketName, label: def.label });
       instMeta.push({
@@ -614,22 +740,23 @@ export class PitcoSg14Rig {
   }
 
   private buildVerletWires(): void {
+    const outward = new THREE.Vector3(0, -0.25, 0.96).normalize();
     for (const spec of PITCO_WIRE_SPECS) {
       const pts = spec.waypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
-      const cable = new VerletCable(spec.id, pts, spec.color, 0.0028);
-      cable.mesh.userData = {
-        kind: 'wire',
-        wireId: spec.id,
-        label: `${spec.id} Millivolt Lead (Click to detach / re-land)`
-      };
+      const cable = new VerletCable(spec.id, pts, spec.color, 0.0028, {
+        outwardDir: outward,
+        colliders: this.wireCollidersScratch
+      });
+      const label = `${spec.id} Millivolt Lead (Drag to connect/tuck or click to pull)`;
+      cable.mesh.userData = { kind: 'wire', wireId: spec.id, label };
+      cable.spadeTipMesh.userData = { kind: 'wire', wireId: spec.id, label: `${spec.id} Spade Tip (Drag onto glowing terminal)` };
       this.wires.set(spec.id, cable);
       this.cablesGroup.add(cable.group);
-      this.interactiveMeshes.push(cable.mesh);
+      this.interactiveMeshes.push(cable.mesh, cable.spadeTipMesh);
     }
   }
 
   private buildFlamesAndSmokeFx(): void {
-    // Standing pilot flame cone
     const pGeo = new THREE.ConeGeometry(0.011, 0.036, 8);
     pGeo.rotateZ(Math.PI * 0.22);
     this.pilotFlameMat = new THREE.MeshBasicMaterial({
@@ -641,7 +768,6 @@ export class PitcoSg14Rig {
     this.pilotFlameMesh.position.set(0.022, 0.355, -0.27);
     this.fxGroup.add(this.pilotFlameMesh);
 
-    // 4 main tube burner flame ribbons merged into 1 draw call
     const flameParts: VertexColoredPart[] = [];
     const temp: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 4; i++) {
@@ -662,7 +788,6 @@ export class PitcoSg14Rig {
     this.mainBurnerFlameMesh.visible = false;
     this.fxGroup.add(this.mainBurnerFlameMesh);
 
-    // Pooled instanced overheat oil smoke puffs (0 DC when vatOilSmokeLevel <= 0)
     const sGeo = new THREE.SphereGeometry(0.055, 7, 6);
     const sMat = new THREE.MeshStandardMaterial({
       color: 0xdbe2e8,
@@ -715,7 +840,6 @@ export class PitcoSg14Rig {
         envMapIntensity: this.envMapIntensity
       });
       if (glbDoor) {
-        // Detach old procedural door/handle from interactive/occluder lists so only the GLB door panel raycasts
         const oldDoorPivot = this.doorPivot;
         this.interactiveMeshes.splice(
           0,
@@ -727,7 +851,6 @@ export class PitcoSg14Rig {
           this.occluderMeshes.length,
           ...this.occluderMeshes.filter((o) => o.parent !== oldDoorPivot)
         );
-        // Explicit left-hinge pin pivot (`#51`) — subtract pivot instead of zeroing so quantized GLB stays flush!
         this.doorPivot = new THREE.Group();
         this.doorPivot.position.set(-0.192, 0.475, -0.004);
         glbDoor.position.sub(this.doorPivot.position);
@@ -749,7 +872,6 @@ export class PitcoSg14Rig {
         shellAsset.scene.add(this.doorPivot);
       }
       if (glbDrain) {
-        // Explicit drain valve pivot (`#51`) — preserve quantized GLB offset
         this.drainHandlePivot = new THREE.Group();
         this.drainHandlePivot.position.set(0, 0.372, -0.145);
         glbDrain.position.sub(this.drainHandlePivot.position);
@@ -778,6 +900,8 @@ export class PitcoSg14Rig {
     }
 
     if (partsAsset) {
+      this.glbPartsLoaded = true;
+      this.rebuildWireColliders();
       this.glbAssets.push(partsAsset);
       const glbKnob = partsAsset.scene.getObjectByName(PITCO_ANIMATED_NODES.GAS_KNOB);
       const glbTstat = partsAsset.scene.getObjectByName(PITCO_ANIMATED_NODES.TSTAT_DIAL);
@@ -826,9 +950,14 @@ export class PitcoSg14Rig {
         this.interactiveMeshes.push(glbHlBtn);
         added.push(glbHlBtn);
       }
+
+      // Snap the tactile brass gas valve union target flush to the GLB Robertshaw valve inlet
+      this.gasValveUnionMesh.position.set(-0.114, 0.436, -0.156);
+
       // Reposition InstancedMesh terminal pins & anchors onto exact GLB SOCK_TERM_* empties
       partsAsset.scene.updateMatrixWorld(true);
       const tmpWp = new THREE.Vector3();
+      this.terminalMatrices.clear();
       this.terminalPinMeta.forEach((meta, idx) => {
         const glbSock = partsAsset.scene.getObjectByName(meta.socketName);
         if (glbSock) {
@@ -841,13 +970,21 @@ export class PitcoSg14Rig {
           this._pinDummy.scale.set(1, 1, 1);
           this._pinDummy.updateMatrix();
           this.terminalInst.setMatrixAt(idx, this._pinDummy.matrix);
+          this.terminalMatrices.set(meta.nodeId, this._pinDummy.matrix.clone());
+        } else {
+          const anchor = this.terminalAnchors.get(meta.nodeId);
+          if (anchor) {
+            this._pinDummy.position.copy(anchor.position);
+            this._pinDummy.rotation.set(0, 0, 0);
+            this._pinDummy.scale.set(1, 1, 1);
+            this._pinDummy.updateMatrix();
+            this.terminalMatrices.set(meta.nodeId, this._pinDummy.matrix.clone());
+          }
         }
       });
       this.terminalInst.instanceMatrix.needsUpdate = true;
       this.terminalInst.computeBoundingSphere();
 
-      // Re-anchor all 6 VerletCable endpoints along clean Robertshaw valve perimeter bends
-      // (eliminating the stiff diagonal X across the valve body & front tubing!)
       const tpSockPos = new THREE.Vector3(0, 0.41, -0.30);
       const glbTpPart =
         partsAsset.scene.getObjectByName(PITCO_SOCKETS.parts.THERMOPILE) ??
@@ -869,40 +1006,40 @@ export class PitcoSg14Rig {
       const pDR1 = getTermPos('DRAIN_1');
       const pDR2 = getTermPos('DRAIN_2');
 
-      const glbRoutes: Record<string, THREE.Vector3[] | null> = {
+      const glbRoutes: Record<PitcoWireId, THREE.Vector3[] | null> = {
         W_TP_VALVE_POS: pTP
-          ? [tpSockPos.clone(), new THREE.Vector3(-0.118, 0.405, -0.22), new THREE.Vector3(-0.118, 0.416, -0.108), pTP]
+          ? [tpSockPos.clone(), new THREE.Vector3(-0.122, 0.405, -0.22), new THREE.Vector3(-0.118, 0.416, -0.092), pTP]
           : null,
         W_TP_VALVE_NEG: pTHTP
-          ? [tpSockPos.clone(), new THREE.Vector3(-0.112, 0.396, -0.22), new THREE.Vector3(-0.112, 0.406, -0.104), pTHTP]
+          ? [tpSockPos.clone(), new THREE.Vector3(-0.116, 0.396, -0.22), new THREE.Vector3(-0.112, 0.406, -0.088), pTHTP]
           : null,
         W_TP_HL1: pTP && pHL1
-          ? [pTP, new THREE.Vector3(-0.118, 0.472, -0.092), new THREE.Vector3(-0.118, 0.548, -0.104), pHL1]
+          ? [pTP, new THREE.Vector3(-0.118, 0.472, -0.082), new THREE.Vector3(-0.118, 0.548, -0.094), pHL1]
           : null,
         W_HL2_DRAIN1: pHL2 && pDR1
           ? [
               pHL2,
-              new THREE.Vector3(-0.048, 0.546, -0.098),
-              new THREE.Vector3(0.024, 0.534, -0.098),
-              new THREE.Vector3(0.116, 0.502, -0.112),
-              new THREE.Vector3(0.116, 0.378, -0.132),
+              new THREE.Vector3(-0.048, 0.546, -0.088),
+              new THREE.Vector3(0.024, 0.534, -0.088),
+              new THREE.Vector3(0.116, 0.502, -0.102),
+              new THREE.Vector3(0.116, 0.378, -0.122),
               pDR1
             ]
           : null,
         W_DRAIN2_TSTAT1: pDR2 && pTS1
           ? [
               pDR2,
-              new THREE.Vector3(0.128, 0.386, -0.122),
-              new THREE.Vector3(0.128, 0.518, -0.108),
+              new THREE.Vector3(0.128, 0.386, -0.114),
+              new THREE.Vector3(0.128, 0.518, -0.098),
               pTS1
             ]
           : null,
         W_TSTAT2_TH: pTS2 && pTH
           ? [
               pTS2,
-              new THREE.Vector3(0.090, 0.540, -0.094),
-              new THREE.Vector3(0.008, 0.520, -0.090),
-              new THREE.Vector3(-0.020, 0.478, -0.084),
+              new THREE.Vector3(0.090, 0.540, -0.086),
+              new THREE.Vector3(0.008, 0.520, -0.082),
+              new THREE.Vector3(-0.020, 0.478, -0.076),
               pTH
             ]
           : null
@@ -921,12 +1058,12 @@ export class PitcoSg14Rig {
               : getTermPos(spec.fromNode);
           const endPos = getTermPos(spec.toNode);
           if (startPos && endPos) {
-            cable.setDynamicEndpoints(startPos, endPos);
+            cable.setDynamicEndpoints(startPos, endPos, this.wireCollidersScratch);
           }
         }
+        cable.resolveConnectedRestPoints(this.wireCollidersScratch);
       }
 
-      // Seat the red drain-switch arm onto a grounded steel mounting bracket & actuator plunger linkage (+1 DC)
       const bracketParts: VertexColoredPart[] = [];
       const bTmp: THREE.BufferGeometry[] = [];
       const addB = (w: number, h: number, d: number, x: number, y: number, z: number, col: number) => {
@@ -935,10 +1072,8 @@ export class PitcoSg14Rig {
         bTmp.push(g);
         bracketParts.push({ geo: g, color: col });
       };
-      // L-bracket anchored against drain valve collar (x=0.027) supporting the black microswitch (x=0.056..0.088, y=0.346)
       addB(0.006, 0.044, 0.026, 0.032, 0.344, -0.140, 0x94a3b8);
       addB(0.060, 0.005, 0.026, 0.060, 0.324, -0.140, 0x94a3b8);
-      // Plunger stem & hinge collar seating the red drain-switch lever arm (0.047..0.057, 0.359..0.365) cleanly onto switch body
       addB(0.012, 0.016, 0.012, 0.053, 0.352, -0.140, 0xcbd5e1);
       addB(0.022, 0.004, 0.008, 0.064, 0.359, -0.140, 0xd9a441);
       const bracketGeo = mergeVertexColoredParts(bracketParts);
@@ -966,6 +1101,270 @@ export class PitcoSg14Rig {
     return this.glbAssets.length;
   }
 
+  public isWireDetached(wireId: string): boolean {
+    return this.wires.get(wireId as PitcoWireId)?.isDetached() ?? false;
+  }
+
+  public getWireSpadeWorldPos(wireId: string, out: THREE.Vector3): boolean {
+    const cable = this.wires.get(wireId as PitcoWireId);
+    if (!cable) return false;
+    cable.getSpadeTipWorldPos(out);
+    return true;
+  }
+
+  public getDetachedWirePositions(): Record<string, Array<[number, number, number]>> {
+    const out: Record<string, Array<[number, number, number]>> = {};
+    for (const [id, cable] of this.wires) {
+      if (cable.isDetached()) {
+        out[id] = cable.getWorldPoints();
+      }
+    }
+    return out;
+  }
+
+  public nudgeWire(wireId: string, strength = 0.014): void {
+    this.wires.get(wireId as PitcoWireId)?.impulse(strength);
+  }
+
+  public beginWireDrag(wireId: string, worldPos: THREE.Vector3): void {
+    const cable = this.wires.get(wireId as PitcoWireId);
+    if (!cable || !cable.isDetached()) return;
+    cable.beginDrag(worldPos, this.wireCollidersScratch);
+  }
+
+  public updateWireDrag(
+    wireId: string,
+    worldPos: THREE.Vector3,
+    prevWorldPos: THREE.Vector3,
+    snap?: SimSnapshot | null
+  ): { snapNodeId: string | null; snapLabel: string | null } {
+    const cable = this.wires.get(wireId as PitcoWireId);
+    if (!cable) return { snapNodeId: null, snapLabel: null };
+
+    if (cable.isDetached()) {
+      cable.updateDrag(worldPos, this.wireCollidersScratch);
+      const spec = PITCO_WIRE_ENDPOINT_SPECS[wireId as PitcoWireId];
+      const ws = snap?.electrical.wires[wireId];
+      const anchoredNode =
+        ws?.fromNodeId && ws.toNodeId === null
+          ? ws.fromNodeId
+          : ws?.toNodeId && ws.fromNodeId === null
+            ? ws.toNodeId
+            : spec?.fromDefault ?? null;
+
+      let bestNode: string | null = null;
+      let bestDistSq = 0.044 * 0.044;
+      for (const nid of PITCO_CANDIDATE_TERMINALS) {
+        if (nid === anchoredNode) continue;
+        const anchor = this.terminalAnchors.get(nid);
+        if (!anchor) continue;
+        anchor.getWorldPosition(this._tmpPos);
+        const dx = worldPos.x - this._tmpPos.x;
+        const dy = worldPos.y - this._tmpPos.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestNode = nid;
+        }
+      }
+      return {
+        snapNodeId: bestNode,
+        snapLabel: bestNode ? (PITCO_TERMINAL_LABELS[bestNode] ?? bestNode) : null
+      };
+    }
+
+    // Connected millivolt lead: gently push/tuck mid-span slack inside the fryer bay
+    this._tmpPos.subVectors(worldPos, prevWorldPos);
+    this._tmpPos.z = 0;
+    cable.nudgeMidSpan(this._tmpPos, this.wireCollidersScratch);
+    return { snapNodeId: null, snapLabel: null };
+  }
+
+  public endWireDrag(wireId: string, snapped: boolean): void {
+    const cable = this.wires.get(wireId as PitcoWireId);
+    if (!cable) return;
+    if (cable.isDetached()) {
+      cable.commitTuck(this.wireCollidersScratch, snapped);
+    } else {
+      cable.commitMidSpanNudge();
+    }
+  }
+
+  public getWireDragPlaneZ(): number {
+    return this.glbPartsLoaded ? -0.095 : -0.155;
+  }
+
+  public resolveOverlayTarget(
+    key: string,
+    outPos: THREE.Vector3,
+    outMat: THREE.Matrix4
+  ): { mode: 'overlay'; shape: 'box' | 'cylinder'; scaleBoost: number } | { mode: 'none' } {
+    if (key === 'gas_valve_union' && this.gasValveUnionMesh) {
+      this.gasValveUnionMesh.getWorldPosition(outPos);
+      this._tmpQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+      this._tmpScale.set(0.044, 0.036, 0.044);
+      outMat.compose(outPos, this._tmpQuat, this._tmpScale);
+      return { mode: 'overlay', shape: 'cylinder', scaleBoost: 1.15 };
+    }
+    const termMat = this.terminalMatrices.get(key);
+    if (termMat) {
+      outMat.copy(termMat);
+      outPos.setFromMatrixPosition(outMat);
+      return { mode: 'overlay', shape: 'box', scaleBoost: 1.55 };
+    }
+    return { mode: 'none' };
+  }
+
+  public getBayWireAudit(): {
+    totalWires: number;
+    detachedCount: number;
+    reconnectingCount: number;
+    doorPokeCount: number;
+    bayOutOfBoundsCount: number;
+    capPenetrationCount: number;
+    whipEscapeCount: number;
+    grommetViolationCount: number;
+    totalViolations: number;
+    wires: Array<{
+      wireId: string;
+      status: string;
+      meshVisible: boolean;
+      spadeVisible: boolean;
+      mergedIntoBatch: boolean;
+      spadeTipPos: [number, number, number];
+      minCapClearanceM: number;
+      maxZ: number;
+      maxBackplatePenetrationM: number;
+      doorPoke: number;
+      bayOutOfBounds: number;
+      capPenetration: number;
+      whipEscape: number;
+      grommetViolation: number;
+      violations: number;
+    }>;
+  } {
+    const bay = this.wireBayBounds;
+    const valveBox = this.wireCollidersScratch.find((c) => c.id === 'gas_valve_body');
+    const tipTmp = new THREE.Vector3();
+    let detachedCount = 0;
+    let reconnectingCount = 0;
+    let doorPokeCount = 0;
+    let bayOutOfBoundsCount = 0;
+    let capPenetrationCount = 0;
+    const wires: Array<{
+      wireId: string;
+      status: string;
+      meshVisible: boolean;
+      spadeVisible: boolean;
+      mergedIntoBatch: boolean;
+      spadeTipPos: [number, number, number];
+      minCapClearanceM: number;
+      maxZ: number;
+      maxBackplatePenetrationM: number;
+      doorPoke: number;
+      bayOutOfBounds: number;
+      capPenetration: number;
+      whipEscape: number;
+      grommetViolation: number;
+      violations: number;
+    }> = [];
+
+    for (const [wireId, c] of this.wires) {
+      if (c.isDetached()) detachedCount++;
+      if (c.isReconnecting()) reconnectingCount++;
+      c.getSpadeTipWorldPos(tipTmp);
+      const pts = c.getWorldPoints();
+      let maxZ = -99;
+      let doorPoke = 0;
+      let bayOutOfBounds = 0;
+      let valvePen = 0;
+      let minClear = 99;
+
+      for (const p of pts) {
+        if (p[2] > maxZ) maxZ = p[2];
+        if (p[2] > bay.maxZ + 0.004) doorPoke++;
+        if (
+          p[0] < bay.minX - 0.004 || p[0] > bay.maxX + 0.004 ||
+          p[1] < bay.minY - 0.004 || p[1] > bay.maxY + 0.004 ||
+          p[2] < bay.minZ - 0.004
+        ) {
+          bayOutOfBounds++;
+        }
+        if (valveBox && valveBox.kind === 'aabb') {
+          if (
+            p[0] > valveBox.minX && p[0] < valveBox.maxX &&
+            p[1] > valveBox.minY && p[1] < valveBox.maxY &&
+            p[2] > valveBox.minZ && p[2] < valveBox.maxZ
+          ) {
+            valvePen++;
+            minClear = 0;
+          }
+        }
+      }
+
+      doorPokeCount += doorPoke;
+      bayOutOfBoundsCount += bayOutOfBounds;
+      capPenetrationCount += valvePen;
+
+      wires.push({
+        wireId,
+        status: c.isDetached() ? 'detached' : 'seated',
+        meshVisible: this.cablesGroup.visible && c.mesh.visible,
+        spadeVisible: c.spadeTipMesh.visible,
+        mergedIntoBatch: false,
+        spadeTipPos: [
+          Number(tipTmp.x.toFixed(4)),
+          Number(tipTmp.y.toFixed(4)),
+          Number(tipTmp.z.toFixed(4))
+        ],
+        minCapClearanceM: Number(minClear.toFixed(4)),
+        maxZ: Number(maxZ.toFixed(4)),
+        maxBackplatePenetrationM: 0,
+        doorPoke,
+        bayOutOfBounds,
+        capPenetration: valvePen,
+        whipEscape: 0,
+        grommetViolation: 0,
+        violations: doorPoke + bayOutOfBounds + valvePen
+      });
+    }
+
+    return {
+      totalWires: this.wires.size,
+      detachedCount,
+      reconnectingCount,
+      doorPokeCount,
+      bayOutOfBoundsCount,
+      capPenetrationCount,
+      whipEscapeCount: 0,
+      grommetViolationCount: 0,
+      totalViolations: doorPokeCount + bayOutOfBoundsCount + capPenetrationCount,
+      wires
+    };
+  }
+
+  public setHighlightConfig(colorHex: string, brightness: number): void {
+    this.highlightColorHex = colorHex;
+    this.highlightBrightness = THREE.MathUtils.clamp(Number.isFinite(brightness) ? brightness : 1.0, 0.25, 2.0);
+    this.partSwapController.setHighlightConfig(colorHex, this.highlightBrightness);
+  }
+
+  public setHighlightTarget(key: string | null): void {
+    this.highlightTargetKey = key;
+    this.partSwapController.setHighlightTarget(key);
+    if (key !== 'gas_valve_union' && this.gasValveUnionMat) {
+      this.gasValveUnionMat.emissive.setHex(0x000000);
+      this.gasValveUnionMat.emissiveIntensity = 0;
+    }
+  }
+
+  public getActiveEmissiveGlowInfo(): { matCount: number; emissiveIntensity: number } {
+    if (this.highlightTargetKey === 'gas_valve_union' && this.gasValveUnionMat) {
+      return { matCount: 1, emissiveIntensity: this.gasValveUnionMat.emissiveIntensity };
+    }
+    return this.partSwapController.getActiveEmissiveGlowInfo();
+  }
+
   public updateFromSnapshot(
     dt: number,
     elapsedSec: number,
@@ -978,12 +1377,51 @@ export class PitcoSg14Rig {
     this.doorAngle += (targetDoor - this.doorAngle) * Math.min(1, dt * 11);
     this.doorPivot.rotation.y = this.doorAngle;
 
-    // Occlusion-cull interior control bay hardware/wires/pins when front door is completely closed!
     const showInterior = doorOpen || opts.xray || this.doorAngle < -0.05;
     this.glbPartsGroup.visible = showInterior && this.glbPartsGroup.children.length > 0;
     this.proceduralPartsGroup.visible = showInterior && this.glbPartsGroup.children.length === 0;
     this.cablesGroup.visible = showInterior;
     this.terminalInst.visible = showInterior;
+    this.gasValveUnionMesh.visible = showInterior;
+
+    // Physical part-swap staging trays, old-part salvage mat & pulsing emerald Ghost Sockets
+    this.partSwapController.syncFromSnapshot(snap, showInterior, dt, elapsedSec);
+
+    // Highlight glow for tactile gas valve union target (e.g., when gasFittingsDisturbed && !gasLeakSoapChecked)
+    if (this.highlightTargetKey === 'gas_valve_union' && showInterior) {
+      const pulse = (0.45 + Math.sin(elapsedSec * 5.6) * 0.30) * this.highlightBrightness;
+      this.gasValveUnionMat.emissive.copy(this._tmpColor.set(this.highlightColorHex));
+      this.gasValveUnionMat.emissiveIntensity = pulse;
+    } else {
+      this.gasValveUnionMat.emissive.setHex(0x000000);
+      this.gasValveUnionMat.emissiveIntensity = 0;
+    }
+
+    // Animated instanced soap bubbles (+1 DC ONLY while active, 0 DC idle)
+    const showSoap = Boolean(f && (f.gasLeakSoapChecked || f.gasLeakSoapBubbles) && showInterior);
+    this.soapBubblesActive = showSoap;
+    this.soapBubbleInst.visible = showSoap;
+    if (showSoap) {
+      const ux = this.gasValveUnionMesh.position.x;
+      const uy = this.gasValveUnionMesh.position.y;
+      const uz = this.gasValveUnionMesh.position.z;
+      const isLeaking = Boolean(f?.gasLeakSoapBubbles);
+      for (let i = 0; i < this.soapBubbleSeeds.length; i++) {
+        const s = this.soapBubbleSeeds[i];
+        const wobble = Math.sin(elapsedSec * (isLeaking ? 7.5 : 2.6) + s.phase);
+        const swell = isLeaking ? 1.0 + Math.abs(wobble) * 0.85 : 0.85 + wobble * 0.16;
+        const r = s.r + (isLeaking ? Math.abs(wobble) * 0.008 : 0);
+        this._dummy.position.set(
+          ux + s.oy,
+          uy + Math.sin(s.angle) * r,
+          uz + Math.cos(s.angle) * r
+        );
+        this._dummy.scale.setScalar(s.baseScale * swell);
+        this._dummy.updateMatrix();
+        this.soapBubbleInst.setMatrixAt(i, this._dummy.matrix);
+      }
+      this.soapBubbleInst.instanceMatrix.needsUpdate = true;
+    }
 
     const knobTarget = f?.gasKnob === 'ON' ? -2.0 : f?.gasKnob === 'PILOT' ? 2.0 : 0;
     this.knobAngle += (knobTarget - this.knobAngle) * Math.min(1, dt * 12);
@@ -1004,7 +1442,6 @@ export class PitcoSg14Rig {
       this.hiLimitBtnMesh.position.z = this.hiLimitBaseZ + this.hiLimitPop;
     }
 
-    // Pilot flame animation (only visible when interior bay is open/X-ray)
     const pilotQual = f?.pilotFlameQuality ?? 'off';
     this.pilotFlameMesh.visible = showInterior && pilotQual !== 'off';
     if (showInterior && pilotQual !== 'off') {
@@ -1014,7 +1451,6 @@ export class PitcoSg14Rig {
       this.pilotFlameMesh.scale.set(isLazy ? 0.85 : 1.0, flicker * (isLazy ? 0.72 : 1.08), 1.0);
     }
 
-    // Main tube burner glow & flames
     const firing = Boolean(f?.mainBurnersFiring);
     this.mainBurnerFlameMesh.visible = showInterior && firing;
     if (firing) {
@@ -1029,7 +1465,6 @@ export class PitcoSg14Rig {
       this.heatTubesMat.emissiveIntensity = 0;
     }
 
-    // Oil surface color, subtle boil ripple & smoke puffs
     const boil = f?.oilBoilingActivity ?? 0;
     const smoke = f?.vatOilSmokeLevel ?? 0;
     if (this.oilSurfaceMesh && !opts.flir) {
@@ -1055,21 +1490,41 @@ export class PitcoSg14Rig {
       this.smokeInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Wire states, spring jiggle & CVD palette
+    // Wire states, spring jiggle, containment & CVD palette
     const heldId = snap.workspace.heldWireId;
     for (const [id, cable] of this.wires) {
       const ws = snap.electrical.wires[id];
-      if (ws) cable.setState(ws.status);
+      if (ws) {
+        const spec = PITCO_WIRE_ENDPOINT_SPECS[id];
+        const side: 'start' | 'end' =
+          ws.status === 'detached' && ws.fromNodeId === null && spec.movableEnd !== 'to'
+            ? 'start'
+            : 'end';
+        cable.setState(ws.status, side);
+        if (ws.status !== 'detached') {
+          const fromPos = ws.fromNodeId ? this.terminalAnchors.get(ws.fromNodeId)?.position ?? null : null;
+          const toPos = ws.toNodeId ? this.terminalAnchors.get(ws.toNodeId)?.position ?? null : null;
+          const defaultFrom = spec.fromDefault;
+          const defaultTo = spec.toDefault;
+          if (
+            (ws.fromNodeId && ws.fromNodeId !== defaultFrom && fromPos) ||
+            (ws.toNodeId && ws.toNodeId !== defaultTo && toPos)
+          ) {
+            cable.setDynamicEndpoints(fromPos, toPos, this.wireCollidersScratch);
+          } else {
+            cable.setDynamicEndpoints(null, null, this.wireCollidersScratch);
+          }
+        }
+      }
       if (opts.colorblind !== this.lastColorblind) {
         cable.setColorblindMode(opts.colorblind);
       }
       cable.setHeldHighlight(heldId === id);
       cable.stepSpring(dt);
-      cable.step(dt);
+      cable.step(dt, this.wireCollidersScratch);
     }
     this.lastColorblind = opts.colorblind;
 
-    // X-Ray & FLIR Ironbow modes (dirty-checked)
     if (opts.xray !== this.lastXray || opts.flir !== this.lastFlir || opts.flir) {
       this.lastXray = opts.xray;
       this.lastFlir = opts.flir;
@@ -1092,7 +1547,18 @@ export class PitcoSg14Rig {
     }
   }
 
+  public getSoapBubblesActive(): boolean {
+    return this.soapBubblesActive;
+  }
+
   public getBeaconWorldPos(key: string, out: THREE.Vector3): boolean {
+    if (this.partSwapController.getBeaconWorldPos(key, out)) {
+      return true;
+    }
+    if (key === 'gas_valve_union') {
+      this.gasValveUnionMesh.getWorldPosition(out);
+      return true;
+    }
     if (key === 'bag_ring' || key === 'bag') {
       out.set(-0.58, 0.08, 0.72);
       return true;
@@ -1162,13 +1628,25 @@ export class PitcoSg14Rig {
     this.pilotFlameMesh.visible = false;
     this.mainBurnerFlameMesh.visible = false;
     this.smokeInst.visible = false;
-    this.wires.forEach((c) => c.resetSpring());
+    this.soapBubblesActive = false;
+    this.soapBubbleInst.visible = false;
+    this.gasValveUnionMat.emissive.setHex(0x000000);
+    this.gasValveUnionMat.emissiveIntensity = 0;
+    this.highlightTargetKey = null;
+    this.partSwapController.reset();
+    this.wires.forEach((c) => {
+      c.setState('seated', 'end', true);
+      c.setDynamicEndpoints(null, null, this.wireCollidersScratch);
+      c.setHeldHighlight(false);
+      c.resetSpring();
+    });
     this.lastFlir = false;
     this.lastXray = false;
     this.lastColorblind = false;
   }
 
   public dispose(protectedTextures?: Set<THREE.Texture>): void {
+    this.partSwapController.dispose();
     this.wires.forEach((c) => c.dispose());
     this.wires.clear();
     this.glbAssets.forEach((a) => a.dispose());
