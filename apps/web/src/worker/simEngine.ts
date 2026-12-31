@@ -36,6 +36,7 @@ import {
 } from '@hvac/catalog';
 import {
   calculateJobInvoice,
+  createFollowUpTicketRecord,
   defaultDateLabelForSeason,
   generateScenarioEnvironment,
   isDateLabelConsistentWithSeason,
@@ -765,6 +766,7 @@ function buildFryerSnapshot(s: WorkerState, f: FryerRuntimeState): FryerSnapshot
 interface WorkerState {
   mode: 'career' | 'sandbox';
   ticket: JobTicket;
+  calendar?: CareerCalendarState;
   environment: ScenarioEnvironmentConfig;
   activeFaultIds: Set<string>;
   elapsedSimSec: number;
@@ -808,6 +810,9 @@ interface WorkerState {
   fuseReplaced: boolean;
   hpsReset: boolean;
   tightenedSpades: boolean;
+  beforePhotoTaken: boolean;
+  diagnosisInspected: boolean;
+  lotoUsedProperly: boolean;
   installedPartIds: string[];
   heldWireId: string | null;
   heldWireEnd: 'from' | 'to' | null;
@@ -1213,6 +1218,7 @@ function createWorkerState(
   const s: WorkerState = {
     mode,
     ticket,
+    calendar,
     environment,
     activeFaultIds,
     elapsedSimSec: 0,
@@ -1262,6 +1268,9 @@ function createWorkerState(
     fuseReplaced: false,
     hpsReset: false,
     tightenedSpades: false,
+    beforePhotoTaken: false,
+    diagnosisInspected: false,
+    lotoUsedProperly: false,
     installedPartIds: [],
     heldWireId: null,
     heldWireEnd: null,
@@ -1696,6 +1705,18 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
     });
   }
 
+  // Specialty tool gate (does NOT affect standard calls or guided tutorials)
+  if (
+    s.ticket.requiredSpecialtyToolId &&
+    !s.ownedToolIds.includes(s.ticket.requiredSpecialtyToolId)
+  ) {
+    items.push({
+      id: 'specialty_tool_required',
+      label: `Specialty Tool Required: ${s.ticket.requiredSpecialtyToolName ?? s.ticket.requiredSpecialtyToolId} (or Log Diagnosis & Schedule Return Visit)`,
+      passed: false
+    });
+  }
+
   // Appliance-specific closeout checks
   if (isPitco) {
     const f = s.fryer!;
@@ -1967,7 +1988,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
         heldWireEnd: s.heldWireEnd,
         physicalParts: clonePhysicalParts(s.physicalParts),
         miswiredWireIds: computePitcoMiswiredIds(f),
-        requireManualDoorOpen
+        requireManualDoorOpen,
+        diagnosisInspected: s.diagnosisInspected
       },
       pendingBlackBox: s.pendingBlackBox,
       safetyStrikes: s.safetyStrikes,
@@ -2120,7 +2142,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
       heldWireEnd: s.heldWireEnd,
       physicalParts: clonePhysicalParts(s.physicalParts),
       miswiredWireIds: computeMiswiredWireIds(s),
-      requireManualDoorOpen
+      requireManualDoorOpen,
+      diagnosisInspected: s.diagnosisInspected
     },
     pendingBlackBox: s.pendingBlackBox,
     safetyStrikes: s.safetyStrikes,
@@ -2397,6 +2420,7 @@ function createSimEngineImpl(
         pushMsg(state, 'Pull 60A disconnect OUT before applying LOTO padlock!');
       } else {
         state.lotoInstalled = cmd.installed;
+        if (cmd.installed) state.lotoUsedProperly = true;
         pushMsg(state, cmd.installed ? 'Personal red LOTO padlock installed on disconnect hasp.' : 'LOTO padlock removed.');
       }
       break;
@@ -2998,11 +3022,21 @@ function createSimEngineImpl(
     case 'SET_METER_PROBES':
       state.redNode = cmd.redNode;
       state.blackNode = cmd.blackNode;
+      if (
+        cmd.redNode &&
+        cmd.blackNode &&
+        (isPitcoState(state)
+          ? Boolean(state.fryer?.doorOpen)
+          : state.elecPanelRemoved || state.disconnectDoorOpen)
+      ) {
+        state.diagnosisInspected = true;
+      }
       break;
 
     case 'CLAMP_WIRE':
       state.clampedWireId = cmd.wireId;
       state.meterMode = 'AMPS_CLAMP';
+      if (cmd.wireId) state.diagnosisInspected = true;
       break;
 
     case 'PROBE_TO_PROBE_CHECK': {
@@ -3095,6 +3129,7 @@ function createSimEngineImpl(
       } else {
         state.thermoState.manifoldConnected.liquid = cmd.connected;
       }
+      if (cmd.connected) state.diagnosisInspected = true;
       if (cmd.withLhAdapter !== undefined) {
         state.thermoState.manifoldConnected.lhAdapterInstalled = cmd.withLhAdapter;
       }
@@ -3181,6 +3216,7 @@ function createSimEngineImpl(
       break;
 
     case 'APPLY_SOAP_BUBBLES':
+      state.diagnosisInspected = true;
       if (isPitcoState(state)) {
         const f = state.fryer!;
         if (state.physicalParts.gas_valve.mountedState === 'removed') {
@@ -3351,6 +3387,7 @@ function createSimEngineImpl(
       break;
 
     case 'MARK_PHOTO_TAKEN':
+      state.beforePhotoTaken = true;
       state.completedSteps.add('wiring_photo_snapped');
       break;
 
@@ -3507,6 +3544,67 @@ function createSimEngineImpl(
       }
       break;
 
+    case 'LOG_RETURN_VISIT': {
+      const reqId = state.ticket.requiredSpecialtyToolId;
+      if (!reqId) {
+        pushMsg(state, 'This ticket does not require a specialty tool return visit.');
+        return emitSnapshot();
+      }
+      if (state.ownedToolIds.includes(reqId)) {
+        pushMsg(state, `You already own ${state.ticket.requiredSpecialtyToolName ?? reqId} — finish the repair directly!`);
+        return emitSnapshot();
+      }
+      if (!state.diagnosisInspected) {
+        pushMsg(state, 'Open the unit and take at least one starter diagnostic reading before logging a return visit.');
+        return emitSnapshot();
+      }
+      const adapter = getWorkerApplianceAdapter(state.ticket.applianceId);
+      const faultSummary =
+        Array.from(state.activeFaultIds)
+          .map((id) => adapter.getFaultLabel(id))
+          .join(', ') || state.ticket.customerComplaint;
+      const summary = cmd.notes?.trim()
+        ? cmd.notes.trim()
+        : `Verified with starter gear (${faultSummary}). Return with ${state.ticket.requiredSpecialtyToolName ?? reqId} to complete calibration & sign-off.`;
+      const followUpRecord = createFollowUpTicketRecord(state.ticket, state.calendar, summary);
+      const tripFee = state.ticket.diagnosticTripFeeUsd ?? 45;
+      const tripXp = state.ticket.diagnosticTripXp ?? 50;
+      const invoice: InvoiceBreakdown = {
+        ticketId: state.ticket.ticketId,
+        basePayoutUsd: tripFee,
+        speedBonusUsd: 0,
+        precisionBonusUsd: 0,
+        safetyBonusUsd: 0,
+        wastedPartsDeductionUsd: 0,
+        loanerFeesUsd: 0,
+        epaFinesUsd: 0,
+        totalPayoutUsd: tripFee,
+        xpEarned: tripXp,
+        trustDelta: 3,
+        remainingFaults: [],
+        integrityWarnings: [],
+        integrityBlocked: false,
+        integrityBlockReasons: [],
+        scheduledCallback: null,
+        grade: 'A',
+        gradeMultiplier: 1.0,
+        firstTimeFix: false,
+        firstTimeFixBonusUsd: 0,
+        firstTimeFixBonusXp: 0,
+        safetyCraftScore: 90,
+        safetyCraftItems: [
+          { label: 'Initial Starter-Gear Diagnosis Completed', passed: true, deltaPoints: 0 },
+          { label: `Return Visit Scheduled (${followUpRecord.requiredSpecialtyToolName})`, passed: true, deltaPoints: 0 }
+        ],
+        wastedPartItems: [],
+        isReturnVisitDiagnostic: true,
+        followUpRecord
+      };
+      pushMsg(state, `Diagnostic trip logged (+$${tripFee}, +${tripXp} XP) — scheduled in Follow-Ups!`);
+      state.pendingInvoice = invoice;
+      return emitSnapshot(invoice);
+    }
+
     case 'COMPLETE_TICKET':
     case 'SUBMIT_DIAGNOSIS': {
       const gate = evaluateSignOffGate(state);
@@ -3598,7 +3696,10 @@ function createSimEngineImpl(
           uninstalledParts: uninstalledPitcoParts,
           componentScrewsMissing: 0,
           miswiredCount,
-          detachedWireCount: detachedCount
+          detachedWireCount: detachedCount,
+          beforePhotoTaken: state.beforePhotoTaken,
+          nfpa54SoapRequired: f.gasFittingsDisturbed,
+          nfpa54SoapChecked: f.gasLeakSoapChecked
         };
         const baseInvoice = calculateJobInvoice(state.ticket, manifest, cmd.difficulty ?? 'apprentice');
         const diff = cmd.difficulty ?? 'apprentice';
@@ -3672,7 +3773,9 @@ function createSimEngineImpl(
         miswiredCount: computeMiswiredWireIds(state).length,
         detachedWireCount:
           Object.values(state.elec.wireStates).filter((w) => w.status === 'detached').length +
-          countStagedWires(state)
+          countStagedWires(state),
+        beforePhotoTaken: state.beforePhotoTaken,
+        lotoUsedProperly: state.liveDeadLive.verified || state.lotoUsedProperly
       };
       const invoice = calculateJobInvoice(state.ticket, manifest, cmd.difficulty ?? 'apprentice');
       state.pendingInvoice = invoice;

@@ -392,6 +392,7 @@ export type ToolCategory =
   | 'bag'
   | 'meter'
   | 'manifold'
+  | 'manometer'
   | 'driver'
   | 'wrench'
   | 'leak_detector'
@@ -400,6 +401,23 @@ export type ToolCategory =
   | 'nitrogen'
   | 'thermal'
   | 'safety';
+
+export type ToolRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+
+export type JobGrade = 'S' | 'A' | 'B' | 'C';
+
+export const JOB_GRADE_MULTIPLIERS: Record<JobGrade, number> = {
+  S: 1.25,
+  A: 1.1,
+  B: 1.0,
+  C: 0.85
+} as const;
+
+export interface ToolStats {
+  speed: number;
+  precision: number;
+  capability: number;
+}
 
 export interface ToolDef {
   id: string;
@@ -413,6 +431,11 @@ export interface ToolDef {
   speedMultiplier: number;
   summary: string;
   roiCalls?: string;
+  rarity?: ToolRarity;
+  requiredRank?: CareerRank;
+  stats?: ToolStats;
+  tradeBio?: string;
+  shopShowcase?: boolean;
   capabilities: {
     autoRanging?: boolean;
     hasClampJaw?: boolean;
@@ -506,6 +529,44 @@ export interface JobTicket {
   };
   initialSeededAlert?: string;
   environment?: ScenarioEnvironmentConfig;
+  requiredSpecialtyToolId?: string;
+  requiredSpecialtyToolName?: string;
+  requiredRankTag?: CareerRank;
+  diagnosticTripFeeUsd?: number;
+  diagnosticTripXp?: number;
+  remainingRepairPayoutUsd?: number;
+  isFollowUpReturn?: boolean;
+  followUpId?: string;
+  estimatedXp?: number;
+}
+
+export interface DailyDispatchCall {
+  id: string;
+  inGameDay: number;
+  dateLabel: string;
+  ticket: JobTicket;
+  difficultyTag: CareerRank;
+  estimatedXp: number;
+  specialtyToolId?: string;
+  specialtyToolName?: string;
+  status: 'available' | 'completed' | 'follow_up_scheduled';
+}
+
+export interface FollowUpTicketRecord {
+  id: string;
+  sourceTicketId: string;
+  customerName: string;
+  title: string;
+  applianceId: string;
+  scheduledOnDay: number;
+  scheduledDateLabel: string;
+  diagnosisSummary: string;
+  requiredSpecialtyToolId: string;
+  requiredSpecialtyToolName: string;
+  tripFeePaidUsd: number;
+  remainingPayoutUsd: number;
+  bonusXp: number;
+  ticket: JobTicket;
 }
 
 export interface FsrsCardState {
@@ -657,6 +718,22 @@ export interface WorkmanshipManifest {
   componentScrewsMissing?: number;
   miswiredCount?: number;
   detachedWireCount?: number;
+  beforePhotoTaken?: boolean;
+  nfpa54SoapChecked?: boolean;
+  nfpa54SoapRequired?: boolean;
+  lotoUsedProperly?: boolean;
+}
+
+export interface WastedPartLineItem {
+  partSku: string;
+  label: string;
+  costUsd: number;
+}
+
+export interface SafetyCraftCheckItem {
+  label: string;
+  passed: boolean;
+  deltaPoints: number;
 }
 
 export interface DelayedCallbackRecord {
@@ -688,10 +765,17 @@ export interface EpaLeakLogRecord {
 }
 
 export type CareerRank =
-  | 'Green Apprentice'
-  | 'Field Technician'
-  | 'Lead Commercial Tech'
-  | 'Independent Shop Owner';
+  | 'Apprentice'
+  | 'Journeyman'
+  | 'Lead Tech'
+  | 'Master Tech';
+
+export const CAREER_RANK_THRESHOLDS: ReadonlyArray<{ rank: CareerRank; minXp: number }> = [
+  { rank: 'Apprentice', minXp: 0 },
+  { rank: 'Journeyman', minXp: 600 },
+  { rank: 'Lead Tech', minXp: 1800 },
+  { rank: 'Master Tech', minXp: 3800 }
+] as const;
 
 export interface VanPartStock {
   partSku: string;
@@ -712,11 +796,14 @@ export interface CareerProfile {
   completedTicketIds: string[];
   onboardingComplete: boolean;
   ownedToolIds: string[];
+  equippedToolIds: string[];
   equippedToolsByCategory: Partial<Record<ToolCategory, string>>;
   toolBatteryPct: Record<string, number>;
   toolJobsSinceCal: Record<string, number>;
   vanStock: VanPartStock[];
   pendingCallbacks: DelayedCallbackRecord[];
+  activeDayCalls: DailyDispatchCall[];
+  followUpTickets: FollowUpTicketRecord[];
   epaLeakLogs: EpaLeakLogRecord[];
   fsrsCards: Record<string, FsrsCardState>;
   dailyCompletedDates: string[];
@@ -885,6 +972,7 @@ export interface WorkspaceSnapshot {
   physicalParts: Record<SwappablePartKey, PhysicalPartState>;
   miswiredWireIds: string[];
   requireManualDoorOpen: boolean;
+  diagnosisInspected?: boolean;
 }
 
 export interface FryerSurfaceTemps {
@@ -1018,6 +1106,7 @@ export type SimCommand =
   | { type: 'MARK_PHOTO_TAKEN' }
   | { type: 'SUBMIT_DIAGNOSIS'; epaLog?: EpaLeakLogRecord; difficulty?: 'apprentice' | 'journeyman' | 'master' }
   | { type: 'COMPLETE_TICKET'; epaLog?: EpaLeakLogRecord; difficulty?: 'apprentice' | 'journeyman' | 'master' }
+  | { type: 'LOG_RETURN_VISIT'; notes?: string }
   | { type: 'STEP_SIM'; dtMs: number }
   | { type: 'TOGGLE_FRYER_DOOR'; open: boolean }
   | { type: 'TOGGLE_GAS_SUPPLY'; open: boolean }
@@ -1056,4 +1145,14 @@ export interface InvoiceBreakdown {
   integrityBlockReasons: string[];
   scheduledCallback: DelayedCallbackRecord | null;
   dailyScorecard?: string;
+  grade?: JobGrade;
+  gradeMultiplier?: number;
+  firstTimeFix?: boolean;
+  firstTimeFixBonusUsd?: number;
+  firstTimeFixBonusXp?: number;
+  safetyCraftScore?: number;
+  safetyCraftItems?: SafetyCraftCheckItem[];
+  wastedPartItems?: WastedPartLineItem[];
+  isReturnVisitDiagnostic?: boolean;
+  followUpRecord?: FollowUpTicketRecord | null;
 }

@@ -19,16 +19,23 @@ import {
 } from '@hvac/schema';
 import {
   FRYER_ONBOARDING_TICKETS,
+  getShopCatalogTools,
   MISTAKE_LAB_TICKETS,
   ONBOARDING_TICKETS,
   PITCO_DISPATCH_TICKETS,
   PITCO_SANDBOX_TICKET,
   PITCO_SG14_FAULTS,
   QUIZ_BANK,
-  SPLIT_AC_FAULTS,
-  TOOL_CATALOG
+  SPLIT_AC_FAULTS
 } from '@hvac/catalog';
-import { generateDailyChallengeTicket, generateSeededPitcoTicket, generateSeededTicket } from '@hvac/sim-career';
+import {
+  createFollowUpResumeTicket,
+  generateDailyChallengeTicket,
+  generateSeededPitcoTicket,
+  generateSeededTicket,
+  getRankProgress,
+  meetsRankRequirement
+} from '@hvac/sim-career';
 import {
   atmosphericPsia,
   REFRIGERANT_PT_SPECS,
@@ -164,9 +171,14 @@ export function ServiceTabletModal({
   const f = snapshot.fryer;
   const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
   const [trainingTrack, setTrainingTrack] = useState<'cold' | 'hot'>(isPitco ? 'hot' : 'cold');
+  const [dispatchSubTab, setDispatchSubTab] = useState<'today' | 'followups'>('today');
   useEffect(() => {
     setTrainingTrack(isPitco ? 'hot' : 'cold');
   }, [isPitco]);
+  const rankProgress = getRankProgress(profile.xp);
+  const shopShowcaseTools = getShopCatalogTools();
+  const reqSpecId = snapshot.ticket.requiredSpecialtyToolId;
+  const missingSpecialtyTool = Boolean(reqSpecId && !profile.ownedToolIds.includes(reqSpecId));
   const ptSpec = REFRIGERANT_PT_SPECS[ptRef];
   const q = QUIZ_BANK[selectedQuizIdx];
   const tutTarget = guidedHints ? getTabletTutorialTarget(snapshot) : null;
@@ -702,6 +714,36 @@ export function ServiceTabletModal({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {missingSpecialtyTool && (
+                <div class="card specialty-return-card" data-testid="specialty-tool-card">
+                  <div class="row-between" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                    <h4 style={{ margin: 0, color: '#fde68a' }}>Specialty Tool Required</h4>
+                    <span class="chip amber">
+                      {snapshot.ticket.requiredSpecialtyToolName ?? reqSpecId}
+                    </span>
+                  </div>
+                  <p style={{ fontSize: '11.5px', color: '#e2e8f0', margin: '6px 0 8px' }}>
+                    You don’t own this specialty tool yet. Inspect the unit and take at least one reading with your starter gear, then log your diagnosis to collect the{' '}
+                    <b>${snapshot.ticket.diagnosticTripFeeUsd ?? 45} trip fee (+{snapshot.ticket.diagnosticTripXp ?? 50} XP)</b> and save this job to <b>Follow-Ups</b>.
+                  </p>
+                  <button
+                    type="button"
+                    class="primary"
+                    data-testid="log-return-visit-btn"
+                    disabled={!snapshot.workspace.diagnosisInspected}
+                    style={{ width: '100%', padding: '9px 12px', fontSize: '12px' }}
+                    onClick={() => {
+                      onSend({ type: 'LOG_RETURN_VISIT' });
+                      onClose();
+                    }}
+                  >
+                    {snapshot.workspace.diagnosisInspected
+                      ? `Log Diagnosis & Schedule Return Visit (+$${snapshot.ticket.diagnosticTripFeeUsd ?? 45} & +${snapshot.ticket.diagnosticTripXp ?? 50} XP)`
+                      : 'Inspect unit & take 1 starter meter reading to unlock Return Visit'}
+                  </button>
                 </div>
               )}
 
@@ -1311,6 +1353,144 @@ export function ServiceTabletModal({
                 </div>
               )}
 
+              <div class="card daily-dispatch-board" data-testid="daily-dispatch-board">
+                <div class="row-between" style={{ flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>
+                      Daily Dispatch Board
+                      {profile.calendar && (
+                        <span class="chip" style={{ marginLeft: '6px', fontSize: '10px' }}>
+                          Day {profile.calendar.inGameDay} • {profile.calendar.dateLabel} • {profile.calendar.season.toUpperCase()}
+                        </span>
+                      )}
+                    </h4>
+                    <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      3 calls per day • Balanced tech commission • Starter-safe zero-lockout guarantee.
+                    </div>
+                  </div>
+                  <div class="track-toggle-row" role="tablist" aria-label="Dispatch Board Tabs">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dispatchSubTab === 'today'}
+                      class={`track-toggle-btn ${dispatchSubTab === 'today' ? 'active' : ''}`}
+                      onClick={() => setDispatchSubTab('today')}
+                    >
+                      Today's Dispatch ({profile.activeDayCalls.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="follow-ups-tab-btn"
+                      aria-selected={dispatchSubTab === 'followups'}
+                      class={`track-toggle-btn hot ${dispatchSubTab === 'followups' ? 'active' : ''}`}
+                      onClick={() => setDispatchSubTab('followups')}
+                    >
+                      Follow-Ups ({profile.followUpTickets.length})
+                    </button>
+                  </div>
+                </div>
+
+                {dispatchSubTab === 'today' ? (
+                  <div class="dispatch-call-list">
+                    {profile.activeDayCalls.map((call) => {
+                      const isCallPitco = getApplianceKind(call.ticket.applianceId) === 'pitco_sg14';
+                      const needsSpec = Boolean(call.specialtyToolId);
+                      const ownsSpec = needsSpec ? profile.ownedToolIds.includes(call.specialtyToolId!) : true;
+                      return (
+                        <div
+                          key={call.id}
+                          class={`dispatch-call-card ${needsSpec ? 'specialty' : isCallPitco ? 'hot' : 'cold'}`}
+                          data-testid={`daily-call-${call.id}`}
+                        >
+                          <div style={{ flex: 1, minWidth: '185px' }}>
+                            <div class="dispatch-call-head">
+                              <span class={`ticket-id-badge ${isCallPitco ? 'hot' : 'cold'}`}>
+                                {isCallPitco ? 'PITCO' : 'AC'}
+                              </span>
+                              <span class="dispatch-call-title">{call.ticket.title}</span>
+                              <span class="chip" style={{ fontSize: '9.5px' }}>{call.difficultyTag}</span>
+                              {needsSpec && (
+                                <span class={`chip ${ownsSpec ? 'green' : 'amber'}`} style={{ fontSize: '9.5px' }}>
+                                  {ownsSpec ? `✓ ${call.specialtyToolName}` : `Specialty Tool Required: ${call.specialtyToolName}`}
+                                </span>
+                              )}
+                            </div>
+                            <div class="dispatch-call-meta">
+                              <span>{call.ticket.customerName}</span>
+                              <span>• {call.ticket.ambientTempF}°F</span>
+                              <span>• Est. +{call.estimatedXp} XP</span>
+                              {call.status === 'completed' && <span class="dispatch-status done">Completed ✓</span>}
+                              {call.status === 'follow_up_scheduled' && <span class="dispatch-status fu">Follow-Up Logged</span>}
+                            </div>
+                            <div class="track-ticket-desc">{call.ticket.customerComplaint}</div>
+                          </div>
+                          <button
+                            type="button"
+                            class={call.status === 'completed' ? '' : 'success'}
+                            style={{ fontSize: '11px', padding: '6px 11px', whiteSpace: 'nowrap' }}
+                            onClick={() => {
+                              onLoadTicket(call.ticket, 'career');
+                              onClose();
+                            }}
+                          >
+                            {call.status === 'follow_up_scheduled'
+                              ? `Revisit ($${call.ticket.diagnosticTripFeeUsd ?? 45} Paid)`
+                              : `Accept Call ($${call.ticket.basePayoutUsd})`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div class="dispatch-call-list" data-testid="follow-ups-list">
+                    {profile.followUpTickets.length === 0 ? (
+                      <div class="followup-empty">
+                        No follow-up return visits scheduled yet. Accept a specialty call, diagnose it with starter gear, and click <b>Log Diagnosis &amp; Schedule Return Visit</b>.
+                      </div>
+                    ) : (
+                      profile.followUpTickets.map((fu) => {
+                        const ownsReq = profile.ownedToolIds.includes(fu.requiredSpecialtyToolId);
+                        return (
+                          <div key={fu.id} class="dispatch-call-card specialty" data-testid={`followup-card-${fu.id}`}>
+                            <div style={{ flex: 1, minWidth: '185px' }}>
+                              <div class="dispatch-call-head">
+                                <span class="ticket-id-badge hot">FOLLOW-UP</span>
+                                <span class="dispatch-call-title">{fu.title}</span>
+                                <span class={`chip ${ownsReq ? 'green' : 'amber'}`} style={{ fontSize: '9.5px' }}>
+                                  {ownsReq ? `✓ Ready (${fu.requiredSpecialtyToolName})` : `Requires ${fu.requiredSpecialtyToolName}`}
+                                </span>
+                              </div>
+                              <div class="dispatch-call-meta">
+                                <span>{fu.customerName}</span>
+                                <span>• Logged Day {fu.scheduledOnDay} ({fu.scheduledDateLabel})</span>
+                                <span>• Trip Paid: ${fu.tripFeePaidUsd}</span>
+                                <span>• Remaining: ${fu.remainingPayoutUsd} (+{fu.bonusXp} bonus XP)</span>
+                              </div>
+                              <div class="track-ticket-desc">{fu.diagnosisSummary}</div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!ownsReq}
+                              class={ownsReq ? 'success' : ''}
+                              style={{ fontSize: '11px', padding: '6px 11px', whiteSpace: 'nowrap' }}
+                              onClick={() => {
+                                onLoadTicket(createFollowUpResumeTicket(fu), 'career');
+                                onClose();
+                              }}
+                            >
+                              {ownsReq
+                                ? `Resume Follow-Up ($${fu.remainingPayoutUsd})`
+                                : `Requires ${fu.requiredSpecialtyToolName}`}
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div class="card" style={{ borderColor: '#f59e0b' }}>
                 <div class="row-between" style={{ flexWrap: 'wrap' }}>
                   <div>
@@ -1616,35 +1796,90 @@ export function ServiceTabletModal({
 
           {tab === 'shop' && (
             <>
-              <div class="row-between">
-                <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                  Trust: <b>{profile.trustScore}/100</b> • Zero-Lockout Guarantee Active
-                </span>
-                <button onClick={onExportCareer}>Export Save JSON</button>
+              <div class="card shop-wallet-strip">
+                <div class="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                  <div class="shop-wallet-stats">
+                    <span>Cash: <b style={{ color: '#6ee7b7' }}>${profile.cashUsd.toLocaleString()}</b></span>
+                    <span>Rank: <b style={{ color: '#fde68a' }}>{profile.rank}</b></span>
+                    <span>Trust: <b>{profile.trustScore}/100</b></span>
+                  </div>
+                  <button onClick={onExportCareer}>Export Save JSON</button>
+                </div>
+                <div class="xp-bar-wrap" style={{ marginTop: '8px' }}>
+                  <div class="xp-bar-meta">
+                    <span>
+                      {rankProgress.isMaxRank
+                        ? `${rankProgress.currentRank} (Max Rank)`
+                        : `${rankProgress.currentRank} → ${rankProgress.nextRank}`}
+                    </span>
+                    <span>
+                      {rankProgress.isMaxRank
+                        ? `${profile.xp.toLocaleString()} XP`
+                        : `${profile.xp.toLocaleString()} / ${rankProgress.nextMinXp!.toLocaleString()} XP`}
+                    </span>
+                  </div>
+                  <div class="xp-bar-track">
+                    <div
+                      class="xp-bar-fill"
+                      style={{ width: `${Math.max(3, rankProgress.progressPct)}%` }}
+                    />
+                  </div>
+                </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '8px' }}>
-                {TOOL_CATALOG.map((tool) => {
+
+              <div class="shop-pass2-banner" data-testid="tool-shop-preview-banner">
+                <b>3D Studio Inspect Room Shop — Opening in Pass 2</b>
+                <span>
+                  Read-only preview of our 12 real-world priced FieldCraft tools (Common → Legendary). All starter gear &amp; tutorials remain 100% playable.
+                </span>
+              </div>
+
+              <div class="shop-catalog-grid" data-testid="shop-catalog-grid">
+                {shopShowcaseTools.map((tool) => {
                   const owned = profile.ownedToolIds.includes(tool.id);
+                  const rarity = tool.rarity ?? 'common';
+                  const rankMet = meetsRankRequirement(profile.xp, tool.requiredRank);
+                  const stats = tool.stats ?? { speed: 50, precision: 50, capability: 50 };
                   return (
-                    <div class="card" key={tool.id}>
-                      <div class="row-between">
-                        <span class={`chip ${tool.tier === 'baseline' ? 'green' : tool.tier === 'pro' ? 'amber' : ''}`}>
-                          {tool.tier.toUpperCase()}
-                        </span>
-                        <span style={{ fontWeight: 700, fontSize: '12px' }}>
+                    <div class={`card shop-tool-card rarity-${rarity}`} key={tool.id}>
+                      <div class="row-between" style={{ gap: '6px' }}>
+                        <span class={`rarity-badge rarity-${rarity}`}>{rarity.toUpperCase()}</span>
+                        <span class="shop-tool-price">
                           {tool.priceUsd === 0 ? 'STARTER' : `$${tool.priceUsd}`}
                         </span>
                       </div>
-                      <h4 style={{ marginTop: '5px' }}>{tool.name}</h4>
-                      <p style={{ fontSize: '10px', color: '#94a3b8', marginBottom: '6px' }}>{tool.summary}</p>
-                      <button
-                        disabled={owned || profile.cashUsd < tool.priceUsd}
-                        class={owned ? '' : 'success'}
-                        style={{ width: '100%', fontSize: '11px' }}
-                        onClick={() => onPurchaseTool(tool.id)}
-                      >
-                        {owned ? 'Owned ✓' : `Buy ($${tool.priceUsd})`}
-                      </button>
+                      <h4 style={{ marginTop: '6px', marginBottom: '2px' }}>{tool.name}</h4>
+                      <div class="shop-tool-brand">
+                        {tool.brand} • {tool.requiredRank ?? 'Apprentice'}
+                        {!rankMet && !owned && <span class="shop-rank-lock"> 🔒</span>}
+                      </div>
+                      <p class="shop-tool-bio">{tool.tradeBio ?? tool.summary}</p>
+                      <div class="shop-stat-rows">
+                        <div class="shop-stat-row">
+                          <span>Speed</span>
+                          <div class="shop-stat-track"><div class="shop-stat-fill speed" style={{ width: `${stats.speed}%` }} /></div>
+                          <b>{stats.speed}</b>
+                        </div>
+                        <div class="shop-stat-row">
+                          <span>Prec.</span>
+                          <div class="shop-stat-track"><div class="shop-stat-fill precision" style={{ width: `${stats.precision}%` }} /></div>
+                          <b>{stats.precision}</b>
+                        </div>
+                        <div class="shop-stat-row">
+                          <span>Cap.</span>
+                          <div class="shop-stat-track"><div class="shop-stat-fill capability" style={{ width: `${stats.capability}%` }} /></div>
+                          <b>{stats.capability}</b>
+                        </div>
+                      </div>
+                      <div class="shop-tool-footer-pill">
+                        {owned ? (
+                          <span class="chip green">Owned ✓</span>
+                        ) : !rankMet ? (
+                          <span class="chip amber">Unlocks at {tool.requiredRank}</span>
+                        ) : (
+                          <span class="chip">Preview Only • Pass 2 Shop</span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}

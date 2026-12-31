@@ -34,7 +34,7 @@ export const FRYER_ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: [],
     customerComplaint:
       '“We open for lunch rush in 45 minutes and this fryer just sat overnight after a deep clean. Could you walk the safety check, make sure the pilot and gas valve look healthy, and leave it ready for service?”',
-    basePayoutUsd: 130,
+    basePayoutUsd: 85,
     isOnboarding: true,
     linkedConceptIds: ['thermopile_oc_load', 'pilot_flame_impingement', 'nfpa54_gas_pressure'],
     epaLeakLogRequired: false,
@@ -89,7 +89,7 @@ export const FRYER_ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: ['pitco_corroded_spades'],
     customerComplaint:
       '“The little blue pilot stays lit just fine, and we hear clicks inside, but the oil won’t come up to temp before dinner prep. Cook times have been brutal all week.”',
-    basePayoutUsd: 185,
+    basePayoutUsd: 110,
     isOnboarding: true,
     linkedConceptIds: ['millivolt_voltage_drop', 'millivolt_diagnostics', 'pilot_flame_impingement'],
     epaLeakLogRequired: false,
@@ -151,7 +151,7 @@ export const FRYER_ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: ['pitco_welded_tstat', 'pitco_weak_thermopile'],
     customerComplaint:
       '“Oil started smoking heavily and smelled burnt right after lunch, then the entire fryer shut off and won’t stay lit at all. Nobody wants to touch it until you check it out.”',
-    basePayoutUsd: 245,
+    basePayoutUsd: 145,
     isOnboarding: true,
     linkedConceptIds: ['fryer_hi_limit', 'thermopile_oc_load', 'nfpa54_gas_pressure'],
     epaLeakLogRequired: false,

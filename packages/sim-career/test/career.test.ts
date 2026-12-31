@@ -10,22 +10,29 @@ import {
   applyInvoiceToProfile,
   calculateJobInvoice,
   CLIMATE_REGION_PROFILES,
+  createFollowUpResumeTicket,
+  createFollowUpTicketRecord,
   createInitialCareerCalendar,
   createInitialCareerProfile,
   createNewFsrsCard,
   DEFAULT_CLIMATE_REGION_ID,
+  ensureActiveDayCalls,
   formatCalendarDate,
   formatDateIsoLabel,
   fsrsRetrievability,
   generateDailyChallengeTicket,
+  generateDailyDispatchCalls,
   generateJobsiteVariation,
   generateScenarioEnvironment,
   getClimateRegionProfile,
   getDailySeedForDate,
+  getRankProgress,
   hydrateLegacyCareerProfile,
   isDateLabelConsistentWithSeason,
   KITCHEN_LAYOUT_PRESETS,
+  meetsRankRequirement,
   purchaseTool,
+  rankFromXp,
   reviewFsrsCard,
   runWorkspaceIntegrityCheck,
   scheduleCallbacksFromManifest,
@@ -643,7 +650,7 @@ describe('Legacy Career Profile Hydration & Migration', () => {
       techName: 'Veteran Tech',
       level: 7,
       xp: 1620,
-      rank: 'Field Technician' as const,
+      rank: 'Field Technician' as unknown as CareerProfile['rank'],
       cashUsd: 845,
       trustScore: 93,
       inGameDay: 14,
@@ -667,7 +674,7 @@ describe('Legacy Career Profile Hydration & Migration', () => {
     expect(migrated.techName).toBe('Veteran Tech');
     expect(migrated.level).toBe(7);
     expect(migrated.xp).toBe(1620);
-    expect(migrated.rank).toBe('Field Technician');
+    expect(migrated.rank).toBe('Journeyman');
     expect(migrated.cashUsd).toBe(845);
     expect(migrated.trustScore).toBe(93);
     expect(migrated.completedTicketIds).toEqual(['OB-01', 'OB-02', 'OB-03', 'OB-04']);
@@ -948,5 +955,307 @@ describe('Legacy Career Profile Hydration & Migration', () => {
     expect(fallOverride.season).toBe('fall');
     expect(fallOverride.calendarDateLabel).not.toBe('Jun 16');
     expect(isDateLabelConsistentWithSeason(fallOverride.calendarDateLabel, 'fall')).toBe(true);
+  });
+});
+
+describe('v0.13.0 Career Economy, XP Ranks, S/A/B/C Grading & Daily Dispatch + Follow-Ups', () => {
+  it('enforces exact 4-tier XP rank thresholds and purchase rank gating', () => {
+    expect(rankFromXp(0)).toBe('Apprentice');
+    expect(rankFromXp(599)).toBe('Apprentice');
+    expect(rankFromXp(600)).toBe('Journeyman');
+    expect(rankFromXp(1799)).toBe('Journeyman');
+    expect(rankFromXp(1800)).toBe('Lead Tech');
+    expect(rankFromXp(3799)).toBe('Lead Tech');
+    expect(rankFromXp(3800)).toBe('Master Tech');
+
+    const p0 = getRankProgress(300);
+    expect(p0.currentRank).toBe('Apprentice');
+    expect(p0.nextRank).toBe('Journeyman');
+    expect(p0.nextMinXp).toBe(600);
+    expect(p0.progressPct).toBeCloseTo(50, 1);
+
+    const pMax = getRankProgress(4500);
+    expect(pMax.isMaxRank).toBe(true);
+    expect(pMax.progressPct).toBe(100);
+
+    expect(meetsRankRequirement(500, 'Journeyman')).toBe(false);
+    expect(meetsRankRequirement(600, 'Journeyman')).toBe(true);
+
+    const baseTool = {
+      id: 'm0',
+      name: 'Base',
+      brand: 'K',
+      tier: 'baseline' as const,
+      category: 'meter' as const,
+      priceUsd: 0,
+      zeroLockoutBaselineId: 'm0',
+      speedMultiplier: 1,
+      summary: 's',
+      capabilities: {}
+    };
+    const gatedTool = {
+      id: 'm_pro',
+      name: 'Pro',
+      brand: 'F',
+      tier: 'pro' as const,
+      category: 'meter' as const,
+      priceUsd: 200,
+      requiredRank: 'Journeyman' as const,
+      zeroLockoutBaselineId: 'm0',
+      speedMultiplier: 1.5,
+      summary: 's',
+      capabilities: {}
+    };
+    const poorRank = { ...createInitialCareerProfile([baseTool]), cashUsd: 900, xp: 100 };
+    expect(purchaseTool(poorRank, gatedTool)).toBeNull();
+    const unlocked = purchaseTool({ ...poorRank, xp: 650 }, gatedTool);
+    expect(unlocked).not.toBeNull();
+    expect(unlocked!.ownedToolIds).toContain('m_pro');
+    expect(unlocked!.equippedToolIds).toContain('m_pro');
+  });
+
+  it('computes S/A/B/C grades, First-Time Fix (+25%), and itemized Parts-Cannon wholesale deductions', () => {
+    const ticket = {
+      ticketId: 'T-GRADE',
+      title: 'Weak Capacitor',
+      careerTier: 1 as const,
+      customerName: 'Oak St',
+      siteType: 'residential_pad' as const,
+      ambientTempF: 90,
+      elevationFt: 0,
+      applianceId: 'carrier_24sca536_3ton',
+      activeFaultIds: ['ac_weak_cap_18'],
+      customerComplaint: 'No cooling',
+      basePayoutUsd: 100,
+      epaLeakLogRequired: false
+    };
+
+    const cleanManifest = {
+      ticketId: 'T-GRADE',
+      applianceId: 'carrier_24sca536_3ton',
+      fastenersInstalled: 8,
+      fastenersRequired: 8,
+      panelsReinstalled: true,
+      lotoStillInstalled: false,
+      disconnectClosed: true,
+      disconnectDoorClosed: true,
+      toolsLeftInUnit: [],
+      jumpersLeftInUnit: [],
+      maxSpadeResistanceOhm: 0.05,
+      capacitorDischargedBeforeTest: true,
+      liveDeadLiveCompleted: true,
+      beforePhotoTaken: true,
+      vacuumMicronsFinal: 350,
+      vacuumDecayPassed: true,
+      epaLeakLogSubmitted: true,
+      epaLeakLogRequired: false,
+      condenserCleaned: false,
+      leakRepaired: false,
+      activeFaultIdsRemaining: [],
+      wastedParts: [],
+      safetyViolations: [],
+      elapsedSec: 200,
+      refrigerantAddedLbs: 0,
+      nitrogenPurgedOnRepair: true,
+      usedLoanerRecovery: false,
+      chargeMethodViolation: false
+    };
+
+    const sInv = calculateJobInvoice(ticket, cleanManifest, 'apprentice', 1);
+    expect(sInv.grade).toBe('S');
+    expect(sInv.gradeMultiplier).toBe(1.25);
+    expect(sInv.firstTimeFix).toBe(true);
+    expect(sInv.firstTimeFixBonusUsd).toBe(25);
+    expect(sInv.safetyBonusUsd).toBe(10);
+    // (100 base + 25 FTF + 10 safety) * 1.25 = 169
+    expect(sInv.totalPayoutUsd).toBe(169);
+    // (80 base + 20 FTF) * 1.25 = 125
+    expect(sInv.xpEarned).toBe(125);
+
+    // Parts-cannon: swapping healthy contactor ($22) & fuse ($6) w/o photo/discharge forfeits FTF bonus,
+    // drops craftsmanship to 70 (Grade B, 1.00x), and deducts $28 wholesale
+    const cannonInv = calculateJobInvoice(
+      ticket,
+      {
+        ...cleanManifest,
+        beforePhotoTaken: false,
+        capacitorDischargedBeforeTest: false,
+        wastedParts: ['contactor_1p_30a', 'fuse_atc_3a']
+      },
+      'apprentice',
+      1
+    );
+    expect(cannonInv.firstTimeFix).toBe(false);
+    expect(cannonInv.firstTimeFixBonusUsd).toBe(0);
+    expect(cannonInv.wastedPartItems).toHaveLength(2);
+    expect(cannonInv.wastedPartsDeductionUsd).toBe(28);
+    expect(cannonInv.safetyCraftScore).toBe(70);
+    expect(cannonInv.grade).toBe('B');
+    expect(cannonInv.totalPayoutUsd).toBe(72); // 100 * 1.0 - 28
+
+    // Grade A (80–100, no safety violations, not FTF)
+    const aInv = calculateJobInvoice(
+      ticket,
+      { ...cleanManifest, wastedParts: ['fuse_atc_3a'] },
+      'apprentice',
+      1
+    );
+    expect(aInv.grade).toBe('A');
+    expect(aInv.gradeMultiplier).toBe(1.1);
+
+    // Grade C (unresolved fault or safety violations)
+    const cInv = calculateJobInvoice(
+      ticket,
+      {
+        ...cleanManifest,
+        activeFaultIdsRemaining: ['ac_weak_cap_18'],
+        safetyViolations: ['Arc flash', 'Live shock']
+      },
+      'apprentice',
+      1
+    );
+    expect(cInv.grade).toBe('C');
+    expect(cInv.gradeMultiplier).toBe(0.85);
+    expect(cInv.totalPayoutUsd).toBeLessThan(ticket.basePayoutUsd);
+  });
+
+  it('generates 3 calendar-synced daily calls and persists Return Visit Follow-Ups cleanly', () => {
+    const cal = createInitialCareerCalendar();
+    const acFaults = [
+      {
+        id: 'ac_pitted_contactor',
+        title: 'Pitted Contactor',
+        applianceId: 'carrier_24sca536_3ton',
+        targetPartId: 'contactor_c25',
+        severity: 'beginner' as const,
+        category: 'electrical' as const,
+        parameterMutations: {},
+        visualCueId: 'cue',
+        symptoms: ['Humming condenser'],
+        rootCauseExplanation: 'Arc pitting',
+        recommendedRepairAction: 'Replace contactor',
+        requiredBaselineTools: ['meter' as const],
+        linkedConceptIds: ['voltage_drop_switches'],
+        compatibleSecondaryFaultIds: []
+      }
+    ];
+    const fryFaults = [
+      {
+        id: 'pitco_weak_thermopile',
+        title: 'Weak Thermopile',
+        applianceId: PITCO_SG14_APPLIANCE_ID,
+        targetPartId: 'THERMOPILE',
+        severity: 'beginner' as const,
+        category: 'combustion' as const,
+        parameterMutations: {},
+        visualCueId: 'cue',
+        symptoms: ['Main burners drop out'],
+        rootCauseExplanation: 'Low mV',
+        recommendedRepairAction: 'Replace thermopile',
+        requiredBaselineTools: ['meter' as const],
+        linkedConceptIds: ['thermopile_oc_load'],
+        compatibleSecondaryFaultIds: []
+      }
+    ];
+
+    const calls = generateDailyDispatchCalls(acFaults, fryFaults, cal);
+    expect(calls).toHaveLength(3);
+    expect(calls[0].ticket.applianceId).toBe('carrier_24sca536_3ton');
+    expect(calls[1].ticket.applianceId).toBe(PITCO_SG14_APPLIANCE_ID);
+    expect(calls[2].specialtyToolId).toBeDefined();
+    for (const c of calls) {
+      expect(isDateLabelConsistentWithSeason(c.ticket.environment?.calendarDateLabel, c.ticket.environment!.season)).toBe(true);
+    }
+
+    const baseTool = {
+      id: 'meter_klein_mm325',
+      name: 'Starter Meter',
+      brand: 'Klein',
+      tier: 'baseline' as const,
+      category: 'meter' as const,
+      priceUsd: 0,
+      zeroLockoutBaselineId: 'meter_klein_mm325',
+      speedMultiplier: 1,
+      summary: 's',
+      capabilities: {}
+    };
+    const startProf = ensureActiveDayCalls(createInitialCareerProfile([baseTool]), acFaults, fryFaults);
+    const specCall = startProf.activeDayCalls[2];
+    const fuRecord = createFollowUpTicketRecord(specCall.ticket, startProf.calendar, 'Verified weak thermopile');
+    const afterTrip = applyInvoiceToProfile(startProf, specCall.ticket, {
+      ticketId: specCall.ticket.ticketId,
+      basePayoutUsd: 45,
+      speedBonusUsd: 0,
+      precisionBonusUsd: 0,
+      safetyBonusUsd: 0,
+      wastedPartsDeductionUsd: 0,
+      loanerFeesUsd: 0,
+      epaFinesUsd: 0,
+      totalPayoutUsd: 45,
+      xpEarned: 50,
+      trustDelta: 3,
+      remainingFaults: [],
+      integrityWarnings: [],
+      integrityBlocked: false,
+      integrityBlockReasons: [],
+      scheduledCallback: null,
+      grade: 'A',
+      gradeMultiplier: 1.0,
+      isReturnVisitDiagnostic: true,
+      followUpRecord: fuRecord
+    });
+
+    expect(afterTrip.cashUsd).toBe(startProf.cashUsd + 45);
+    expect(afterTrip.xp).toBe(50);
+    expect(afterTrip.followUpTickets).toHaveLength(1);
+    expect(afterTrip.activeDayCalls[2].status).toBe('follow_up_scheduled');
+    expect(afterTrip.inGameDay).toBe(startProf.inGameDay); // Day stays open to finish other calls
+
+    // Round-trip via hydrateLegacyCareerProfile (IndexedDB persistence safety)
+    const rehydrated = hydrateLegacyCareerProfile(afterTrip, [baseTool]);
+    expect(rehydrated.followUpTickets).toHaveLength(1);
+    expect(rehydrated.followUpTickets[0].requiredSpecialtyToolId).toBe(fuRecord.requiredSpecialtyToolId);
+
+    // Completing Follow-Up clears it and credits remaining payout + bonus XP
+    const resumeTicket = createFollowUpResumeTicket(rehydrated.followUpTickets[0]);
+    const finishInv = calculateJobInvoice(
+      resumeTicket,
+      {
+        ticketId: resumeTicket.ticketId,
+        applianceId: resumeTicket.applianceId,
+        fastenersInstalled: 0,
+        fastenersRequired: 0,
+        panelsReinstalled: true,
+        toolsLeftInUnit: [],
+        jumpersLeftInUnit: [],
+        maxSpadeResistanceOhm: 0.08,
+        capacitorDischargedBeforeTest: true,
+        liveDeadLiveCompleted: true,
+        beforePhotoTaken: true,
+        nfpa54SoapRequired: true,
+        nfpa54SoapChecked: true,
+        vacuumMicronsFinal: 0,
+        vacuumDecayPassed: true,
+        epaLeakLogSubmitted: false,
+        epaLeakLogRequired: false,
+        condenserCleaned: false,
+        leakRepaired: false,
+        activeFaultIdsRemaining: [],
+        wastedParts: [],
+        safetyViolations: [],
+        elapsedSec: 180,
+        refrigerantAddedLbs: 0,
+        nitrogenPurgedOnRepair: true,
+        usedLoanerRecovery: false,
+        chargeMethodViolation: false
+      },
+      'apprentice',
+      afterTrip.inGameDay
+    );
+    expect(finishInv.xpEarned).toBeGreaterThanOrEqual(55);
+    const afterFinish = applyInvoiceToProfile(rehydrated, resumeTicket, finishInv);
+    expect(afterFinish.followUpTickets).toHaveLength(0);
+    expect(afterFinish.cashUsd).toBeGreaterThan(afterTrip.cashUsd + 100);
+    expect(afterFinish.inGameDay).toBe(afterTrip.inGameDay + 1);
   });
 });

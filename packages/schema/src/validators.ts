@@ -231,6 +231,7 @@ export const ToolCategorySchema = z.enum([
   'bag',
   'meter',
   'manifold',
+  'manometer',
   'driver',
   'wrench',
   'leak_detector',
@@ -240,6 +241,23 @@ export const ToolCategorySchema = z.enum([
   'thermal',
   'safety'
 ]);
+
+export const ToolRaritySchema = z.enum(['common', 'uncommon', 'rare', 'epic', 'legendary']);
+
+export const CareerRankSchema = z.enum([
+  'Apprentice',
+  'Journeyman',
+  'Lead Tech',
+  'Master Tech'
+]);
+
+export const JobGradeSchema = z.enum(['S', 'A', 'B', 'C']);
+
+export const ToolStatsSchema = z.object({
+  speed: z.number().min(0).max(100),
+  precision: z.number().min(0).max(100),
+  capability: z.number().min(0).max(100)
+});
 
 export const PartNodeSchema = z.object({
   id: z.string().min(1),
@@ -365,6 +383,11 @@ export const ToolDefSchema = z.object({
   speedMultiplier: z.number().positive(),
   summary: z.string().min(1),
   roiCalls: z.string().optional(),
+  rarity: ToolRaritySchema.optional(),
+  requiredRank: CareerRankSchema.optional(),
+  stats: ToolStatsSchema.optional(),
+  tradeBio: z.string().optional(),
+  shopShowcase: z.boolean().optional(),
   capabilities: z.object({
     autoRanging: z.boolean().optional(),
     hasClampJaw: z.boolean().optional(),

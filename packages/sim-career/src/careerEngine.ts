@@ -1,13 +1,21 @@
 import {
+  CAREER_RANK_THRESHOLDS,
   CareerCalendarState,
   CareerProfile,
   CareerRank,
+  DailyDispatchCall,
+  FollowUpTicketRecord,
   InvoiceBreakdown,
+  JOB_GRADE_MULTIPLIERS,
+  JobGrade,
   JobTicket,
+  PITCO_SG14_APPLIANCE_ID,
+  SafetyCraftCheckItem,
   Season,
   ToolCategory,
   ToolDef,
   VanPartStock,
+  WastedPartLineItem,
   WorkmanshipManifest
 } from '@hvac/schema';
 import { scheduleCallbacksFromManifest } from './callbackEngine.js';
@@ -20,13 +28,113 @@ import {
 import { runWorkspaceIntegrityCheck } from './toolBag.js';
 
 const VALID_RANKS: readonly CareerRank[] = [
-  'Green Apprentice',
-  'Field Technician',
-  'Lead Commercial Tech',
-  'Independent Shop Owner'
+  'Apprentice',
+  'Journeyman',
+  'Lead Tech',
+  'Master Tech'
 ];
 
+const LEGACY_RANK_MAP: Record<string, CareerRank> = {
+  'Green Apprentice': 'Apprentice',
+  'Field Technician': 'Journeyman',
+  'Lead Commercial Tech': 'Lead Tech',
+  'Independent Shop Owner': 'Master Tech'
+};
+
 const VALID_SEASONS: readonly Season[] = ['spring', 'summer', 'fall', 'winter'];
+
+export const PART_WHOLESALE_CATALOG: Record<string, { label: string; costUsd: number }> = {
+  cap_dual_45_5: { label: '45/5 µF Dual Run Capacitor', costUsd: 18 },
+  contactor_1p_30a: { label: 'Eaton C25 1P+Shunt Contactor', costUsd: 22 },
+  fuse_atc_3a: { label: '3A ATC Control Fuse', costUsd: 6 },
+  schrader_core: { label: 'A2L/R-410A Valve Core + Cap', costUsd: 5 },
+  filter_drier_083: { label: 'Sporlan C-083-S Filter Drier', costUsd: 28 },
+  coil_cleaner: { label: 'Condenser Coil Cleaner', costUsd: 14 },
+  pitco_thermopile: { label: 'Pitco 60125501 Thermopile', costUsd: 38 },
+  pitco_thermopile_60125501: { label: 'Pitco 60125501 Thermopile', costUsd: 38 },
+  pitco_hi_limit: { label: 'Pitco PP10084 450°F Hi-Limit', costUsd: 42 },
+  pitco_hilimit_pp10084: { label: 'Pitco PP10084 450°F Hi-Limit', costUsd: 42 },
+  pitco_operating_tstat: { label: 'Pitco P5047588 Operating Tstat', costUsd: 68 },
+  pitco_tstat_p5047588: { label: 'Pitco P5047588 Operating Tstat', costUsd: 68 },
+  pitco_gas_valve: { label: 'Robertshaw 7000MVRLC Gas Valve', costUsd: 118 },
+  pitco_gas_valve_7000mvrlc: { label: 'Robertshaw 7000MVRLC Gas Valve', costUsd: 118 },
+  pitco_drain_switch: { label: 'Pitco Drain Interlock Switch', costUsd: 29 },
+  pitco_pilot_orifice: { label: 'Pitco Pilot Orifice', costUsd: 16 }
+};
+
+export function getPartWholesaleInfo(sku: string): WastedPartLineItem {
+  const hit = PART_WHOLESALE_CATALOG[sku];
+  if (hit) return { partSku: sku, label: hit.label, costUsd: hit.costUsd };
+  return { partSku: sku, label: sku.replace(/_/g, ' '), costUsd: 25 };
+}
+
+export function rankFromXp(xp: number): CareerRank {
+  const safeXp = Number.isFinite(xp) ? Math.max(0, xp) : 0;
+  let rank: CareerRank = 'Apprentice';
+  for (const tier of CAREER_RANK_THRESHOLDS) {
+    if (safeXp >= tier.minXp) rank = tier.rank;
+  }
+  return rank;
+}
+
+export function getRankIndex(rank: CareerRank): number {
+  const idx = CAREER_RANK_THRESHOLDS.findIndex((t) => t.rank === rank);
+  return idx >= 0 ? idx : 0;
+}
+
+export function meetsRankRequirement(xp: number, requiredRank?: CareerRank): boolean {
+  if (!requiredRank) return true;
+  const currentIdx = getRankIndex(rankFromXp(xp));
+  const requiredIdx = getRankIndex(requiredRank);
+  return currentIdx >= requiredIdx;
+}
+
+export function getRankProgress(xp: number): {
+  currentRank: CareerRank;
+  nextRank: CareerRank | null;
+  currentMinXp: number;
+  nextMinXp: number | null;
+  xpInTier: number;
+  xpForNextTier: number;
+  progressPct: number;
+  isMaxRank: boolean;
+} {
+  const safeXp = Number.isFinite(xp) ? Math.max(0, Math.round(xp)) : 0;
+  const idx = getRankIndex(rankFromXp(safeXp));
+  const cur = CAREER_RANK_THRESHOLDS[idx];
+  const next = CAREER_RANK_THRESHOLDS[idx + 1] ?? null;
+  if (!next) {
+    return {
+      currentRank: cur.rank,
+      nextRank: null,
+      currentMinXp: cur.minXp,
+      nextMinXp: null,
+      xpInTier: safeXp - cur.minXp,
+      xpForNextTier: 0,
+      progressPct: 100,
+      isMaxRank: true
+    };
+  }
+  const span = Math.max(1, next.minXp - cur.minXp);
+  const xpInTier = Math.max(0, safeXp - cur.minXp);
+  return {
+    currentRank: cur.rank,
+    nextRank: next.rank,
+    currentMinXp: cur.minXp,
+    nextMinXp: next.minXp,
+    xpInTier,
+    xpForNextTier: span,
+    progressPct: Math.min(100, Math.max(0, (xpInTier / span) * 100)),
+    isMaxRank: false
+  };
+}
+
+export function rankFromLevel(level: number): CareerRank {
+  if (level <= 3) return 'Apprentice';
+  if (level <= 8) return 'Journeyman';
+  if (level <= 15) return 'Lead Tech';
+  return 'Master Tech';
+}
 
 function isValidCalendarState(cal: unknown): cal is CareerCalendarState {
   if (!cal || typeof cal !== 'object') return false;
@@ -92,10 +200,14 @@ export function hydrateLegacyCareerProfile(
       ? Math.floor(raw.level)
       : Math.max(1, 1 + Math.floor(xp / 250));
 
+  const rawRankStr = typeof raw.rank === 'string' ? raw.rank : '';
+  const mappedLegacyRank = LEGACY_RANK_MAP[rawRankStr];
   const rank: CareerRank =
-    typeof raw.rank === 'string' && VALID_RANKS.includes(raw.rank as CareerRank)
-      ? (raw.rank as CareerRank)
-      : rankFromLevel(level);
+    typeof raw.xp === 'number' && Number.isFinite(raw.xp) && raw.xp >= 0
+      ? rankFromXp(xp)
+      : VALID_RANKS.includes(rawRankStr as CareerRank)
+        ? (rawRankStr as CareerRank)
+        : mappedLegacyRank ?? rankFromXp(xp);
 
   const cashUsd =
     typeof raw.cashUsd === 'number' && Number.isFinite(raw.cashUsd) && raw.cashUsd >= 0
@@ -184,6 +296,17 @@ export function hydrateLegacyCareerProfile(
     }
   }
 
+  const equippedIdSet = new Set<string>(
+    Object.values(equippedToolsByCategory).filter((id): id is string => typeof id === 'string' && id.length > 0)
+  );
+  if (Array.isArray(raw.equippedToolIds)) {
+    for (const id of raw.equippedToolIds) {
+      if (typeof id === 'string' && ownedSet.has(id)) {
+        equippedIdSet.add(id);
+      }
+    }
+  }
+
   // Preserve existing van stock quantities and append any missing default SKUs (including Pitco SG14 SKUs)
   const mergedVanStock: VanPartStock[] = [];
   const seenSkus = new Set<string>();
@@ -218,6 +341,27 @@ export function hydrateLegacyCareerProfile(
 
   const pendingCallbacks = Array.isArray(raw.pendingCallbacks)
     ? raw.pendingCallbacks.filter((c): c is CareerProfile['pendingCallbacks'][number] => Boolean(c && typeof c === 'object'))
+    : [];
+
+  const activeDayCalls: DailyDispatchCall[] = Array.isArray(raw.activeDayCalls)
+    ? raw.activeDayCalls.filter(
+        (c): c is DailyDispatchCall =>
+          Boolean(c && typeof c === 'object' && typeof c.id === 'string' && c.ticket && c.inGameDay === calendar.inGameDay)
+      )
+    : [];
+
+  const followUpTickets: FollowUpTicketRecord[] = Array.isArray(raw.followUpTickets)
+    ? raw.followUpTickets.filter(
+        (f): f is FollowUpTicketRecord =>
+          Boolean(
+            f &&
+              typeof f === 'object' &&
+              typeof f.id === 'string' &&
+              typeof f.requiredSpecialtyToolId === 'string' &&
+              f.ticket &&
+              typeof f.ticket === 'object'
+          )
+      )
     : [];
 
   const epaLeakLogs = Array.isArray(raw.epaLeakLogs)
@@ -255,22 +399,18 @@ export function hydrateLegacyCareerProfile(
     completedTicketIds,
     onboardingComplete,
     ownedToolIds: Array.from(ownedSet),
+    equippedToolIds: Array.from(equippedIdSet),
     equippedToolsByCategory,
     toolBatteryPct: sanitizeNumberMap(raw.toolBatteryPct),
     toolJobsSinceCal: sanitizeNumberMap(raw.toolJobsSinceCal),
     vanStock: mergedVanStock,
     pendingCallbacks,
+    activeDayCalls,
+    followUpTickets,
     epaLeakLogs,
     fsrsCards,
     dailyCompletedDates
   };
-}
-
-export function rankFromLevel(level: number): CareerRank {
-  if (level <= 5) return 'Green Apprentice';
-  if (level <= 12) return 'Field Technician';
-  if (level <= 20) return 'Lead Commercial Tech';
-  return 'Independent Shop Owner';
 }
 
 export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProfile {
@@ -288,7 +428,7 @@ export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProf
     techName: 'Apprentice Tech',
     level: 1,
     xp: 0,
-    rank: 'Green Apprentice',
+    rank: 'Apprentice',
     cashUsd: 250,
     trustScore: 80,
     inGameDay: calendar.inGameDay,
@@ -296,6 +436,7 @@ export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProf
     completedTicketIds: [],
     onboardingComplete: false,
     ownedToolIds,
+    equippedToolIds: Object.values(equippedToolsByCategory).filter((id): id is string => Boolean(id)),
     equippedToolsByCategory,
     toolBatteryPct: {},
     toolJobsSinceCal: {},
@@ -313,6 +454,8 @@ export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProf
       { partSku: 'pitco_drain_switch', name: 'Pitco Drain Valve Interlock Safety Switch', costUsd: 29, quantity: 2 }
     ],
     pendingCallbacks: [],
+    activeDayCalls: [],
+    followUpTickets: [],
     epaLeakLogs: [],
     fsrsCards: {},
     dailyCompletedDates: []
@@ -321,14 +464,22 @@ export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProf
 
 export function buildDailyScorecard(
   ticket: JobTicket,
-  manifest: WorkmanshipManifest
+  manifest: WorkmanshipManifest,
+  grade: JobGrade = 'B'
 ): string {
   const dateTag = ticket.dailySeedDate ?? '2026-12-21';
   const dayNum = Math.abs(dateTag.split('-').reduce((acc, n) => acc * 31 + Number(n), 7)) % 900 + 100;
   const mins = Math.floor(manifest.elapsedSec / 60);
   const secs = Math.floor(manifest.elapsedSec % 60);
   const safetyPct = Math.max(0, 100 - manifest.safetyViolations.length * 25);
-  return `HVAC-SIM #${dayNum} | Carrier 24SCA536 | ${mins}m ${secs}s | ${manifest.wastedParts.length} Wasted Parts | ${safetyPct}% Safety`;
+  return `HVAC-SIM #${dayNum} | Grade ${grade} | ${mins}m ${secs}s | ${manifest.wastedParts.length} Wasted Parts | ${safetyPct}% Safety`;
+}
+
+function baseXpForCareerTier(tier: 1 | 2 | 3 | 4): number {
+  if (tier === 1) return 80;
+  if (tier === 2) return 110;
+  if (tier === 3) return 145;
+  return 180;
 }
 
 export function calculateJobInvoice(
@@ -354,39 +505,151 @@ export function calculateJobInvoice(
       integrityWarnings: [],
       integrityBlocked: false,
       integrityBlockReasons: [],
-      scheduledCallback: null
+      scheduledCallback: null,
+      grade: 'A',
+      gradeMultiplier: 1.0,
+      firstTimeFix: false,
+      firstTimeFixBonusUsd: 0,
+      firstTimeFixBonusXp: 0,
+      safetyCraftScore: 100,
+      safetyCraftItems: [
+        { label: 'Safe Mistake Lab ($0 Penalty Drill)', passed: true, deltaPoints: 0 }
+      ],
+      wastedPartItems: [],
+      isReturnVisitDiagnostic: false,
+      followUpRecord: null
     };
   }
 
   const integrity = runWorkspaceIntegrityCheck(manifest, difficulty);
-
+  const isPitco = manifest.applianceId === PITCO_SG14_APPLIANCE_ID || manifest.applianceId.startsWith('pitco_');
   const solvedAll = manifest.activeFaultIdsRemaining.length === 0;
   const basePayoutUsd = solvedAll ? ticket.basePayoutUsd : Math.round(ticket.basePayoutUsd * 0.25);
+  const baseXp = solvedAll ? baseXpForCareerTier(ticket.careerTier) : 25;
 
-  const speedBonusUsd = solvedAll && manifest.elapsedSec <= 300 ? 35 : 0;
-  const precisionBonusUsd = solvedAll && manifest.wastedParts.length === 0 ? 40 : 0;
-  const safetyBonusUsd =
-    manifest.liveDeadLiveCompleted && manifest.safetyViolations.length === 0 ? 30 : 0;
-
+  // Itemized wasted-part wholesale deductions (Parts-Cannon Penalty)
+  const wastedPartItems: WastedPartLineItem[] = manifest.wastedParts.map((sku) => getPartWholesaleInfo(sku));
+  const wastedPartsCostSum = wastedPartItems.reduce((acc, item) => acc + item.costUsd, 0);
   const lostToolFeeUsd =
     !integrity.blocked && difficulty !== 'apprentice' ? manifest.toolsLeftInUnit.length * 45 : 0;
-  const wastedPartsDeductionUsd = manifest.wastedParts.length * 25 + lostToolFeeUsd;
+  const wastedPartsDeductionUsd = wastedPartsCostSum + lostToolFeeUsd;
+
+  // First-Time Fix Bonus (+25% cash & XP when root cause fixed with zero healthy parts swapped)
+  const firstTimeFix = solvedAll && manifest.wastedParts.length === 0;
+  const firstTimeFixBonusUsd = firstTimeFix ? Math.round(basePayoutUsd * 0.25) : 0;
+  const firstTimeFixBonusXp = firstTimeFix ? Math.round(baseXp * 0.25) : 0;
+
+  // Safety & Craftsmanship Score (0..100) with transparent line items
+  let safetyCraftScore = 100;
+  const safetyCraftItems: SafetyCraftCheckItem[] = [];
+
+  if (manifest.safetyViolations.length === 0) {
+    safetyCraftItems.push({ label: 'Zero Safety Violations', passed: true, deltaPoints: 0 });
+  } else {
+    const pen = manifest.safetyViolations.length * 25;
+    safetyCraftScore -= pen;
+    safetyCraftItems.push({
+      label: `${manifest.safetyViolations.length} Safety Violation(s)`,
+      passed: false,
+      deltaPoints: -pen
+    });
+  }
+
+  if (firstTimeFix) {
+    safetyCraftItems.push({ label: 'First-Time Fix (No Healthy Parts Swapped)', passed: true, deltaPoints: 0 });
+  } else if (manifest.wastedParts.length > 0) {
+    const pen = Math.min(30, manifest.wastedParts.length * 10);
+    safetyCraftScore -= pen;
+    safetyCraftItems.push({
+      label: `Parts-Cannon (${manifest.wastedParts.length} unnecessary swap${manifest.wastedParts.length > 1 ? 's' : ''})`,
+      passed: false,
+      deltaPoints: -pen
+    });
+  }
+
+  if (isPitco) {
+    if (manifest.nfpa54SoapRequired) {
+      if (manifest.nfpa54SoapChecked) {
+        safetyCraftItems.push({ label: 'NFPA 54 Gas-Union Soap Check', passed: true, deltaPoints: 0 });
+      } else {
+        safetyCraftScore -= 15;
+        safetyCraftItems.push({ label: 'NFPA 54 Soap Check Skipped', passed: false, deltaPoints: -15 });
+      }
+    }
+    if (manifest.panelsReinstalled) {
+      safetyCraftItems.push({ label: 'Front Control Door Closed', passed: true, deltaPoints: 0 });
+    } else {
+      safetyCraftScore -= 10;
+      safetyCraftItems.push({ label: 'Front Control Door Left Open', passed: false, deltaPoints: -10 });
+    }
+  } else {
+    if (manifest.liveDeadLiveCompleted || manifest.lotoUsedProperly) {
+      safetyCraftItems.push({ label: 'LOTO & Live-Dead-Live Verified', passed: true, deltaPoints: 0 });
+    } else {
+      safetyCraftScore -= 15;
+      safetyCraftItems.push({ label: 'LOTO / Live-Dead-Live Incomplete', passed: false, deltaPoints: -15 });
+    }
+    if (manifest.capacitorDischargedBeforeTest) {
+      safetyCraftItems.push({ label: 'Capacitor Safely Discharged', passed: true, deltaPoints: 0 });
+    } else {
+      safetyCraftScore -= 10;
+      safetyCraftItems.push({ label: 'Capacitor Not Discharged', passed: false, deltaPoints: -10 });
+    }
+    if (manifest.panelsReinstalled && manifest.fastenersInstalled >= manifest.fastenersRequired) {
+      safetyCraftItems.push({ label: 'Panels & All Fasteners Restored', passed: true, deltaPoints: 0 });
+    } else {
+      safetyCraftScore -= 15;
+      safetyCraftItems.push({ label: 'Missing Panel or Fasteners', passed: false, deltaPoints: -15 });
+    }
+  }
+
+  if (manifest.toolsLeftInUnit.length === 0) {
+    safetyCraftItems.push({ label: 'All Tools Stowed Cleanly', passed: true, deltaPoints: 0 });
+  } else {
+    safetyCraftScore -= 15;
+    safetyCraftItems.push({ label: `${manifest.toolsLeftInUnit.length} Tool(s) Left Behind`, passed: false, deltaPoints: -15 });
+  }
+
+  if (manifest.beforePhotoTaken) {
+    safetyCraftScore = Math.min(100, safetyCraftScore + 5);
+    safetyCraftItems.push({ label: 'Before Wiring Photo Documented', passed: true, deltaPoints: 5 });
+  }
+
+  safetyCraftScore = Math.max(0, Math.min(100, safetyCraftScore));
+
+  // Final S / A / B / C Job Grade & Multiplier
+  let grade: JobGrade;
+  if (!solvedAll) {
+    grade = 'C';
+  } else if (safetyCraftScore >= 92 && firstTimeFix && manifest.safetyViolations.length === 0) {
+    grade = 'S';
+  } else if (safetyCraftScore >= 80 && manifest.safetyViolations.length === 0) {
+    grade = 'A';
+  } else if (safetyCraftScore >= 65) {
+    grade = 'B';
+  } else {
+    grade = 'C';
+  }
+  const gradeMultiplier = JOB_GRADE_MULTIPLIERS[grade];
+
+  const safetyBonusUsd =
+    solvedAll && manifest.safetyViolations.length === 0 && safetyCraftScore >= 85
+      ? Math.round(basePayoutUsd * 0.1)
+      : 0;
+  const speedBonusUsd = 0;
+  const precisionBonusUsd = 0;
   const loanerFeesUsd = manifest.usedLoanerRecovery ? 15 : 0;
   const epaFinesUsd = manifest.epaLeakLogRequired && !manifest.epaLeakLogSubmitted ? 120 : 0;
 
+  const grossWithGrade = Math.round((basePayoutUsd + firstTimeFixBonusUsd + safetyBonusUsd) * gradeMultiplier);
   const totalPayoutUsd = Math.max(
     0,
-    basePayoutUsd +
-      speedBonusUsd +
-      precisionBonusUsd +
-      safetyBonusUsd -
-      wastedPartsDeductionUsd -
-      loanerFeesUsd -
-      epaFinesUsd
+    grossWithGrade - wastedPartsDeductionUsd - loanerFeesUsd - epaFinesUsd
   );
 
+  const followUpBonusXp = solvedAll && ticket.isFollowUpReturn ? 55 : 0;
   const xpEarned = solvedAll
-    ? 120 + (precisionBonusUsd > 0 ? 40 : 0) + (safetyBonusUsd > 0 ? 30 : 0)
+    ? Math.round((baseXp + firstTimeFixBonusXp) * gradeMultiplier) + followUpBonusXp
     : 25;
 
   const trustDelta = solvedAll
@@ -412,7 +675,17 @@ export function calculateJobInvoice(
     integrityBlocked: integrity.blocked,
     integrityBlockReasons: integrity.blockReasons,
     scheduledCallback,
-    dailyScorecard: ticket.isDailyChallenge ? buildDailyScorecard(ticket, manifest) : undefined
+    dailyScorecard: ticket.isDailyChallenge ? buildDailyScorecard(ticket, manifest, grade) : undefined,
+    grade,
+    gradeMultiplier,
+    firstTimeFix,
+    firstTimeFixBonusUsd,
+    firstTimeFixBonusXp,
+    safetyCraftScore,
+    safetyCraftItems,
+    wastedPartItems,
+    isReturnVisitDiagnostic: false,
+    followUpRecord: null
   };
 }
 
@@ -423,6 +696,32 @@ export function applyInvoiceToProfile(
 ): CareerProfile {
   const newXp = profile.xp + invoice.xpEarned;
   const newLevel = Math.max(1, 1 + Math.floor(newXp / 250));
+  const newRank = rankFromXp(newXp);
+
+  // Hybrid Return-Visit diagnostic trip: pays trip fee + XP, logs Follow-Up, keeps current day active
+  if (invoice.isReturnVisitDiagnostic && invoice.followUpRecord) {
+    const fu = invoice.followUpRecord;
+    const dedupedFollowUps = [
+      ...profile.followUpTickets.filter((x) => x.sourceTicketId !== fu.sourceTicketId && x.id !== fu.id),
+      fu
+    ];
+    const updatedDayCalls = profile.activeDayCalls.map((c) =>
+      c.id === ticket.ticketId || c.ticket.ticketId === ticket.ticketId
+        ? { ...c, status: 'follow_up_scheduled' as const }
+        : c
+    );
+    return {
+      ...profile,
+      xp: newXp,
+      level: newLevel,
+      rank: newRank,
+      cashUsd: Math.max(0, profile.cashUsd + invoice.totalPayoutUsd),
+      trustScore: Math.max(0, Math.min(100, profile.trustScore + invoice.trustDelta)),
+      activeDayCalls: updatedDayCalls,
+      followUpTickets: dedupedFollowUps
+    };
+  }
+
   const completed = profile.completedTicketIds.includes(ticket.ticketId)
     ? profile.completedTicketIds
     : [...profile.completedTicketIds, ticket.ticketId];
@@ -440,6 +739,18 @@ export function applyInvoiceToProfile(
     ? [...profile.pendingCallbacks, invoice.scheduledCallback]
     : profile.pendingCallbacks;
 
+  const remainingFollowUps = ticket.followUpId
+    ? profile.followUpTickets.filter((x) => x.id !== ticket.followUpId)
+    : profile.followUpTickets;
+
+  const updatedDayCalls = profile.activeDayCalls.map((c) =>
+    c.id === ticket.ticketId ||
+    c.ticket.ticketId === ticket.ticketId ||
+    (ticket.followUpId && `FU-${c.id}` === ticket.followUpId)
+      ? { ...c, status: 'completed' as const }
+      : c
+  );
+
   const currentCalendar = profile.calendar ?? {
     ...createInitialCareerCalendar(),
     inGameDay: Math.max(1, profile.inGameDay)
@@ -453,7 +764,7 @@ export function applyInvoiceToProfile(
     ...profile,
     xp: newXp,
     level: newLevel,
-    rank: rankFromLevel(newLevel),
+    rank: newRank,
     cashUsd: Math.max(0, profile.cashUsd + invoice.totalPayoutUsd),
     trustScore: Math.max(0, Math.min(100, profile.trustScore + invoice.trustDelta)),
     inGameDay: nextCalendar.inGameDay,
@@ -461,20 +772,27 @@ export function applyInvoiceToProfile(
     completedTicketIds: completed,
     onboardingComplete: onboardingDone,
     pendingCallbacks,
+    activeDayCalls: updatedDayCalls,
+    followUpTickets: remainingFollowUps,
     dailyCompletedDates: dailyDone
   };
 }
 
 export function purchaseTool(profile: CareerProfile, tool: ToolDef): CareerProfile | null {
   if (profile.ownedToolIds.includes(tool.id)) return profile;
+  if (!meetsRankRequirement(profile.xp, tool.requiredRank)) return null;
   if (profile.cashUsd < tool.priceUsd) return null;
+  const nextByCat = {
+    ...profile.equippedToolsByCategory,
+    [tool.category]: tool.id
+  };
   return {
     ...profile,
     cashUsd: profile.cashUsd - tool.priceUsd,
     ownedToolIds: [...profile.ownedToolIds, tool.id],
-    equippedToolsByCategory: {
-      ...profile.equippedToolsByCategory,
-      [tool.category]: tool.id
-    }
+    equippedToolsByCategory: nextByCat,
+    equippedToolIds: Array.from(
+      new Set([...profile.equippedToolIds, tool.id, ...Object.values(nextByCat).filter((x): x is string => Boolean(x))])
+    )
   };
 }

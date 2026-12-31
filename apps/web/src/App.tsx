@@ -29,6 +29,7 @@ import {
   applyInvoiceToProfile,
   createInitialCareerProfile,
   createNewFsrsCard,
+  ensureActiveDayCalls,
   generateDailyChallengeTicket,
   generateSeededTicket,
   purchaseTool,
@@ -711,13 +712,19 @@ export function App() {
     simRef.current = sim;
 
     void loadCareerProfile().then((loaded) => {
-      setProfile(loaded);
+      const hydrated = ensureActiveDayCalls(loaded, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+      profileRef.current = hydrated;
+      setProfile(hydrated);
+      if (hydrated !== loaded) {
+        void saveCareerProfile(hydrated);
+      }
       sim.send({
         type: 'LOAD_TICKET',
         ticket: ONBOARDING_TICKETS[0],
         mode: 'career',
-        ownedToolIds: loaded.ownedToolIds,
-        equippedByCat: loaded.equippedToolsByCategory
+        ownedToolIds: hydrated.ownedToolIds,
+        equippedByCat: hydrated.equippedToolsByCategory,
+        calendar: hydrated.calendar
       });
     });
 
@@ -862,10 +869,18 @@ export function App() {
           setDebriefQuestions(selectPostJobQuizItems(QUIZ_BANK, concepts, 3));
           const prior = profileRef.current;
           setPrevInvoiceProfile(prior);
-          const next = applyInvoiceToProfile(prior, snap.ticket, inv);
+          const applied = applyInvoiceToProfile(prior, snap.ticket, inv);
+          const next = ensureActiveDayCalls(applied, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+          profileRef.current = next;
           setProfile(next);
           void saveCareerProfile(next);
-          audio.playCue(next.level > prior.level ? 'level_up' : 'job_complete');
+          audio.playCue(
+            inv.isReturnVisitDiagnostic
+              ? 'cash_register'
+              : next.rank !== prior.rank || next.level > prior.level
+                ? 'level_up'
+                : 'job_complete'
+          );
         }
       }
     });
@@ -1893,7 +1908,7 @@ export function App() {
 
   const handleResetAllProgress = async () => {
     clearSessionPhotosAndSafety();
-    const fresh = await resetCareerDatabase();
+    const fresh = ensureActiveDayCalls(await resetCareerDatabase(), SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
     profileRef.current = fresh;
     setProfile(fresh);
     setInvoice(null);

@@ -77,7 +77,7 @@ export function generateSeededTicket(
     applianceId: primary.applianceId,
     activeFaultIds,
     customerComplaint: primary.symptoms[0] ?? 'Outdoor condenser is not cooling the house properly.',
-    basePayoutUsd: 165 + (activeFaultIds.length - 1) * 95,
+    basePayoutUsd: 110 + (activeFaultIds.length - 1) * 45,
     isDailyChallenge: options?.isDailyChallenge,
     dailySeedDate: options?.dailySeedDate,
     epaLeakLogRequired: false
@@ -148,7 +148,7 @@ export function generateSeededPitcoTicket(
     activeFaultIds,
     customerComplaint:
       primary.symptoms[0] ?? 'The fryer will not hold temperature during dinner service.',
-    basePayoutUsd: 175 + (activeFaultIds.length - 1) * 95,
+    basePayoutUsd: 115 + (activeFaultIds.length - 1) * 45,
     linkedConceptIds: [...primary.linkedConceptIds],
     epaLeakLogRequired: false
   };

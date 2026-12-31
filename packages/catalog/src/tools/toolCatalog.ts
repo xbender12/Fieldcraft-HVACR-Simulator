@@ -1,8 +1,16 @@
-import { ToolDef } from '@hvac/schema';
+import { ToolDef, ToolRarity } from '@hvac/schema';
+
+const RARITY_ORDER: Record<ToolRarity, number> = {
+  common: 0,
+  uncommon: 1,
+  rare: 2,
+  epic: 3,
+  legendary: 4
+};
 
 /**
- * Real-world 2026 Tool Catalog anchored to Blueprint Section 8 street prices.
- * STRICT ZERO-LOCKOUT: Every job is 100% completable using only tier === 'baseline' tools.
+ * Real-world 2026 Tool Catalog anchored to street prices & XP Rank unlocks.
+ * STRICT ZERO-LOCKOUT: Every standard job and tutorial is 100% completable using only tier === 'baseline' tools.
  */
 export const TOOL_CATALOG: ToolDef[] = [
   // TOOL BAGS
@@ -15,6 +23,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 0,
     zeroLockoutBaselineId: 'bag_canvas_tote',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 35, precision: 50, capability: 40 },
+    tradeBio: 'Classic open-top helper tote. Easy grab access for residential maintenance and first-year service calls.',
     summary: '8 slots, 1 quick-pocket. Handles every call from Day 1.',
     capabilities: { bagSlots: 8, quickPockets: 1 }
   },
@@ -27,6 +39,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 230,
     zeroLockoutBaselineId: 'bag_canvas_tote',
     speedMultiplier: 1.3,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 70, precision: 68, capability: 72 },
+    tradeBio: 'Structured vertical pockets keep drivers, meters, and jumpers upright on rooftop curbs and greasy cooklines.',
     summary: '14 vertical slots, unlocks 2-tool Quick-Pocket hip swap.',
     roiCalls: '~8 calls',
     capabilities: { bagSlots: 14, quickPockets: 2 }
@@ -40,6 +56,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 315,
     zeroLockoutBaselineId: 'bag_canvas_tote',
     speedMultiplier: 1.5,
+    rarity: 'epic',
+    requiredRank: 'Lead Tech',
+    stats: { speed: 84, precision: 75, capability: 86 },
+    tradeBio: 'Hands-free ladder climbs with full diagnostic capacity — built for commercial rooftops and multi-unit PM days.',
     summary: '20 slots, 2 quick-pockets, zero van trips on multi-fault rooftops.',
     roiCalls: '~12 calls',
     capabilities: { bagSlots: 20, quickPockets: 2 }
@@ -48,15 +68,56 @@ export const TOOL_CATALOG: ToolDef[] = [
   // ELECTRICAL METERS
   {
     id: 'meter_klein_mm325',
-    name: 'Klein Tools MM325 Manual DMM',
+    name: 'Starter True-RMS Meter',
     brand: 'Klein Tools',
     tier: 'baseline',
     category: 'meter',
     priceUsd: 0,
     zeroLockoutBaselineId: 'meter_klein_mm325',
     speedMultiplier: 1.0,
-    summary: 'Manual-ranging 600V DMM + shop clip-on amp/cap adapter. No LoZ.',
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 40, precision: 60, capability: 45 },
+    tradeBio: 'Rugged manual-ranging True-RMS multimeter every apprentice carries Day 1 for VAC, mV DC, ohms, and microfarads.',
+    summary: 'Manual-ranging 600V True-RMS DMM for voltage, mV DC, Ω, and µF.',
+    shopShowcase: true,
     capabilities: { autoRanging: false, hasClampJaw: false, hasLoZ: false, calibrationIntervalJobs: 50 }
+  },
+  {
+    id: 'meter_compact_clamp',
+    name: 'Compact Backlit Clamp Meter',
+    brand: 'Klein Tools',
+    tier: 'mid',
+    category: 'meter',
+    priceUsd: 165,
+    zeroLockoutBaselineId: 'meter_klein_mm325',
+    speedMultiplier: 1.2,
+    rarity: 'uncommon',
+    requiredRank: 'Journeyman',
+    stats: { speed: 66, precision: 72, capability: 68 },
+    tradeBio: 'Slim backlit fork-jaw clamp meter built for tight condenser cabinets and dim residential basements.',
+    summary: 'Auto-ranging AC clamp jaw + backlit LCD for tight control bays.',
+    roiCalls: '~8 calls',
+    shopShowcase: true,
+    capabilities: { autoRanging: true, hasClampJaw: true, hasLoZ: false, maxBatteryMins: 180, calibrationIntervalJobs: 50 }
+  },
+  {
+    id: 'meter_pro_inrush_clamp',
+    name: 'Pro True-RMS Inrush Clamp Meter',
+    brand: 'UEi Test Instruments',
+    tier: 'mid',
+    category: 'meter',
+    priceUsd: 240,
+    zeroLockoutBaselineId: 'meter_klein_mm325',
+    speedMultiplier: 1.35,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 78, precision: 84, capability: 80 },
+    tradeBio: 'Captures compressor locked-rotor inrush amps and dual-run capacitance fast — a daily workhorse for diagnosing hard starts.',
+    summary: 'Inrush amp capture, 600A jaw, LoZ-ready, and high-res µF mode.',
+    roiCalls: '~9 calls',
+    shopShowcase: true,
+    capabilities: { autoRanging: true, hasClampJaw: true, hasLoZ: true, maxBatteryMins: 240, calibrationIntervalJobs: 50 }
   },
   {
     id: 'meter_uei_dl599',
@@ -67,21 +128,30 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 310,
     zeroLockoutBaselineId: 'meter_klein_mm325',
     speedMultiplier: 1.35,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 78, precision: 82, capability: 82 },
+    tradeBio: 'Wireless 600A TRMS clamp meter that streams live readings straight to your tablet during solo diagnostics.',
     summary: 'Auto-ranging, 600A AC/DC jaw, 9999 µF, wireless HUD sync & 3-phase rotation.',
     roiCalls: '~10 calls',
     capabilities: { autoRanging: true, hasClampJaw: true, hasLoZ: false, hasWirelessHudSync: true, has3PhaseRotation: true, maxBatteryMins: 240, calibrationIntervalJobs: 50 }
   },
   {
     id: 'meter_fieldpiece_sc680',
-    name: 'Fieldpiece SC680 Job Link Swivel Clamp',
+    name: 'Wireless Swivel Power Clamp Meter',
     brand: 'Fieldpiece',
     tier: 'pro',
     category: 'meter',
-    priceUsd: 444,
+    priceUsd: 445,
     zeroLockoutBaselineId: 'meter_klein_mm325',
     speedMultiplier: 1.6,
-    summary: 'Auto-ranging TRMS, swivel clamp, 3-phase rotation, wireless HUD sync.',
+    rarity: 'epic',
+    requiredRank: 'Lead Tech',
+    stats: { speed: 90, precision: 92, capability: 94 },
+    tradeBio: 'Rotating swivel jaw reaches buried harness conductors without bending leads, while logging power factor, LoZ, and 3-phase rotation.',
+    summary: 'Swivel clamp jaw, TRMS + LoZ, 3-phase rotation & wireless tablet sync.',
     roiCalls: '~14 calls',
+    shopShowcase: true,
     capabilities: { autoRanging: true, hasClampJaw: true, hasLoZ: true, hasWirelessHudSync: true, has3PhaseRotation: true, maxBatteryMins: 300, calibrationIntervalJobs: 50 }
   },
   {
@@ -93,22 +163,31 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 249,
     zeroLockoutBaselineId: 'meter_klein_mm325',
     speedMultiplier: 1.45,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 74, precision: 92, capability: 76 },
+    tradeBio: 'Gold-standard electrician meter featuring true 3 kΩ Low-Z mode to instantly collapse misleading capacitive ghost voltages.',
     summary: 'Low-Z (3 kΩ) mode instantly collapses capacitive ghost voltages.',
     roiCalls: '~9 calls',
     capabilities: { autoRanging: true, hasClampJaw: false, hasLoZ: true, calibrationIntervalJobs: 50 }
   },
 
-  // MANIFOLDS
+  // MANIFOLDS & MANOMETERS
   {
     id: 'manifold_yj_42004',
-    name: 'Yellow Jacket 42004 Analog Manifold',
+    name: 'Analog 2-Valve Manifold',
     brand: 'Yellow Jacket',
     tier: 'baseline',
     category: 'manifold',
     priceUsd: 0,
     zeroLockoutBaselineId: 'manifold_yj_42004',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 40, precision: 55, capability: 50 },
+    tradeBio: 'Timeless brass 2-valve analog gauge set. Teach yourself real Bubble/Dew PT-chart math before trusting digital displays.',
     summary: '2-valve 3-1/8" analog dials (0–350 / 0–800 psi) + pocket PT chart.',
+    shopShowcase: true,
     capabilities: { hasAutoShSc: false, a2lRated: true }
   },
   {
@@ -120,48 +199,103 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 396,
     zeroLockoutBaselineId: 'manifold_yj_42004',
     speedMultiplier: 1.35,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 76, precision: 78, capability: 80 },
+    tradeBio: 'Heavy-duty forged 4-valve manifold keeps vacuum and charging hoses hooked up without losing precious A2L refrigerant.',
     summary: '4-valve ball-valve hoses minimize charge loss & speed evacuation.',
     roiCalls: '~18 calls',
     capabilities: { hasAutoShSc: false, a2lRated: true }
   },
   {
     id: 'manifold_fieldpiece_sm482v',
-    name: 'Fieldpiece SM482V 4-Port Digital A2L',
+    name: 'Smart 4-Port Digital Manifold w/ Micron Gauge',
     brand: 'Fieldpiece',
     tier: 'pro',
     category: 'manifold',
-    priceUsd: 823,
+    priceUsd: 950,
     zeroLockoutBaselineId: 'manifold_yj_42004',
     speedMultiplier: 1.75,
-    summary: 'Live automatic SH/SC (Dew/Bubble), built-in micron decay timer, A2L-rated.',
+    rarity: 'epic',
+    requiredRank: 'Lead Tech',
+    stats: { speed: 94, precision: 96, capability: 95 },
+    tradeBio: 'Flagship 4-port wireless manifold calculates live SH/SC (Dew/Bubble) alongside a built-in micron gauge and decay timer.',
+    summary: 'Auto SH/SC (Dew/Bubble), integrated micron decay timer, A2L-rated.',
     roiCalls: '~22 calls',
+    shopShowcase: true,
     capabilities: { hasAutoShSc: true, hasWirelessHudSync: true, a2lRated: true, maxBatteryMins: 300 }
+  },
+  {
+    id: 'manometer_dual_port_digital',
+    name: 'Dual-Port Digital Manometer',
+    brand: 'Fieldpiece',
+    tier: 'mid',
+    category: 'manometer',
+    priceUsd: 195,
+    zeroLockoutBaselineId: 'leak_big_blu',
+    speedMultiplier: 1.4,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 78, precision: 92, capability: 84 },
+    tradeBio: 'Essential for dialing in exact 4.0" NG / 10.0" LP gas manifold pressure on commercial fryers and verifying furnace static pressure.',
+    summary: '0.01" W.C. dual-port differential pressure meter for gas valves & ducts.',
+    roiCalls: '~7 calls',
+    shopShowcase: true,
+    capabilities: { autoRanging: true, a2lRated: true, maxBatteryMins: 240 }
   },
 
   // DRIVERS & HAND TOOLS
   {
     id: 'driver_manual_5_16',
-    name: 'Manual 5/16" & 1/4" Nut Driver Set',
+    name: 'Manual 5/16" Nut Driver',
     brand: 'Klein Tools',
     tier: 'baseline',
     category: 'driver',
     priceUsd: 0,
     zeroLockoutBaselineId: 'driver_manual_5_16',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 35, precision: 55, capability: 40 },
+    tradeBio: 'Magnetic hollow-shaft 5/16" nut driver. Never rounds a panel screw or strips a delicate control-box thread.',
     summary: 'Manual hex screw removal (1.2 s/screw). Handles every cabinet panel.',
+    shopShowcase: true,
+    capabilities: {}
+  },
+  {
+    id: 'driver_ratchet_flip_bit',
+    name: 'Ratcheting Flip-Bit Nut Driver',
+    brand: 'Malco / Klein',
+    tier: 'mid',
+    category: 'driver',
+    priceUsd: 40,
+    zeroLockoutBaselineId: 'driver_manual_5_16',
+    speedMultiplier: 1.5,
+    rarity: 'uncommon',
+    requiredRank: 'Apprentice',
+    stats: { speed: 62, precision: 68, capability: 55 },
+    tradeBio: 'Reversible 1/4" & 5/16" cleanable magnetic hex chuck with smooth ratcheting handle — the best first $40 upgrade in HVAC.',
+    summary: 'Flip-bit 1/4"–5/16" ratcheting driver speeds panel teardowns by ~35%.',
+    roiCalls: '~3 calls',
+    shopShowcase: true,
     capabilities: {}
   },
   {
     id: 'driver_milwaukee_m12',
-    name: 'Milwaukee M12 FUEL 3453-20 Impact',
+    name: '12V Brushless 1/4" Hex Driver',
     brand: 'Milwaukee',
     tier: 'pro',
     category: 'driver',
-    priceUsd: 149,
+    priceUsd: 199,
     zeroLockoutBaselineId: 'driver_manual_5_16',
     speedMultiplier: 3.4,
-    summary: '3,600 RPM Tri-LED impact driver (0.35 s/screw — 70% faster panel teardown).',
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 92, precision: 74, capability: 72 },
+    tradeBio: 'Compact tri-LED cordless hex driver zings off access panels in seconds while slipping neatly into a belt holster.',
+    summary: '3,600 RPM Tri-LED brushless driver (0.35 s/screw teardown).',
     roiCalls: '~6 calls',
+    shopShowcase: true,
     capabilities: { maxBatteryMins: 120 }
   },
   {
@@ -173,6 +307,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 0,
     zeroLockoutBaselineId: 'wrench_adjustable',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 35, precision: 55, capability: 42 },
+    tradeBio: 'Covers 1/4" SAE service valve caps, flare nuts, and Schrader core swaps from day one.',
     summary: 'Services 1/4" SAE flares, service valve stems, and Schrader cores.',
     capabilities: {}
   },
@@ -185,6 +323,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 37,
     zeroLockoutBaselineId: 'wrench_adjustable',
     speedMultiplier: 1.3,
+    rarity: 'uncommon',
+    requiredRank: 'Apprentice',
+    stats: { speed: 58, precision: 74, capability: 56 },
+    tradeBio: 'Push-button self-locking jaws bite brass gas unions and rusted condenser legs without slipping.',
     summary: 'Push-button bite prevents rounded brass flare nuts.',
     capabilities: {}
   },
@@ -192,14 +334,19 @@ export const TOOL_CATALOG: ToolDef[] = [
   // LEAK DETECTION & THERMAL
   {
     id: 'leak_big_blu',
-    name: 'Big Blu Soap Bubbles + Flashlight',
+    name: 'Big Blu Soap Bottle',
     brand: 'Refrigeration Technologies',
     tier: 'baseline',
     category: 'leak_detector',
     priceUsd: 0,
     zeroLockoutBaselineId: 'leak_big_blu',
     speedMultiplier: 1.0,
-    summary: 'Pinpoints accessible flares, Schrader cores & gas unions.',
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 35, precision: 65, capability: 45 },
+    tradeBio: 'Micro-leak bubble solution mandated on NFPA 54 gas unions and EPA 608 Schrader checks — simple, zero-battery proof.',
+    summary: 'Pinpoints accessible flares, Schrader cores & gas valve unions.',
+    shopShowcase: true,
     capabilities: { a2lRated: true, a3Rated: true }
   },
   {
@@ -211,20 +358,29 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 375,
     zeroLockoutBaselineId: 'leak_big_blu',
     speedMultiplier: 1.5,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 80, precision: 88, capability: 82 },
+    tradeBio: 'Sniffs down to 0.03 oz/yr across A1 and A2L coils inside tight air-handler cabinets.',
     summary: '0.03 oz/yr sensitivity with steady audible alarm & A2L rating.',
     capabilities: { a2lRated: true, sensorLifeHours: 300, maxBatteryMins: 180 }
   },
   {
     id: 'thermal_flir_edge_pro',
-    name: 'FLIR ONE Edge Pro Thermal Camera',
+    name: 'Handheld Thermal Imaging Camera',
     brand: 'FLIR',
     tier: 'pro',
     category: 'thermal',
-    priceUsd: 529,
+    priceUsd: 799,
     zeroLockoutBaselineId: 'leak_big_blu',
     speedMultiplier: 1.8,
-    summary: '160×120 Ironbow IR overlay instantly exposes hot pitted contactors & drier ΔT.',
+    rarity: 'legendary',
+    requiredRank: 'Master Tech',
+    stats: { speed: 95, precision: 98, capability: 100 },
+    tradeBio: 'Master-tier radiometric IR camera exposes hidden pitted contactor hot-spots, restricted filter-drier ΔT, and unbalanced loads instantly.',
+    summary: '160×120 Ironbow IR camera exposes hot lugs, load imbalance & drier ΔT.',
     roiCalls: '~15 calls',
+    shopShowcase: true,
     capabilities: { hasThermalOverlay: true, maxBatteryMins: 150 }
   },
 
@@ -239,6 +395,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     loanerFeePerJobUsd: 15,
     zeroLockoutBaselineId: 'recovery_loaner',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 35, precision: 50, capability: 50 },
+    tradeBio: 'Low-fee shop loaner ensures every apprentice can legally recover R-410A/R-454B on Day 1.',
     summary: '0.25 lb/min A2L/A3-rated loaner ($15/job fee). Zero lockout!',
     capabilities: { a2lRated: true, a3Rated: true }
   },
@@ -251,6 +411,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 1175,
     zeroLockoutBaselineId: 'recovery_loaner',
     speedMultiplier: 2.5,
+    rarity: 'epic',
+    requiredRank: 'Lead Tech',
+    stats: { speed: 92, precision: 84, capability: 92 },
+    tradeBio: 'Variable-speed brushless DC recovery cuts pump-down times in half and eliminates shop loaner fees.',
     summary: 'Brushless DC A2L recovery eliminates $15 loaner fee & runs 2.5× faster.',
     capabilities: { a2lRated: true }
   },
@@ -264,6 +428,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     loanerFeePerJobUsd: 0,
     zeroLockoutBaselineId: 'vacuum_loaner',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 35, precision: 50, capability: 50 },
+    tradeBio: 'Reliable corded 3 CFM shop loaner pulls down comfortably below 500 microns.',
     summary: 'Included with recovery loaner rig. Pulls down below 500 µm.',
     capabilities: { a2lRated: true }
   },
@@ -276,6 +444,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 899,
     zeroLockoutBaselineId: 'vacuum_loaner',
     speedMultiplier: 2.4,
+    rarity: 'epic',
+    requiredRank: 'Lead Tech',
+    stats: { speed: 90, precision: 88, capability: 90 },
+    tradeBio: 'Cordless 5 CFM evacuation pump saves dragging 100 ft extension cords across commercial rooftops.',
     summary: 'Cordless 25 µm ultimate vacuum pump — no extension cords on rooftops.',
     capabilities: { a2lRated: true, maxBatteryMins: 90 }
   },
@@ -288,6 +460,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 0,
     zeroLockoutBaselineId: 'nitrogen_basic',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 40, precision: 55, capability: 50 },
+    tradeBio: 'Standard dry-nitrogen bottle & regulator for pressure testing and braze purges.',
     summary: 'Supports dry-nitrogen braze purges (3–6 SCFH) & pressure tests.',
     capabilities: {}
   },
@@ -300,6 +476,10 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 196,
     zeroLockoutBaselineId: 'nitrogen_basic',
     speedMultiplier: 1.4,
+    rarity: 'rare',
+    requiredRank: 'Journeyman',
+    stats: { speed: 74, precision: 86, capability: 72 },
+    tradeBio: 'Preset click-dial eliminates oxide scale inside copper linesets during brazing.',
     summary: 'Preset dial: Purge (25–35 SCFH), Braze (3–6 SCFH), 500 psi Test.',
     capabilities: {}
   },
@@ -312,7 +492,26 @@ export const TOOL_CATALOG: ToolDef[] = [
     priceUsd: 0,
     zeroLockoutBaselineId: 'safety_loto_bleed',
     speedMultiplier: 1.0,
+    rarity: 'common',
+    requiredRank: 'Apprentice',
+    stats: { speed: 45, precision: 75, capability: 60 },
+    tradeBio: 'Mandatory personal OSHA 1910.147 lockout padlock plus safe capacitor discharge resistor.',
     summary: 'Personal lockout padlock + safe capacitor discharge resistor.',
     capabilities: {}
   }
 ];
+
+/**
+ * Curated 12-tool progression showcase for the Tool Shop preview (and Pass 2's 3D Inspect Room),
+ * ordered Common -> Uncommon -> Rare -> Epic -> Legendary, then price ascending.
+ */
+export function getShopCatalogTools(): ToolDef[] {
+  return TOOL_CATALOG.filter((t) => t.shopShowcase)
+    .slice()
+    .sort((a, b) => {
+      const ra = RARITY_ORDER[a.rarity ?? 'common'];
+      const rb = RARITY_ORDER[b.rarity ?? 'common'];
+      if (ra !== rb) return ra - rb;
+      return a.priceUsd - b.priceUsd;
+    });
+}

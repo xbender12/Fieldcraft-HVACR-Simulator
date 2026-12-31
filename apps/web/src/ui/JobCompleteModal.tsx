@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { CareerProfile, InvoiceBreakdown, QuizItem } from '@hvac/schema';
+import { CareerProfile, InvoiceBreakdown, JobGrade, QuizItem } from '@hvac/schema';
+import { getRankProgress } from '@hvac/sim-career';
 
 interface Props {
   invoice: InvoiceBreakdown;
@@ -15,9 +16,14 @@ interface Props {
   onClose: () => void;
 }
 
-const XP_PER_LEVEL = 250;
-
 type RewardsAnimStage = 'entering' | 'rows' | 'cash' | 'xp' | 'done';
+
+const GRADE_LABEL: Record<JobGrade, string> = {
+  S: 'MASTERWORK',
+  A: 'CLEAN FIX',
+  B: 'SOLID CALL',
+  C: 'NEEDS WORK'
+};
 
 export function JobCompleteModal({
   invoice,
@@ -38,17 +44,18 @@ export function JobCompleteModal({
   const [cashLocked, setCashLocked] = useState(false);
   const [rankUpVisible, setRankUpVisible] = useState(false);
   const [displayPayout, setDisplayPayout] = useState(0);
-  const [xpPct, setXpPct] = useState(() => {
-    const startXp = prevProfile?.xp ?? Math.max(0, profile.xp - invoice.xpEarned);
-    return ((startXp % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
-  });
+
+  const startXp = prevProfile?.xp ?? Math.max(0, profile.xp - invoice.xpEarned);
+  const startProg = getRankProgress(startXp);
+  const endProg = getRankProgress(profile.xp);
+  const rankedUp = !invoice.integrityBlocked && endProg.currentRank !== startProg.currentRank;
+  const targetXpPct = endProg.progressPct;
+  const startXpPctInit = startProg.progressPct;
+
+  const [xpPct, setXpPct] = useState(startXpPctInit);
   const [quizIdx, setQuizIdx] = useState(0);
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
   const [results, setResults] = useState<Array<'correct' | 'wrong'>>([]);
-
-  const startLevel = prevProfile?.level ?? profile.level;
-  const leveledUp = !invoice.integrityBlocked && profile.level > startLevel;
-  const targetXpPct = ((profile.xp % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
 
   // Track active choreography timers/rAF so Fast-Forward or unmount cancels cleanly
   const animCleanupRef = useRef<() => void>(() => {});
@@ -56,6 +63,16 @@ export function JobCompleteModal({
   audioCueRef.current = onQuizAudioCue;
   const xpTickRef = useRef(onXpTick);
   xpTickRef.current = onXpTick;
+
+  const isReturnVisit = Boolean(invoice.isReturnVisitDiagnostic);
+  const grade: JobGrade = invoice.grade ?? 'B';
+  const gradeMult = invoice.gradeMultiplier ?? 1.0;
+  const safetyScore = invoice.safetyCraftScore ?? 100;
+  const safetyItems = invoice.safetyCraftItems ?? [];
+  const wastedItems = invoice.wastedPartItems ?? [];
+  const firstTimeFix = Boolean(invoice.firstTimeFix);
+  const firstTimeBonusUsd = invoice.firstTimeFixBonusUsd ?? 0;
+  const firstTimeBonusXp = invoice.firstTimeFixBonusXp ?? 0;
 
   const currentQ = debriefQuestions[quizIdx];
   const answered = selectedChoice !== null;
@@ -66,20 +83,81 @@ export function JobCompleteModal({
     results.every((r) => r === 'correct' || r === 'wrong');
   const correctCount = results.filter((r) => r === 'correct').length;
 
-  const lineItems: Array<{ label: string; value: string; floatTag?: string; cls?: string }> = [
-    { label: 'Base Payout', value: `$${invoice.basePayoutUsd}`, floatTag: invoice.basePayoutUsd > 0 ? `+$${invoice.basePayoutUsd}` : undefined },
-    { label: 'Precision Bonus', value: `+$${invoice.precisionBonusUsd}`, floatTag: invoice.precisionBonusUsd > 0 ? `+$${invoice.precisionBonusUsd}` : undefined, cls: 'bonus' },
-    { label: 'Safety (Live-Dead-Live)', value: `+$${invoice.safetyBonusUsd}`, floatTag: invoice.safetyBonusUsd > 0 ? `+$${invoice.safetyBonusUsd}` : undefined, cls: 'bonus' },
-    { label: 'Speed Bonus', value: `+$${invoice.speedBonusUsd}`, floatTag: invoice.speedBonusUsd > 0 ? `+$${invoice.speedBonusUsd}` : undefined, cls: 'bonus' }
-  ];
-  if (invoice.wastedPartsDeductionUsd > 0) {
-    lineItems.push({ label: 'Wasted Parts / Unreturned', value: `-$${invoice.wastedPartsDeductionUsd}`, cls: 'deduct' });
-  }
-  if (invoice.loanerFeesUsd > 0) {
-    lineItems.push({ label: 'Loaner Tool Fee', value: `-$${invoice.loanerFeesUsd}`, cls: 'deduct' });
-  }
-  if (invoice.epaFinesUsd > 0) {
-    lineItems.push({ label: 'EPA 40 CFR 84 Fine', value: `-$${invoice.epaFinesUsd}`, cls: 'deduct' });
+  const lineItems: Array<{ label: string; value: string; floatTag?: string; cls?: string }> = [];
+  if (isReturnVisit) {
+    lineItems.push({
+      label: 'Diagnostic Trip Fee',
+      value: `$${invoice.basePayoutUsd}`,
+      floatTag: `+$${invoice.basePayoutUsd}`,
+      cls: 'bonus'
+    });
+    if (invoice.followUpRecord) {
+      lineItems.push({
+        label: `Remaining Repair Pay (${invoice.followUpRecord.requiredSpecialtyToolName})`,
+        value: `$${invoice.followUpRecord.remainingPayoutUsd} later`,
+        cls: 'muted'
+      });
+    }
+  } else {
+    lineItems.push({
+      label: 'Base Tech Pay',
+      value: `$${invoice.basePayoutUsd}`,
+      floatTag: invoice.basePayoutUsd > 0 ? `+$${invoice.basePayoutUsd}` : undefined
+    });
+    lineItems.push(
+      firstTimeFix
+        ? {
+            label: 'First-Time Fix Bonus (+25%)',
+            value: `+$${firstTimeBonusUsd}`,
+            floatTag: firstTimeBonusXp > 0 ? `+${firstTimeBonusXp} XP` : undefined,
+            cls: 'bonus'
+          }
+        : {
+            label: 'First-Time Fix Bonus (+25%)',
+            value: wastedItems.length > 0 ? 'Forfeited (parts swapped)' : '$0',
+            cls: wastedItems.length > 0 ? 'deduct' : 'muted'
+          }
+    );
+    if (invoice.safetyBonusUsd > 0) {
+      lineItems.push({
+        label: `Safety & Craftsmanship (${safetyScore}/100)`,
+        value: `+$${invoice.safetyBonusUsd}`,
+        floatTag: `+$${invoice.safetyBonusUsd}`,
+        cls: 'bonus'
+      });
+    } else {
+      lineItems.push({
+        label: `Safety & Craftsmanship (${safetyScore}/100)`,
+        value: '$0',
+        cls: 'muted'
+      });
+    }
+    lineItems.push({
+      label: `Job Grade Multiplier (${grade})`,
+      value: `${gradeMult.toFixed(2)}×`,
+      cls: grade === 'S' || grade === 'A' ? 'bonus' : grade === 'C' ? 'deduct' : undefined
+    });
+    for (const wp of wastedItems) {
+      lineItems.push({
+        label: `Wasted Part: ${wp.label}`,
+        value: `-$${wp.costUsd}`,
+        cls: 'deduct'
+      });
+    }
+    const extraFees = invoice.wastedPartsDeductionUsd - wastedItems.reduce((s, w) => s + w.costUsd, 0);
+    if (extraFees > 0) {
+      lineItems.push({
+        label: 'Unreturned / Lost Tool Fee',
+        value: `-$${extraFees}`,
+        cls: 'deduct'
+      });
+    }
+    if (invoice.loanerFeesUsd > 0) {
+      lineItems.push({ label: 'Loaner Tool Fee', value: `-$${invoice.loanerFeesUsd}`, cls: 'deduct' });
+    }
+    if (invoice.epaFinesUsd > 0) {
+      lineItems.push({ label: 'EPA 40 CFR 84 Fine', value: `-$${invoice.epaFinesUsd}`, cls: 'deduct' });
+    }
   }
 
   // Reset stage & quiz state when a new invoice arrives
@@ -88,17 +166,10 @@ export function JobCompleteModal({
     setQuizIdx(0);
     setSelectedChoice(null);
     setResults([]);
-  }, [invoice.ticketId, invoice.totalPayoutUsd, invoice.integrityBlocked]);
+  }, [invoice.ticketId, invoice.totalPayoutUsd, invoice.integrityBlocked, invoice.isReturnVisitDiagnostic]);
 
-  // Choreographed Stage 1 sequence:
-  //   0–350 ms: card entrance
-  //   350 ms+: payout rows pop in one-by-one (420 ms apart) w/ coin ticks
-  //   +180 ms: total cash rolls up over 1,350 ms -> Cash Register "Cha-Ching!" + glow pulse
-  //   +220 ms: Career XP bar fills over 1,550 ms w/ rising harp ticks (+ Rank Up burst!)
   useEffect(() => {
     if (invoice.integrityBlocked || stage !== 'rewards') return;
-    const startXp = prevProfile?.xp ?? Math.max(0, profile.xp - invoice.xpEarned);
-    const startXpPct = ((startXp % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
     const totalRows = lineItems.length;
 
     setAnimStage('entering');
@@ -106,7 +177,7 @@ export function JobCompleteModal({
     setCashLocked(false);
     setRankUpVisible(false);
     setDisplayPayout(0);
-    setXpPct(startXpPct);
+    setXpPct(startXpPctInit);
 
     let cancelled = false;
     let rafId = 0;
@@ -120,14 +191,13 @@ export function JobCompleteModal({
     };
     animCleanupRef.current = cancelAll;
 
-    const ROW_START_MS = 350;
-    const ROW_STEP_MS = 420;
-    const CASH_START_MS = ROW_START_MS + totalRows * ROW_STEP_MS + 180;
-    const CASH_DUR_MS = 1350;
-    const XP_START_MS = CASH_START_MS + CASH_DUR_MS + 220;
-    const XP_DUR_MS = 1550;
+    const ROW_START_MS = 280;
+    const ROW_STEP_MS = 320;
+    const CASH_START_MS = ROW_START_MS + totalRows * ROW_STEP_MS + 140;
+    const CASH_DUR_MS = 1150;
+    const XP_START_MS = CASH_START_MS + CASH_DUR_MS + 180;
+    const XP_DUR_MS = 1350;
 
-    // 1. Staggered line item reveals
     for (let i = 0; i < totalRows; i++) {
       timers.push(
         window.setTimeout(() => {
@@ -139,7 +209,6 @@ export function JobCompleteModal({
       );
     }
 
-    // 2. Smooth rolling total cash counter + Cha-Ching lock-in
     timers.push(
       window.setTimeout(() => {
         if (cancelled) return;
@@ -162,7 +231,6 @@ export function JobCompleteModal({
       }, CASH_START_MS)
     );
 
-    // 3. Smooth Career XP bar fill + rising harp chimes + Rank Up overflow
     timers.push(
       window.setTimeout(() => {
         if (cancelled) return;
@@ -178,10 +246,10 @@ export function JobCompleteModal({
             lastTickBucket = bucket;
             xpTickRef.current?.(t);
           }
-          if (leveledUp) {
+          if (rankedUp) {
             if (t < 0.45) {
               const p1 = t / 0.45;
-              setXpPct(startXpPct + (100 - startXpPct) * (1 - Math.pow(1 - p1, 2)));
+              setXpPct(startXpPctInit + (100 - startXpPctInit) * (1 - Math.pow(1 - p1, 2)));
             } else {
               if (!rankTriggered) {
                 rankTriggered = true;
@@ -193,7 +261,7 @@ export function JobCompleteModal({
             }
           } else {
             const eased = 1 - Math.pow(1 - t, 2.4);
-            setXpPct(startXpPct + (targetXpPct - startXpPct) * eased);
+            setXpPct(startXpPctInit + (targetXpPct - startXpPctInit) * eased);
           }
           if (t < 1) {
             rafId = requestAnimationFrame(stepXp);
@@ -207,7 +275,7 @@ export function JobCompleteModal({
     );
 
     return cancelAll;
-  }, [invoice, stage, targetXpPct, lineItems.length]);
+  }, [invoice, stage, targetXpPct, startXpPctInit, rankedUp, lineItems.length]);
 
   const fastForwardRewards = () => {
     if (animStage === 'done') return;
@@ -216,7 +284,7 @@ export function JobCompleteModal({
     setDisplayPayout(invoice.totalPayoutUsd);
     setCashLocked(true);
     setXpPct(targetXpPct);
-    setRankUpVisible(leveledUp);
+    setRankUpVisible(rankedUp);
     setAnimStage('done');
     audioCueRef.current('cash_register');
   };
@@ -261,6 +329,7 @@ export function JobCompleteModal({
     <div class="modal-backdrop job-complete-backdrop">
       <div
         key={stage}
+        data-testid="job-paystub"
         data-anim-stage={stage === 'rewards' ? animStage : undefined}
         data-revealed-rows={stage === 'rewards' ? revealedRows : undefined}
         class={`job-complete-shell success stage-enter ${stage === 'rewards' ? 'stage-rewards job-complete-stage-rewards' : 'stage-quiz job-complete-stage-quiz'}`}
@@ -268,24 +337,30 @@ export function JobCompleteModal({
       >
         <div class="job-complete-head">
           <div>
-            <h3>{stage === 'rewards' ? 'Work Order Complete!' : 'Post-Call Debrief Quiz'}</h3>
+            <h3>
+              {stage === 'rewards'
+                ? isReturnVisit
+                  ? 'Diagnostic Trip Logged — Return Visit Scheduled!'
+                  : 'Work Order Complete!'
+                : 'Post-Call Debrief Quiz'}
+            </h3>
             <span class="settings-subtitle">
               {stage === 'rewards'
-                ? `Ticket ${invoice.ticketId} • ${profile.rank} Lv${profile.level}`
+                ? `Ticket ${invoice.ticketId} • ${profile.rank} • ${profile.xp.toLocaleString()} XP`
                 : `Ticket ${invoice.ticketId} • Step 2 of 2 • Field Standards Check`}
             </span>
           </div>
           <div class="stage-step-pills">
             <span class={`stage-pill ${stage === 'rewards' ? 'active' : 'done'}`}>
-              {stage === 'rewards' ? '1' : '✓'} Rewards
+              {stage === 'rewards' ? '1' : '✓'} Paystub
             </span>
-            {debriefQuestions.length > 0 && (
+            {!isReturnVisit && debriefQuestions.length > 0 && (
               <span class={`stage-pill ${stage === 'quiz' ? 'active' : ''}`}>2 Quiz</span>
             )}
           </div>
         </div>
 
-        {/* STAGE 1 — Choreographed Rewards, Rolling Cash Counter & Animated XP Bar (NO Quiz Questions) */}
+        {/* STAGE 1 — Job Paystub, S/A/B/C Grade Card & Animated XP Rank Bar */}
         {stage === 'rewards' && (
           <>
             <div
@@ -294,20 +369,40 @@ export function JobCompleteModal({
               title={animStage !== 'done' ? 'Click anywhere to fast-forward rewards animation' : undefined}
             >
               <div class={`payout-hero-card rewards-hero-wide ${cashLocked ? 'cash-locked' : ''}`}>
-                <div class="payout-hero-lbl">Total Earned</div>
+                <div class="grade-badge-row">
+                  <div
+                    class={`job-grade-badge grade-${grade.toLowerCase()}`}
+                    data-testid="job-grade-badge"
+                    aria-label={`Job grade ${grade}`}
+                  >
+                    <span class="grade-letter">{isReturnVisit ? 'DX' : grade}</span>
+                    <span class="grade-sub">
+                      {isReturnVisit ? 'TRIP LOGGED' : `${GRADE_LABEL[grade]} • ${gradeMult.toFixed(2)}×`}
+                    </span>
+                  </div>
+                </div>
+                <div class="payout-hero-lbl">Net Cash Earned</div>
                 <div class={`payout-hero-num ${cashLocked ? 'cash-locked' : ''}`}>${displayPayout}</div>
                 <div class={`payout-hero-xp ${animStage === 'xp' || animStage === 'done' ? 'xp-active' : ''}`}>
                   +{invoice.xpEarned} XP
                 </div>
-                {leveledUp && rankUpVisible && (
+                {rankedUp && rankUpVisible && (
                   <div class="level-up-banner rank-up-banner">
-                    ★ RANK UP! Lv {startLevel} → Lv {profile.level} ({profile.rank})
+                    ★ RANK UP! {startProg.currentRank} → {endProg.currentRank}
                   </div>
                 )}
                 <div class="xp-bar-wrap">
                   <div class="xp-bar-meta">
-                    <span>{profile.rank} • Lv {profile.level}</span>
-                    <span>{profile.xp % XP_PER_LEVEL} / {XP_PER_LEVEL} XP</span>
+                    <span>
+                      {endProg.isMaxRank
+                        ? `${endProg.currentRank} (Max Rank)`
+                        : `${endProg.currentRank} → ${endProg.nextRank}`}
+                    </span>
+                    <span>
+                      {endProg.isMaxRank
+                        ? `${profile.xp.toLocaleString()} XP`
+                        : `${profile.xp.toLocaleString()} / ${endProg.nextMinXp!.toLocaleString()} XP`}
+                    </span>
                   </div>
                   <div class="xp-bar-track xp-bar-track-lg">
                     <div
@@ -320,7 +415,7 @@ export function JobCompleteModal({
 
               <div class="card payout-lines-card rewards-lines-wide">
                 <div class="row-between">
-                  <h4>Invoice Breakdown</h4>
+                  <h4>{isReturnVisit ? 'Return-Visit Trip Receipt' : 'Job Paystub Breakdown'}</h4>
                   {animStage !== 'done' && (
                     <button
                       type="button"
@@ -338,7 +433,7 @@ export function JobCompleteModal({
                   const isRevealed = idx < revealedRows;
                   return (
                     <div
-                      key={item.label}
+                      key={`${item.label}-${idx}`}
                       class={`payout-line-item ${item.cls ?? ''} ${isRevealed ? 'revealed' : 'pending'}`}
                     >
                       <span>{item.label}</span>
@@ -351,6 +446,29 @@ export function JobCompleteModal({
                     </div>
                   );
                 })}
+
+                {isReturnVisit && invoice.followUpRecord && (
+                  <div class="followup-receipt-note">
+                    Saved to <b>Tablet [T] → Dispatch → Follow-Ups</b>. Acquire the{' '}
+                    <b>{invoice.followUpRecord.requiredSpecialtyToolName}</b> to resume and collect the remaining{' '}
+                    <b>${invoice.followUpRecord.remainingPayoutUsd}</b> + <b>+{invoice.followUpRecord.bonusXp} bonus XP</b>.
+                  </div>
+                )}
+
+                {!isReturnVisit && safetyItems.length > 0 && (
+                  <div class="paystub-craft-chips">
+                    {safetyItems.map((si) => (
+                      <span
+                        key={si.label}
+                        class={`paystub-craft-chip ${si.passed ? 'ok' : 'warn'}`}
+                      >
+                        {si.passed ? '✓' : '!'} {si.label}
+                        {si.deltaPoints !== 0 ? ` (${si.deltaPoints > 0 ? '+' : ''}${si.deltaPoints})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {invoice.dailyScorecard && (
                   <div class="scorecard-pill" style={{ marginTop: '8px' }}>
                     {invoice.dailyScorecard}
@@ -363,7 +481,7 @@ export function JobCompleteModal({
               <button type="button" onClick={onReturnToMenu}>
                 Main Menu
               </button>
-              {debriefQuestions.length > 0 ? (
+              {!isReturnVisit && debriefQuestions.length > 0 ? (
                 <button
                   type="button"
                   class="primary job-complete-cta"
@@ -375,9 +493,9 @@ export function JobCompleteModal({
                 <button
                   type="button"
                   class="success job-complete-cta"
-                  onClick={onNextJob}
+                  onClick={isReturnVisit ? onClose : onNextJob}
                 >
-                  {nextJobLabel}
+                  {isReturnVisit ? 'Back to Dispatch' : nextJobLabel}
                 </button>
               )}
             </div>

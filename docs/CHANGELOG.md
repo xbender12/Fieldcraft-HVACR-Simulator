@@ -2,6 +2,31 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.13.0] - 2026-12-31
+
+### Added
+- **XP Ranks, Real-World Tool Catalog & Commission Balancing (`packages/schema`, `packages/catalog`, `packages/sim-career`)**:
+  - Updated `CareerRank` to the 4 XP-gated progression tiers (`Apprentice`: 0, `Journeyman`: 600, `Lead Tech`: 1,800, `Master Tech`: 3,800) with `CAREER_RANK_THRESHOLDS`, `rankFromXp()`, `getRankProgress()`, `meetsRankRequirement()`, and safe legacy rank migration (`Green Apprentice` → `Apprentice`, `Field Technician` → `Journeyman`, `Lead Commercial Tech` → `Lead Tech`, `Independent Shop Owner` → `Master Tech`).
+  - Added `'manometer'` category, `ToolRarity` (`common` | `uncommon` | `rare` | `epic` | `legendary`), `ToolStats` (`speed`, `precision`, `capability`), `tradeBio`, and `shopShowcase` onto `ToolDef` / `ToolDefSchema`.
+  - Curated the 12-tool real-world priced showcase (`getShopCatalogTools()`) anchored to street prices (`$0` Common starters, `$40` Ratcheting Flip-Bit Driver, `$165` Compact Backlit Clamp, `$199` 12V Brushless Hex Driver, `$195` Dual-Port Digital Manometer, `$240` Pro Inrush Clamp, `$445` Wireless Swivel Power Clamp, `$950` Smart 4-Port Digital Manifold w/ Micron Gauge, `$799` Handheld Thermal Imaging Camera). Strict zero-lockout verified across Carrier AC & Pitco SG14.
+  - Extended `CareerProfile` with `equippedToolIds`, `activeDayCalls`, and `followUpTickets`, persisted cleanly in IndexedDB with hydration migration and clean reset on `Reset All Progress`.
+  - Rebalanced ticket commissions (`OB-01..04`: `$80–$155`, `FRY-01..03`: `$85–$145`, `PITCO-01..03`: `$115–$165`, generated daily calls `$110–$160`, specialty calls `$195–$235`).
+- **S/A/B/C Job Grading, First-Time Fix Bonus & Job Paystub Debrief (`packages/sim-career`, `simEngine.ts`, `JobCompleteModal.tsx`, `styles.css`)**:
+  - Added `PART_WHOLESALE_CATALOG`, itemized `wastedPartItems`, `First-Time Fix` (+25% cash & XP, forfeited on healthy part swaps), `safetyCraftScore` (`0..100`) & itemized `safetyCraftItems` (LOTO/LDL, capacitor discharge, NFPA 54 soap check, Before Photo, panels/fasteners, tools stowed), and `S` (`1.25×`) / `A` (`1.10×`) / `B` (`1.00×`) / `C` (`0.85×`) grading multipliers.
+  - Upgraded `JobCompleteModal` into a sharp, responsive **Job Paystub & Grade Card** with Grade badge (`S`/`A`/`B`/`C`/`DX`), itemized bonus/deduction rows, craftsmanship chips, rolling Net Cash counter, and animated XP progress bar toward the next Rank (zero overflow at `1280×800` & `390×844`).
+- **Daily Dispatch Board, Specialty Return Visits & Tool Shop Preview (`packages/sim-career/src/dailyDispatch.ts`, `simEngine.ts`, `ServiceTabletModal.tsx`, `App.tsx`)**:
+  - Added `generateDailyDispatchCalls()` producing 3 deterministic calendar-synced calls per day (Carrier AC + Pitco SG14 + rotating specialty call requiring Digital Manometer or Thermal Camera).
+  - Added `LOG_RETURN_VISIT` command and `diagnosisInspected` telemetry gate (requires opening unit and taking a starter reading), paying `$45` trip fee + `50 XP` and persisting the job into `Follow-Ups` until the specialty tool is owned (resuming awards remaining payout + `+55` bonus XP).
+  - Added `Today's Dispatch (3)` & `Follow-Ups (N)` sub-tabs inside Tablet → Dispatch, `Specialty Tool Required` Return-Visit card inside Work Order, and read-only **Tool Shop Preview** (`3D Studio Inspect Room Shop — Opening in Pass 2`) with Wallet/Rank strip, rarity badges, stat bars, and trade bios inside Tablet → `Shop & Quiz`.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **12/12** Vitest files, **124/124** tests PASS (`0` failed, `0` skipped).
+- `npm run build`: clean Vite production build.
+- `npm run validate:assets`: **33/33** Meshopt GLBs PASS (`0` errors).
+- `npm run test:e2e`: **27/27** Playwright E2E tests PASS (incl. new `Test 27` covering Daily Dispatch Board, Tool Shop Preview, Return Visit Follow-Up IndexedDB persistence, and S/A/B/C Job Paystub; tightened `Test 22` to await `OB-02` Step 4 Hypothesis Check option before clicking instead of an rAF race).
+- Live Chromium visual inspection (`verify_v0130.mjs`, `8` screenshots at `1280×800` & `390×844`): verified Dispatch Board, Follow-Ups tab, 12-tool rarity Shop Preview, Return Visit `DX` Trip Receipt, and Grade `S` Paystub (`drawCalls: 24`, `0` console/warning/page/network errors).
+
 ## [0.12.1] - 2026-12-30
 
 ### Fixed

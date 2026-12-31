@@ -4,6 +4,7 @@ export * from './zeroLockout.js';
 export * from './climateProfiles.js';
 export * from './calendar.js';
 export * from './careerEngine.js';
+export * from './dailyDispatch.js';
 export * from './faultGenerator.js';
 export * from './scenarioGenerator.js';
 export * from './jobsiteVariation.js';

@@ -29,6 +29,7 @@ import {
   APPLIANCE_CATALOG,
   CARRIER_24SCA536_DEF,
   FRYER_ONBOARDING_TICKETS,
+  getShopCatalogTools,
   MISTAKE_LAB_TICKETS,
   ONBOARDING_TICKETS,
   PITCO_DISPATCH_TICKETS,
@@ -454,5 +455,23 @@ describe('Catalog Zod Schema Validation & Zero-Lockout Invariant', () => {
     const report = verifyZeroLockoutInvariant(TOOL_CATALOG, [...SPLIT_AC_FAULTS, ...PITCO_SG14_FAULTS]);
     expect(report.valid).toBe(true);
     expect(report.violations).toEqual([]);
+  });
+
+  it('validates the curated 12-tool v0.13.0 Tool Shop showcase across all 5 rarities and real-world pricing', () => {
+    const showcase = getShopCatalogTools();
+    expect(showcase).toHaveLength(12);
+    const rarities = new Set(showcase.map((t) => t.rarity));
+    expect(rarities).toEqual(new Set(['common', 'uncommon', 'rare', 'epic', 'legendary']));
+    for (const tool of showcase) {
+      expect(() => ToolDefSchema.parse(tool)).not.toThrow();
+      expect(tool.requiredRank).toBeDefined();
+      expect(tool.stats).toBeDefined();
+      expect(tool.tradeBio && tool.tradeBio.length > 20).toBe(true);
+    }
+    expect(showcase.filter((t) => t.rarity === 'common').every((t) => t.priceUsd === 0 && t.tier === 'baseline')).toBe(true);
+    expect(showcase.find((t) => t.id === 'driver_ratchet_flip_bit')?.priceUsd).toBe(40);
+    expect(showcase.find((t) => t.id === 'manometer_dual_port_digital')?.priceUsd).toBe(195);
+    expect(showcase.find((t) => t.id === 'manifold_fieldpiece_sm482v')?.priceUsd).toBe(950);
+    expect(showcase.find((t) => t.id === 'thermal_flir_edge_pro')?.priceUsd).toBe(799);
   });
 });

@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.12.1`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.13.0`) from what is **planned next**.
+
+## Implemented & Verified (`v0.13.0` — Career Loop Pass 1: Economy, Grading, Ranks, Catalog & Dispatch)
+
+- [x] **Career Loop Pass 1 (`v0.13.0`)**: Added 4 XP-gated tech ranks (`Apprentice` 0 / `Journeyman` 600 / `Lead Tech` 1,800 / `Master Tech` 3,800) with safe legacy save migration; curated 12-tool real-world priced showcase across 5 rarities (`Common`–`Legendary`) with Speed/Precision/Capability stats and trade bios (`Shop & Quiz` read-only Pass-2 preview); balanced tech commission payouts (`$80–$165` standard, `$195–$235` specialty); implemented S/A/B/C job grading (`1.25×` / `1.10×` / `1.00×` / `0.85×`), First-Time Fix (`+25%` cash & XP) vs. itemized wholesale Parts-Cannon deductions, Safety & Craftsmanship scoring, and the upgraded animated **Job Paystub & Grade Card**; added 3-call calendar-synced **Daily Dispatch Board** (`dailyDispatch.ts`) and hybrid **Specialty Return Visit Follow-Ups** (`LOG_RETURN_VISIT`, `$45` trip fee + `50 XP`, IndexedDB persistence across reload, remaining payout + `+55` bonus XP on resume). Verified: **6/6 typecheck, 124/124 Vitest, 33/33 validated GLBs, clean Vite build, 27/27 Playwright E2E, and 8 desktop/mobile `1280×800` / `390×844` screenshots (`24 DC`, `0` errors)**.
 
 ## Implemented & Verified (`v0.12.1` — Pitco & Hotkey Stabilization)
 

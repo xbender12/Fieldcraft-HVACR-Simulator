@@ -27,7 +27,7 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: [],
     customerComplaint:
       '“We’re getting ready to turn the AC on for the first summer heat wave. Could you safely check the outdoor electrical panel first and leave everything powered up and buttoned back together?”',
-    basePayoutUsd: 110,
+    basePayoutUsd: 80,
     isOnboarding: true,
     linkedConceptIds: ['loto_safety', 'live_dead_live', 'workmanship_bag'],
     epaLeakLogRequired: false,
@@ -96,7 +96,7 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: ['ac_blown_3a_fuse'],
     customerComplaint:
       '“We came home and the house is 83°F. The thermostat screen looks blank and the outside unit hasn’t kicked on once all afternoon.”',
-    basePayoutUsd: 145,
+    basePayoutUsd: 95,
     isOnboarding: true,
     linkedConceptIds: ['transformer_va_fuse', 'ladder_schematics', 'voltage_drop_switches'],
     epaLeakLogRequired: false,
@@ -151,7 +151,7 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: ['ac_pitted_contactor', 'ac_weak_cap_18'],
     customerComplaint:
       '“It’s 94°F outside and the vents are just blowing lukewarm air. Every time the outside unit kicks on I hear a loud click and a strained hum from the patio.”',
-    basePayoutUsd: 195,
+    basePayoutUsd: 125,
     isOnboarding: true,
     linkedConceptIds: ['capacitor_testing', 'voltage_drop_switches', 'contactor_diagnostics'],
     epaLeakLogRequired: false,
@@ -234,7 +234,7 @@ export const ONBOARDING_TICKETS: JobTicket[] = [
     activeFaultIds: ['ac_leaking_schrader'],
     customerComplaint:
       '“Our living room won’t drop below 79°F and there’s white ice forming on the thick copper pipe by the wall. I also thought I heard a faint hissing noise outside.”',
-    basePayoutUsd: 240,
+    basePayoutUsd: 155,
     isOnboarding: true,
     linkedConceptIds: ['subcooling_superheat', 'a2l_safety_2026', 'epa_leak_rules'],
     epaLeakLogRequired: false,

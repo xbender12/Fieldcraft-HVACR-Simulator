@@ -34,7 +34,7 @@ export const PITCO_DISPATCH_TICKETS: JobTicket[] = [
     activeFaultIds: ['pitco_weak_thermopile'],
     customerComplaint:
       '“Lunch rush starts in 30 minutes. The pilot stays lit, but the main burners never kick on when we drop fries—sometimes the pilot even pops out the second the fryer tries to fire.”',
-    basePayoutUsd: 175,
+    basePayoutUsd: 115,
     linkedConceptIds: [
       'thermopile_oc_load',
       'millivolt_diagnostics',
@@ -54,7 +54,7 @@ export const PITCO_DISPATCH_TICKETS: JobTicket[] = [
     activeFaultIds: ['pitco_welded_tstat'],
     customerComplaint:
       '“Oil started smoking like crazy and smelling burnt, and then the whole fryer shut itself off and won’t relight. Our line cook turned the dial down to 200°F and the burners still stayed roaring!”',
-    basePayoutUsd: 245,
+    basePayoutUsd: 145,
     linkedConceptIds: [
       'fryer_hi_limit',
       'millivolt_diagnostics',
@@ -74,7 +74,7 @@ export const PITCO_DISPATCH_TICKETS: JobTicket[] = [
     activeFaultIds: ['pitco_corroded_spades', 'pitco_clogged_pilot'],
     customerComplaint:
       '“The fryer keeps shutting off randomly when our exhaust hood kicks on high, and even when the pilot stays lit the main burners drop right out before the oil hits temp.”',
-    basePayoutUsd: 285,
+    basePayoutUsd: 165,
     linkedConceptIds: [
       'millivolt_voltage_drop',
       'pilot_flame_impingement',

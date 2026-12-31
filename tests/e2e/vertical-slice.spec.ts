@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.12.1 — Pitco & Hotkey Stabilization', () => {
+test.describe('FieldCraft 3D v0.13.0 — Career Loop Pass 1', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.12.1 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.1');
+    // Assert v0.13.0 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.0');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.12.1');
+    expect(appVersion).toBe('0.13.0');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2209,7 +2209,7 @@ test.describe('FieldCraft 3D v0.12.1 — Pitco & Hotkey Stabilization', () => {
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.1');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.0');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -4127,10 +4127,9 @@ test.describe('FieldCraft 3D v0.12.1 — Pitco & Hotkey Stabilization', () => {
 
     // Answer OB-02 Diagnostic Hypothesis Check so coach displays Step 1..3 fuse swap instructions
     const hypOption = page.locator('.tutorial-coach button', { hasText: '24V Class 2 Control Circuit' });
-    if (await hypOption.isVisible().catch(() => false)) {
-      await hypOption.click();
-      await page.locator('.tutorial-coach button', { hasText: 'Got It' }).click();
-    }
+    await expect(hypOption).toBeVisible({ timeout: 8000 });
+    await hypOption.click();
+    await page.locator('.tutorial-coach button', { hasText: 'Got It' }).click();
 
     // Step 1: coach prompts pulling blown fuse first
     await expect(page.locator('.tutorial-coach')).toContainText('Step 1');
@@ -5324,6 +5323,105 @@ test.describe('FieldCraft 3D v0.12.1 — Pitco & Hotkey Stabilization', () => {
 
     const pcfWarnings = consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w));
     expect(pcfWarnings).toEqual([]);
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 27 — v0.13.0 Career Loop Pass 1: Daily Dispatch Board, Tool Shop Preview, Return Visit Follow-Up & S/A/B/C Job Paystub', async ({ page }) => {
+    test.setTimeout(90_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    const failedRequests: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // 1. Open Tablet -> Dispatch and verify 3 Daily Dispatch calls + Specialty Tool Required badge
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await expect(page.getByTestId('daily-dispatch-board')).toBeVisible();
+    await expect(page.locator('.dispatch-call-card')).toHaveCount(3);
+    await expect(page.getByTestId('daily-dispatch-board')).toContainText(/Specialty Tool Required/i);
+
+    // Check zero overflow on Dispatch at 390x844 mobile & back to desktop
+    await page.setViewportSize({ width: 390, height: 844 });
+    const dispMobOverflow = await page.evaluate(() => {
+      const b = document.querySelector('.tablet-body') as HTMLElement | null;
+      return b ? b.scrollWidth > b.clientWidth + 2 : false;
+    });
+    expect(dispMobOverflow).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 2. Open Shop & Quiz tab -> verify Pass-2 banner + 12 curated rarity tools + Rank bar
+    await page.locator('.tablet-tabs button', { hasText: /Shop/i }).click();
+    await expect(page.getByTestId('tool-shop-preview-banner')).toContainText(/Opening in Pass 2/i);
+    await expect(page.locator('[data-testid="shop-catalog-grid"] .shop-tool-card')).toHaveCount(12);
+    await expect(page.getByTestId('shop-catalog-grid')).toContainText('COMMON');
+    await expect(page.getByTestId('shop-catalog-grid')).toContainText('LEGENDARY');
+
+    // 3. Accept the specialty daily call (Day 1 = Pitco Manometer WC Calibration)
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await page.locator('.dispatch-call-card.specialty button').click();
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // Verify Return Visit CTA is disabled until unit is inspected, and full sign-off is gated
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await expect(page.getByTestId('specialty-tool-card')).toBeVisible();
+    await expect(page.getByTestId('log-return-visit-btn')).toBeDisabled();
+    await expect(page.getByTestId('signoff-submit-btn')).toBeDisabled();
+    await expect(page.getByTestId('signoff-checklist')).toContainText(/Specialty Tool Required/i);
+    await page.keyboard.press('Escape');
+
+    // Inspect Pitco door & read starter meter across TP <-> TH_TP to unlock Return Visit
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 15);
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: true }, 25);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VDC_2000MV' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'TP', blackNode: 'TH_TP' }, 15);
+
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await expect(page.getByTestId('log-return-visit-btn')).toBeEnabled();
+    await page.getByTestId('log-return-visit-btn').click();
+
+    // Verify Return Visit Paystub debrief card (+$45 trip fee, +50 XP, DX badge)
+    await expect(page.getByTestId('job-paystub')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('job-grade-badge')).toContainText('DX');
+    await expect(page.getByTestId('job-paystub')).toContainText('Diagnostic Trip Fee');
+    await expect(page.getByTestId('job-paystub')).toContainText('+50 XP');
+    await page.getByRole('button', { name: 'Back to Dispatch', exact: true }).click();
+    await expect(page.getByTestId('job-paystub')).toBeHidden();
+
+    // Confirm Follow-Ups (1) persisted inside IndexedDB across full page reload
+    await page.reload();
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await expect(page.getByTestId('follow-ups-tab-btn')).toContainText('Follow-Ups (1)');
+    await page.getByTestId('follow-ups-tab-btn').click();
+    await expect(page.getByTestId('follow-ups-list')).toContainText('Blue Oak Steakhouse');
+    await expect(page.getByTestId('follow-ups-list')).toContainText(/Requires Dual-Port Digital Manometer/i);
+
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
     expect(failedRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

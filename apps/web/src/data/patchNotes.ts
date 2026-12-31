@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.12.1';
+export const APP_VERSION = '0.13.0';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.13.0',
+    date: '2026-12-31',
+    badge: 'CAREER LOOP PASS 1',
+    title: 'Career Economy, S/A/B/C Job Grading, XP Ranks, Tool Catalog & Daily Dispatch + Follow-Ups',
+    summary:
+      'Launches Career Loop Pass 1: 4 XP-gated tech ranks (Apprentice → Journeyman → Lead Tech → Master Tech), a curated 12-tool real-world priced catalog across 5 rarities (Common → Legendary) with trade bios and Speed/Precision/Capability bars (preview ready for Pass 2’s 3D Inspect Shop), balanced tech commission payouts, S/A/B/C job grading with an animated Job Paystub & Grade Card, First-Time Fix (+25%) bonuses vs. itemized Parts-Cannon wholesale deductions, a 3-call calendar-synced Daily Dispatch Board, and hybrid Specialty Return Visit Follow-Ups.',
+    highlights: [
+      { tag: 'NEW', text: '4 XP Ranks & Real-World Tool Catalog: Apprentice (0 XP) → Journeyman (600 XP) → Lead Tech (1,800 XP) → Master Tech (3,800 XP), persisted cleanly in IndexedDB with legacy save migration. Preview 12 curated Common–Legendary tools ($0–$950) with XP rank locks, Speed/Precision/Capability bars, and trade bios inside Tablet → Shop & Quiz (Pass-2 3D Studio Inspect Room teaser).' },
+      { tag: 'NEW', text: 'S/A/B/C Job Grading & Paystub Debrief Card: First-Time Fix bonus (+25% cash & XP), Safety & Craftsmanship score (LOTO/LDL, capacitor discharge, NFPA 54 soap check, Before Photo, closeout, tools stowed), itemized wholesale Parts-Cannon deductions, grade multipliers (S 1.25×, A 1.10×, B 1.00×, C 0.85×), net rolling payout, and animated XP progress bar toward the next Rank.' },
+      { tag: 'NEW', text: 'Daily Dispatch Board & Hybrid Return Visits: 3 deterministic calendar-synced calls per day mixing Carrier AC, Pitco SG14, and rotating specialty jobs (Dual-Port Digital Manometer / Handheld Thermal Camera). Inspecting a specialty job with starter gear unlocks Log Diagnosis & Schedule Return Visit (+$45 trip fee & +50 XP), saving it into Follow-Ups until you own the specialty tool.' },
+      { tag: 'FIX', text: 'Balanced Tech Commission Economy: standard calls pay $75–$165 and specialty/complex calls pay $185–$260 while preserving 100% zero-lockout playability on all guided tutorials (OB-01–04, FRY-01–03) and standard daily calls.' }
+    ]
+  },
   {
     version: '0.12.1',
     date: '2026-12-30',
