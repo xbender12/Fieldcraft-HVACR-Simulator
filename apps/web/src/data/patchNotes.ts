@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.12.1';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.12.1',
+    date: '2026-12-30',
+    badge: 'PITCO & HOTKEY STABILIZATION',
+    title: 'Pitco SG14 Hitboxes, [1]–[4] Tool Hotkeys, Multi-Part Staging & Visual Fixes',
+    summary:
+      'Resolves every bug and friction item from the v0.12.0 human playtest (#1–#11): tightens Pitco open-door raycasting and hover clearing across cameras, restores direct [1]–[4] tool hotkey switching, keeps Field Service Tablet open for multi-part staging without Escape-to-Settings traps, protects staged Operating Thermostats from accidental dial turns, routes Pitco millivolt wires cleanly along the bay perimeter with natural downward droop, fixes the 1.55 m Pitco terminal highlight overlay scale, de-collides hover pills vs. terminal micro-labels, and switches Carrier cover sticker OFM S → FAN 5µF to Brown (BR).',
+    highlights: [
+      { tag: 'FIX', text: 'Direct [1]–[4] Tool Hotkey Switching (#2): Pressing [4] while 2: Meter is active immediately equips 4: Soap (leak_big_blu) with a 350 ms optimistic tool window and clean dock active state, so clicking gas_valve_union sprays Big Blu Soap on the first try.' },
+      { tag: 'FIX', text: 'Pitco Door Hitbox, Hover Clear & Label De-Collision (#1, #8): Restricted open fryer_door raycasts strictly to the swung-out left panel, moved drain_handle projection to its Box3 blade center, cleared hover state on every camera switch/modal open/pointerleave, and vertically separated .hover-pill cleanly above .target-micro-label.' },
+      { tag: '3D', text: 'Perimeter Wires, Natural Droop & Terminal Overlay Fix (#6, #7): Rerouted W_HL2_DRAIN1 (blue) and W_TSTAT2_TH (red) cleanly around the center burner/valve (zero diagonal X), added Pitco-scoped strongUprightDroop so detached bottom-anchored leads drape safely above the bottom steel sill, fixed resolveOverlayTarget() from a 1.55 m cube to a crisp ~20 mm rim hugging brass terminals (eliminating additive cyan wash), and prioritized matching Ghost Sockets over closer dangling wires.' },
+      { tag: 'NEW', text: 'Multi-Stage Van Parts Tablet, Swap Priority, Burners Gate & BR Sticker (#3, #4, #9–#11): Kept Tablet open on part staging with live STAGED IN BOX badges + Escape guard against opening Settings, prioritized unplug/pull warnings on staged Operating Thermostats instead of turning the dial, redirected closed-door Burners clicks to Control Bay with handle beacon (zero bag_ring bleed), updated Carrier 3D cover sticker OFM S → FAN 5µF to Brown (BR), and labeled commercial kitchen dispatch CTAs Accept Call ($...).' }
+    ]
+  },
   {
     version: '0.12.0',
     date: '2026-12-30',

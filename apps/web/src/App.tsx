@@ -631,8 +631,8 @@ export function App() {
   const focusCam = (preset: CameraPresetKey) => {
     setHoverInfo(null);
     closeBagIfOpen();
-    setActiveCamPreset(preset);
-    sceneRef.current?.setCameraPreset(preset);
+    const resolved = sceneRef.current?.setCameraPreset(preset) ?? preset;
+    setActiveCamPreset(resolved);
   };
 
   const openSchematicModal = () => {

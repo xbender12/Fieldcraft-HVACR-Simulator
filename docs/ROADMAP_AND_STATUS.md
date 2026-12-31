@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.12.0`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.12.1`) from what is **planned next**.
+
+## Implemented & Verified (`v0.12.1` — Pitco & Hotkey Stabilization)
+
+- [x] **Pitco & Hotkey Stabilization (`v0.12.1`, `#1`–`#11`)**: Restricted open Pitco `fryer_door` raycasts strictly to the swung-out left panel, moved `drain_handle` target projection to its `Box3` blade center, and cleared hover state across every camera switch/modal open/pointerleave; fixed direct `[1]`–`[4]` tool hotkey switching (`meter_klein_mm325 → [4] → leak_big_blu` + first-click `gas_valve_union` soap spray); redirected closed-door `Burners` clicks to `Control Bay` with handle beacon and `depthTest: true` occlusion (`bagRingVisible: false`); updated Carrier 3D cover sticker `OFM S → FAN 5µF` to Brown (`BR`, `#92400e`); rerouted `W_HL2_DRAIN1` & `W_TSTAT2_TH` along the bay perimeter (zero diagonal `X`), added Pitco-scoped `strongUprightDroop` keeping detached leads safely above the bottom steel sill (`totalViolations === 0`), fixed Pitco terminal highlight overlay scale (`1.55 m → ~20 mm` rim, zero cyan wash), and prioritized matching `part_ghost_socket` hits over closer dangling wires; de-collided `.hover-pill` vs. `.target-micro-label`, kept Tablet open for multi-part staging with `STAGED IN BOX` badges + `Esc` guard, protected staged Operating Thermostats from accidental dial rotation, and labeled Pitco dispatch CTAs `Accept Call ($...)`. Verified: **6/6 typecheck, 120/120 Vitest, 33/33 validated GLBs, clean Vite build, 26/26 Playwright E2E (`Test 1–26`, `4.2m`, `0` console/deprecation/page/network errors), and 7 Chromium `1280×800` screenshots (`12–42 DC`, `0` violations, `#5` Checks A & B passing)**.
 
 ## Implemented & Verified (`v0.12.0` — Pitco SG14 Physical Swap Parity, NFPA 54 Soap-Check Gate & Hot-Side Pocket Card)
 

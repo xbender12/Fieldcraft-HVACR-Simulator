@@ -57,6 +57,8 @@ export interface VerletCableOptions {
   bootColor?: number;
   /** Optional initial solid colliders to push connected rest points clear immediately. */
   colliders?: readonly WireCollider[];
+  /** Tip upright bottom-anchored wires downward/laterally on detach with heavier gravity (used on Pitco). */
+  strongUprightDroop?: boolean;
 }
 
 /** Build a compact, crisp insulated female quick-connect spade connector (~40 tris). */
@@ -312,6 +314,7 @@ export class VerletCable {
   private boundsCollider: BoundsCollider | null = null;
   private bayContained = false;
   private bayAtStart = false;
+  private readonly strongUprightDroop: boolean;
 
   // Interactive drag-to-connect, loose wire tucking & connected mid-span slack bias (zero allocs)
   private dragging = false;
@@ -343,6 +346,7 @@ export class VerletCable {
     this.outwardDir = opts?.outwardDir
       ? opts.outwardDir.clone().normalize()
       : new THREE.Vector3(0, 0, 1);
+    this.strongUprightDroop = Boolean(opts?.strongUprightDroop);
 
     const safePts = waypoints.length >= 2
       ? waypoints.map((p) => p.clone())
@@ -648,21 +652,29 @@ export class VerletCable {
       if (detachedSide === 'end') {
         const pin = this.grommetPinIndex;
         const span = Math.max(1, n - 1 - pin);
+        const uprightTip = this.strongUprightDroop && this.points[n - 1].y > this.points[pin].y + 0.03;
         for (let i = pin + 1; i < n; i++) {
           const t = (i - pin) / span;
-          this.points[i].x += this.outwardDir.x * 0.028 * t;
-          this.points[i].y += (0.006 + this.outwardDir.y * 0.010) * t;
+          this.points[i].x += (this.outwardDir.x * 0.028 + (uprightTip ? 0.024 : 0)) * t;
+          this.points[i].y += (uprightTip ? -0.028 : 0.006 + this.outwardDir.y * 0.010) * t;
           this.points[i].z += this.outwardDir.z * 0.028 * t;
+          if (this.boundsCollider && this.bayContained) {
+            clampPointToBounds(this.points[i], this.radius, this.boundsCollider);
+          }
           this.prevPoints[i].copy(this.points[i]);
         }
       } else {
         const pin = n - 1;
         const span = Math.max(1, pin);
+        const uprightTip = this.strongUprightDroop && this.points[0].y > this.points[pin].y + 0.03;
         for (let i = 0; i < pin; i++) {
           const t = (pin - i) / span;
-          this.points[i].x += this.outwardDir.x * 0.028 * t;
-          this.points[i].y += (0.006 + this.outwardDir.y * 0.010) * t;
+          this.points[i].x += (this.outwardDir.x * 0.028 + (uprightTip ? 0.024 : 0)) * t;
+          this.points[i].y += (uprightTip ? -0.028 : 0.006 + this.outwardDir.y * 0.010) * t;
           this.points[i].z += this.outwardDir.z * 0.028 * t;
+          if (this.boundsCollider && this.bayContained) {
+            clampPointToBounds(this.points[i], this.radius, this.boundsCollider);
+          }
           this.prevPoints[i].copy(this.points[i]);
         }
       }
@@ -1122,7 +1134,7 @@ export class VerletCable {
     if (!this.detachedEnd || this.detachedSettled) return;
 
     const tucked = this.tuckedTipPos;
-    const gravity = tucked ? -0.35 * dt * dt : -3.2 * dt * dt;
+    const gravity = tucked ? -0.35 * dt * dt : (this.strongUprightDroop ? -5.5 : -3.2) * dt * dt;
     const peelBias = tucked ? 0 : 0.00016;
     const bendK = 0.12;
     const n = this.points.length;
@@ -1252,7 +1264,10 @@ export class VerletCable {
       if (mv > maxMove) maxMove = mv;
     }
     this.detachedAgeSec += dt;
-    if ((this.detachedAgeSec >= 0.38 && maxMove < 0.0008) || this.detachedAgeSec >= 0.85) {
+    const minSettleAge = this.strongUprightDroop ? 0.55 : 0.38;
+    const maxSettleAge = this.strongUprightDroop ? 1.25 : 0.85;
+    const moveEps = this.strongUprightDroop ? 0.0005 : 0.0008;
+    if ((this.detachedAgeSec >= minSettleAge && maxMove < moveEps) || this.detachedAgeSec >= maxSettleAge) {
       this.detachedSettled = true;
     }
     this.rebuildGeometry();

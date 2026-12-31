@@ -1242,6 +1242,7 @@ export class SceneManager {
     if (this.sceneMode === 'menu' || this.raycastPool.length === 0) return null;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(this.raycastPool, true);
+    const selectedSwapPart = this.getActiveSwapController()?.getSelectedPart() ?? null;
     let firstValid: { data: Record<string, unknown>; dist: number; point: THREE.Vector3 } | null = null;
     let firstSolidDist: number | null = null;
     let sawClosedBagTool = false;
@@ -1333,6 +1334,10 @@ export class SceneManager {
       }
 
       const kind = String(data.kind ?? '');
+      const isMatchingGhostSocket =
+        selectedSwapPart !== null &&
+        kind === 'part_ghost_socket' &&
+        String(data.part ?? '') === selectedSwapPart;
       const isFastenerTarget = kind === 'screw' || kind === 'screw_hole' || kind === 'tray_screw';
       const isSmallBayTarget = kind === 'terminal' || kind === 'mount_screw';
       if (firstSolidDist !== null) {
@@ -1342,6 +1347,11 @@ export class SceneManager {
         }
         // Solid opaque wall is closer than this interactive hit — block completely!
         break;
+      }
+
+      if (isMatchingGhostSocket) {
+        // When holding a replacement part, clicking its glowing green Ghost Socket always wins over closer dangling wires/terminals
+        return { data };
       }
 
       if (!firstValid) {
@@ -1357,7 +1367,7 @@ export class SceneManager {
       ) {
         // Prefer small terminals / mount screws over broad component body or wire batch hitboxes
         firstValid = { data, dist: h.distance, point: h.point };
-      } else if (h.distance > firstValid.dist + 0.045) {
+      } else if (!selectedSwapPart && h.distance > firstValid.dist + 0.045) {
         break;
       }
     }

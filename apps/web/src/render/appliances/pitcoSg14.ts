@@ -217,6 +217,7 @@ export class PitcoSg14Rig {
   private readonly _tmpColor = new THREE.Color();
   private readonly _tmpQuat = new THREE.Quaternion();
   private readonly _tmpScale = new THREE.Vector3();
+  private readonly _drainBoxTmp = new THREE.Box3();
 
   private wires = new Map<PitcoWireId, VerletCable>();
   private readonly wireCollidersScratch: WireCollider[] = [];
@@ -746,7 +747,8 @@ export class PitcoSg14Rig {
       const pts = spec.waypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
       const cable = new VerletCable(spec.id, pts, spec.color, 0.0028, {
         outwardDir: outward,
-        colliders: this.wireCollidersScratch
+        colliders: this.wireCollidersScratch,
+        strongUprightDroop: true
       });
       const label = `${spec.id} Millivolt Lead (Drag to connect/tuck or click to pull)`;
       cable.mesh.userData = { kind: 'wire', wireId: spec.id, label };
@@ -1227,9 +1229,11 @@ export class PitcoSg14Rig {
     }
     const termMat = this.terminalMatrices.get(key);
     if (termMat) {
-      outMat.copy(termMat);
-      outPos.setFromMatrixPosition(outMat);
-      return { mode: 'overlay', shape: 'box', scaleBoost: 1.55 };
+      outPos.setFromMatrixPosition(termMat);
+      this._tmpQuat.identity();
+      this._tmpScale.set(0.014, 0.014, 0.014);
+      outMat.compose(outPos, this._tmpQuat, this._tmpScale);
+      return { mode: 'overlay', shape: 'box', scaleBoost: 1.45 };
     }
     return { mode: 'none' };
   }
@@ -1602,16 +1606,25 @@ export class PitcoSg14Rig {
       return true;
     }
     if (key === 'drain_handle') {
-      this.drainHandlePivot.getWorldPosition(out);
+      this._drainBoxTmp.setFromObject(this.drainHandlePivot);
+      if (!this._drainBoxTmp.isEmpty()) {
+        this._drainBoxTmp.getCenter(out);
+      } else {
+        this.drainHandlePivot.getWorldPosition(out);
+      }
       return true;
     }
     if (key === 'fryer_door') {
-      out.set(0.0, 0.48, 0.08);
+      out.set(0.135, 0.565, 0.025);
       return true;
     }
     if (key === 'gas_knob' || key === 'gas_valve') {
       this.gasKnobPivot.getWorldPosition(out);
       out.z += 0.03;
+      return true;
+    }
+    if (key === 'tstat_dial' || key === 'operating_tstat') {
+      this.tstatDialPivot.getWorldPosition(out);
       return true;
     }
     if (key === 'hi_limit_reset') {

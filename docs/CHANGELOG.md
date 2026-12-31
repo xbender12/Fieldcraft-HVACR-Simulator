@@ -2,6 +2,37 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.12.1] - 2026-12-30
+
+### Fixed
+- **Pitco Open-Door Hitbox Leak & Hover Clear Hygiene (`#1`, `pitcoSg14.ts`, `sceneManager.ts`, `App.tsx`)**:
+  - Added `PitcoSg14Rig.isPointOnOpenDoor(worldPoint)` bounding the swung-out `-129.6°` left door panel so hovering over the open bay or drain switch never hits `fryer_door`, and updated `getBeaconWorldPos('drain_handle')` to return the red handle blade `Box3` center (pre-allocated `_drainBoxTmp`).
+  - Added `clearHoverState()` across `setCameraPreset`, `enterWorkMode`, `enterWalkMode`, `focusPartSwapView`, `setSceneMode`, `setActiveApplianceKind`, `setUiOverlayInteracting`, `pointerleave`/`pointercancel`/`blur`/`pointerlockchange`, plus `setHoverInfo(null)` in `App.tsx` on camera/modal changes.
+- **Direct `[1]`–`[4]` Tool Hotkey Switching (`#2`, `App.tsx`)**:
+  - Unified `1`–`4` tool switching (`ev.key` + `ev.code` `Digit1–4` / `Numpad1–4`) with a `350 ms` `optimisticToolRef` so pressing `[4]` while `2: Meter` is active immediately activates `4: Soap` (`leak_big_blu`) and triggers soap spray on `gas_valve_union` on the first click.
+- **`Burners` Camera Gate, Handle Beacon & `bag_ring` Occlusion (`#3`, `sceneManager.ts`, `toolBagActor.ts`, `tutorialBeacon.ts`, `pitcoSg14.ts`, `App.tsx`)**:
+  - Redirected Pitco `burners` clicks under `requireManualDoorOpen && !doorOpen` back to `control_bay` (syncing active cam-rail pill via `setCameraPreset()` return value) highlighting `fryer_door`, repositioned the `fryer_door` beacon onto the recessed pull handle (`[0.135, 0.565, 0.025]`), switched `TutorialBeacon` and `placementRing` to `depthTest: true`, and gated interior Pitco macro beacons off while closed.
+- **Carrier 3D Cover Sticker Brown `BR` Wire (`#4`, `textures.ts`)**:
+  - Updated `OFM S → FAN 5µF` on the physical Carrier cover wiring diagram `CanvasTexture` from purple (`#6b21a8`) to brown (`BR`, `#92400e`), matching `LadderSchematic.tsx` and 3D wire `W_FAN_FANS`.
+- **Pitco Perimeter Wiring, Natural Droop, Ghost-Socket Priority & `~20 mm` Terminal Overlay (`#6`, `#7`, `pitcoSg14.ts`, `verletCable.ts`, `sceneManager.ts`)**:
+  - Rerouted `W_HL2_DRAIN1` (blue) along the upper chase/right wall and `W_TSTAT2_TH` (red) down the right channel horizontally to `TH` (zero diagonal `X` across center burner/valve).
+  - Raised Pitco bay interior `minY` (`0.258 → 0.292`) and pulled `maxZ` inward (`-0.026 → -0.056`), and added Pitco-scoped `strongUprightDroop: true` in `VerletCable` so detached bottom-anchored leads drape safely above the bottom steel sill without affecting Carrier `W_COIL_C` physics (`totalViolations === 0`).
+  - Fixed `PitcoSg14Rig.resolveOverlayTarget()` scaling Pitco terminal overlays to `0.014 m` (`~20 mm` Fresnel rim hugging the `13 mm` brass pin) instead of a `1.55 m` additive cyan cube washing the viewport.
+  - Prioritized matching `part_ghost_socket` hits in `SceneManager.getHit()` when a staged replacement part is selected so dangling wires (`W_TSTAT2_TH`) cannot steal clicks meant for `thermopile_ghost_socket`.
+- **Hover Pill De-Collision, Multi-Part Staging Tablet, Tstat Swap Priority & Dispatch Labels (`#8`–`#11`, `App.tsx`, `ServiceTabletModal.tsx`, `styles.css`)**:
+  - De-collided `.hover-pill` cleanly above/below `.target-micro-label` (`11 px` gap verified at `gas_valve_union` vs. `TP • RED`).
+  - Kept Field Service Tablet open when staging parts in `Van Parts` with live `STAGED IN BOX` badges + toast, and added `260 ms` `modalCloseEscGuardUntilRef` so a single `Esc` closes Tablet only (never chains into Settings).
+  - Prioritized swap removal inside `tstat_dial` click handler whenever `operating_tstat` is staged/selected or wires are detached (warning `"Unplug 2 wires first..."` before pulling instead of rotating the dial to `375°F`).
+  - Relabeled commercial kitchen dispatch call buttons from `Start ($...)` to `Accept Call ($...)`.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **12/12** Vitest files, **120/120** tests PASS (`0` failed, `0` skipped).
+- `npm run build`: clean Vite production build.
+- `npm run validate:assets`: **33/33** Meshopt GLBs PASS (`0` errors).
+- `npm run test:e2e`: **26/26** Playwright E2E tests PASS (`4.2m`, incl. new `Test 26` covering `#1`, `#2`, `#3`, `#9`, `#10`, `#11`, `Test 21` flat leak plateau `B_geom=84/B_tex=22 → 85/22`, `0` console/deprecation/page/network errors, `<= 45` DC).
+- Live Chromium `1280×800` visual confirmation (`verify_v0121.mjs`, `7` screenshots inspected via `read_file`): `#1`–`#11` and `#5` Checks A & B verified (`12–42 DC`, `wireAudit.totalViolations === 0`, zero cyan wash, `dragToSnapOk: true`, `meter_klein_mm325 → [4] → leak_big_blu` soap PASS, live `dusk_night` `sconceOn: true` `skyHex: #0b1526`, `0` console/warning/page/network errors).
+
 ## [0.12.0] - 2026-12-30
 
 ### Added

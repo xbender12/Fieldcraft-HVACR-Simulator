@@ -260,17 +260,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side Pocket Card', () => {
+test.describe('FieldCraft 3D v0.12.1 — Pitco & Hotkey Stabilization', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.12.0 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.0');
+    // Assert v0.12.1 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.1');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.12.0');
+    expect(appVersion).toBe('0.12.1');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2209,7 +2209,7 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.0');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.12.1');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2599,6 +2599,9 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
     await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A ATC Fuse — Drag or click glowing green socket to install');
     await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'fuse_3a' }, 40);
     await expect(page.getByTestId('part-in-hand-chip')).toBeHidden();
@@ -2648,6 +2651,8 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body button', { hasText: 'Grab New 45/5 µF Cap' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
     await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_FAN_FANS' }, 20);
     await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_T1_CAPC', end: 'to' }, 20);
     await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_CAPC_FANR' }, 20);
@@ -2664,6 +2669,8 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body button', { hasText: 'Grab New C25 Contactor' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
     for (const [wid, end] of [
       ['W_DISC_L1', 'to'],
       ['W_DISC_L2', 'to'],
@@ -3004,6 +3011,9 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
       .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.gasSupplyOpen === false))
       .toBe(true);
     await page.locator('.tablet-body button[data-part-btn="thermopile"]').click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await expect(page.locator('.tablet-body button[data-part-btn="thermopile"] .pitco-part-status.staged')).toHaveText('STAGED IN BOX');
+    await page.keyboard.press('Escape');
     await expect(page.locator('.tablet-shell')).toBeHidden();
 
     // Unplug thermopile leads & pull old thermopile -> Ghost Socket + salvage mat appear
@@ -3417,13 +3427,12 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     await expect(page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.pulled')).toHaveText('Pulled');
     await expect(page.locator('.tablet-body button[data-part-btn="thermopile"] .pitco-part-status.pulled')).toHaveText('Pulled');
     await page.locator('.tablet-body button[data-part-btn="operating_tstat"]').click();
-    await expect(page.locator('.tablet-shell')).toBeHidden();
-
-    // Reopen Van Parts to confirm "Staged in Box" badge for operating_tstat and stage thermopile too
-    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
-    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
-    await expect(page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.staged')).toHaveText('Staged in Box');
+    // Tablet stays open for multi-part staging with "STAGED IN BOX" badge; stage thermopile in the same visit
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await expect(page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.staged')).toHaveText('STAGED IN BOX');
     await page.locator('.tablet-body button[data-part-btn="thermopile"]').click();
+    await expect(page.locator('.tablet-body button[data-part-btn="thermopile"] .pitco-part-status.staged')).toHaveText('STAGED IN BOX');
+    await page.keyboard.press('Escape');
     await expect(page.locator('.tablet-shell')).toBeHidden();
 
     // Focus Pitco swap view and drag/click-snap both new parts into their glowing green Ghost Sockets
@@ -4128,16 +4137,18 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'fuse_3a' }, 15);
     await expect(page.locator('.tutorial-coach')).toContainText('Step 2');
 
-    // Step 2: grab new 3A fuse from Van Parts -> Part in Hand chip visible, NO loose staging box
+    // Step 2: grab new 3A fuse from Van Parts -> Tablet stays open w/ STAGED IN BOX, Esc closes Tablet cleanly
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
     await page.locator('.tablet-body button', { hasText: 'Grab New 3A ATC Fuse' }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
     await expect(page.getByTestId('part-in-hand-chip')).toContainText('Holding: New 3A ATC Fuse — Drag or click glowing green socket to install');
     await expect(page.locator('.tutorial-coach')).toContainText('Step 3');
 
     // Step 3: click the glowing green Ghost Socket in 3D via projected coordinates
     // Wait for Tablet close click-through guard (180 ms) & electrical camera focus to settle
-    await expect(page.locator('.tablet-shell')).toBeHidden();
     await page.evaluate(
       () =>
         new Promise<void>((resolve) => {
@@ -5061,6 +5072,255 @@ test.describe('FieldCraft 3D v0.12.0 — Pitco Physical Swap Parity & Hot-Side P
     expect(gvInv?.integrityBlocked).toBe(false);
     expect(gvInv?.remainingFaults).toEqual([]);
     expect(gvInv?.totalPayoutUsd).toBeGreaterThan(0);
+
+    const pcfWarnings = consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w));
+    expect(pcfWarnings).toEqual([]);
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 26 — v0.12.1 Pitco & Hotkey Stabilization Regressions (#1, #2, #3, #9, #10, #11)', async ({ page }) => {
+    test.setTimeout(90_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    const failedRequests: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    const waitCameraSettle = async () => {
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const started = performance.now();
+            let prev = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+            let stable = 0;
+            const step = () => {
+              const cur = window.__SIM_DEBUG__?.getStats?.()?.cameraTarget ?? [0, 0, 0];
+              if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 0.0008) {
+                stable += 1;
+              } else {
+                stable = 0;
+              }
+              prev = cur;
+              if (stable >= 4 && performance.now() - started > 240) return resolve();
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          })
+      );
+    };
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // -------------------------------------------------------------------------
+    // #3: FRY-01 closed-door Burners click keeps camera on control_bay,
+    // highlights fryer_door (not closed louvers), and prevents bag_ring/cone bleed
+    // -------------------------------------------------------------------------
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('FRY-01', 'career'));
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId), { timeout: 15_000 })
+      .toBe('FRY-01');
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+
+    // Place bag so FRY-01 advances to fry_door_opened (requireManualDoorOpen: true, door closed)
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 30);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => ({
+          bagPlaced: window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.bagPlaced,
+          requireManualDoorOpen: window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.requireManualDoorOpen,
+          doorOpen: window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.doorOpen
+        }))
+      )
+      .toEqual({ bagPlaced: true, requireManualDoorOpen: true, doorOpen: false });
+
+    await page.locator('.cam-rail').getByRole('button', { name: 'Burners', exact: true }).click();
+    await waitCameraSettle();
+
+    const fry01BurnersCheck = await page.evaluate(() => {
+      const snap = window.__SIM_DEBUG__?.getSnapshot?.();
+      const hl = window.__SIM_DEBUG__?.getHighlightState?.();
+      const dep = window.__SIM_DEBUG__?.getToolDeployState?.();
+      const activeCamText = (document.querySelector('.cam-rail button.cam-btn-active')?.textContent || '').trim();
+      return {
+        doorOpen: snap?.fryer?.doorOpen,
+        targetId: hl?.targetId,
+        bagRingVisible: dep?.bagRingVisible,
+        activeCamText
+      };
+    });
+    expect(fry01BurnersCheck.doorOpen).toBe(false);
+    expect(fry01BurnersCheck.activeCamText).toBe('Control Bay');
+    expect(fry01BurnersCheck.targetId).toBe('fryer_door');
+    expect(fry01BurnersCheck.bagRingVisible).toBe(false);
+
+    // -------------------------------------------------------------------------
+    // #11: Commercial kitchen dispatch call CTAs read "Accept Call ($...)",
+    // distinct from onboarding "Start ($...)"
+    // -------------------------------------------------------------------------
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    const dispatchCtas = await page.evaluate(() => {
+      const pitcoTexts: string[] = [];
+      const onboardingTexts: string[] = [];
+      const cards = Array.from(document.querySelectorAll('.tablet-body .card'));
+      for (const card of cards) {
+        const heading = card.querySelector('h4')?.textContent || '';
+        const btns = Array.from(card.querySelectorAll('button')).map((b) => (b.textContent || '').trim());
+        if (/Commercial Kitchen/i.test(heading)) {
+          pitcoTexts.push(...btns.filter((t) => /\(\$\d+\)/.test(t)));
+        } else if (/Guided Training|Onboarding|Academy/i.test(heading)) {
+          onboardingTexts.push(...btns.filter((t) => /\(\$\d+\)/.test(t)));
+        }
+      }
+      return { pitcoTexts, onboardingTexts };
+    });
+    expect(dispatchCtas.pitcoTexts.length).toBeGreaterThanOrEqual(3);
+    for (const label of dispatchCtas.pitcoTexts) {
+      expect(label).toMatch(/^Accept Call \(\$\d+\)$/);
+    }
+    if (dispatchCtas.onboardingTexts.length > 0) {
+      for (const label of dispatchCtas.onboardingTexts) {
+        expect(label).toMatch(/^Start \(\$\d+\)$/);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // #9: Staging a Pitco part in Van Parts keeps Tablet open w/ "STAGED IN BOX";
+    // pressing Esc ONCE closes Tablet ONLY (never opens Settings)
+    // -------------------------------------------------------------------------
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await page.locator('.tablet-body button[data-part-btn="operating_tstat"]').click();
+    await expect(page.locator('.tablet-shell')).toBeVisible();
+    await expect(
+      page.locator('.tablet-body button[data-part-btn="operating_tstat"] .pitco-part-status.staged')
+    ).toHaveText('STAGED IN BOX');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+    await expect(page.locator('.settings-shell')).toBeHidden();
+
+    // -------------------------------------------------------------------------
+    // #1: Open-door hitbox does not fire over interior bay/drain switch,
+    // and hovering clears immediately on camera preset switch (Control Bay -> Bag)
+    // -------------------------------------------------------------------------
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: true }, 40);
+    await page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true }).click();
+    await waitCameraSettle();
+
+    // Wait for door swing animation to finish opening past 90 degrees
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let frames = 0;
+          const step = () => {
+            frames += 1;
+            if (frames >= 28) return resolve();
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })
+    );
+
+    const interiorTargets = await page.evaluate(() => ({
+      tp: window.__SIM_DEBUG__?.projectTargetToScreen?.('TP') ?? null,
+      drain: window.__SIM_DEBUG__?.projectTargetToScreen?.('drain_handle') ?? null,
+      union: window.__SIM_DEBUG__?.projectTargetToScreen?.('gas_valve_union') ?? null,
+      tstat: window.__SIM_DEBUG__?.projectTargetToScreen?.('tstat_dial') ?? null
+    }));
+    expect(interiorTargets.tp?.visible).toBe(true);
+    expect(interiorTargets.drain?.visible).toBe(true);
+    expect(interiorTargets.union?.visible).toBe(true);
+    expect(interiorTargets.tstat?.visible).toBe(true);
+
+    // Hover over drain handle & TP terminal -> must NEVER report Front Access Door
+    await page.mouse.move(interiorTargets.drain!.x, interiorTargets.drain!.y);
+    await expect(page.locator('.hover-pill')).toBeVisible();
+    await expect(page.locator('.hover-pill')).not.toContainText(/Front Access Door|Close Door/i);
+
+    await page.mouse.move(interiorTargets.tp!.x, interiorTargets.tp!.y);
+    await expect(page.locator('.hover-pill')).toBeVisible();
+    await expect(page.locator('.hover-pill')).not.toContainText(/Front Access Door|Close Door/i);
+
+    // Switching Control Bay -> Bag must immediately clear the hover pill
+    await page.locator('.cam-rail').getByRole('button', { name: 'Bag', exact: true }).click();
+    await expect(page.locator('.hover-pill')).toBeHidden();
+    await waitCameraSettle();
+
+    // Return to Control Bay for #2 & #10
+    await page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true }).click();
+    await waitCameraSettle();
+
+    // -------------------------------------------------------------------------
+    // #10: Clicking installed Operating Thermostat dial when operating_tstat is
+    // staged or wires detached warns "Unplug ... wire(s) first" / removes part
+    // instead of rotating dial to 375°F
+    // -------------------------------------------------------------------------
+    const tstatPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('tstat_dial') ?? null);
+    expect(tstatPt?.visible).toBe(true);
+    const dialBefore = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.operatingDialTempF ?? 0);
+    expect(dialBefore).toBe(350);
+
+    // operating_tstat is staged (from #9) and still has 2 attached wires -> warns instead of turning to 375°F
+    await page.mouse.click(tstatPt!.x, tstatPt!.y);
+    await expect(page.locator('.status-toast')).toContainText(/Unplug 2 wires first/i);
+    const dialAfterWarn = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.operatingDialTempF ?? 0);
+    expect(dialAfterWarn).toBe(350);
+
+    // Detach both thermostat wires and click tstat_dial again -> removes part instead of rotating dial
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_DRAIN2_TSTAT1', end: 'to', hold: false }, 25);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TSTAT2_TH', end: 'from', hold: false }, 25);
+    await page.mouse.click(tstatPt!.x, tstatPt!.y);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.physicalParts?.operating_tstat?.mountedState)
+      )
+      .toBe('removed');
+    const dialAfterPull = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.operatingDialTempF ?? 0);
+    expect(dialAfterPull).toBe(350);
+
+    // -------------------------------------------------------------------------
+    // #2: Pressing [4] while 2: Meter is active immediately switches to 4: Soap
+    // (leak_big_blu), and clicking gas_valve_union triggers soap spray
+    // -------------------------------------------------------------------------
+    await page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true }).click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.activeToolId ?? ''))
+      .toMatch(/^meter_/);
+    await expect(page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true })).toHaveClass(/\bactive\b/);
+
+    await page.keyboard.press('4');
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.workspace?.activeToolId))
+      .toBe('leak_big_blu');
+    await expect(page.locator('.bag-controls').getByRole('button', { name: '4: Soap', exact: true })).toHaveClass(/\bactive\b/);
+    await expect(page.locator('.bag-controls').getByRole('button', { name: '2: Meter', exact: true })).not.toHaveClass(/\bactive\b/);
+
+    // Re-focus Control Bay and click gas_valve_union in 3D -> triggers soap spray!
+    await page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true }).click();
+    await waitCameraSettle();
+    const unionPt = await page.evaluate(() => window.__SIM_DEBUG__?.projectTargetToScreen?.('gas_valve_union') ?? null);
+    expect(unionPt?.visible).toBe(true);
+    await page.mouse.click(unionPt!.x, unionPt!.y);
+    await expect
+      .poll(async () => page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.()?.fryer?.gasLeakSoapChecked))
+      .toBe(true);
+
+    const finalStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(finalStats?.drawCalls ?? 999, 'Pitco stabilization view must stay <= 45 DC').toBeLessThanOrEqual(45);
+    expect(finalStats?.glbFallbackCount ?? 99).toBe(0);
 
     const pcfWarnings = consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w));
     expect(pcfWarnings).toEqual([]);
