@@ -2207,7 +2207,9 @@ export function App() {
   const envSeasonLabel = formatSeasonLabel(snapshot?.environment?.season ?? profile.calendar?.season ?? 'summer');
   const envTimeLabel = formatTimeLabel(snapshot?.environment?.timeOfDay ?? 'midday');
   const envTempF = Math.round(snapshot?.environment?.ambientTempF ?? snapshot?.thermo.ambientTempF ?? 84);
-  const activeCity = getUsCityById(profile.selectedCityId ?? DEFAULT_CAREER_CITY_ID);
+  const activeCity = getUsCityById(
+    snapshot?.environment?.cityId ?? profile.selectedCityId ?? DEFAULT_CAREER_CITY_ID
+  );
   const activeCityCode = `${activeCity.name.slice(0, 3).toUpperCase()}`;
   const activeCityWeatherLabel = snapshot?.environment?.weather
     ? formatWeatherMoodLabel(snapshot.environment.weather)

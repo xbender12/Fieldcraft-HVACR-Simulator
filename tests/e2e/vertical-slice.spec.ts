@@ -278,10 +278,10 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.13.2 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.2');
+    // Assert v0.14.0 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.14.0');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.13.2');
+    expect(appVersion).toBe('0.14.0');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2220,7 +2220,7 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.2');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.14.0');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -5662,6 +5662,102 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
 
     const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
     expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 30 — v0.14.0 Pass 2 3D Outdoor Yard Biomes, Active Weather, Pitco Indoor Exclusion & Milestone Patch Notes', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // 1. Consolidated Patch Notes modal check at 1280x800 & 390x844
+    await page.locator('.menu-version-pill').click();
+    await expect(page.locator('.pn-hero')).toContainText('v0.14.0');
+    const cardCount = await page.locator('.pn-card').count();
+    expect(cardCount).toBeGreaterThanOrEqual(2);
+    await page.getByRole('button', { name: /Show Older Patch Notes/ }).click();
+    const totalCards = (await page.locator('.pn-card').count()) + 1; // +1 hero
+    expect(totalCards).toBeLessThanOrEqual(12);
+    const pnOverflowDesk = await page.evaluate(() => {
+      const el = document.querySelector('.pn-body') as HTMLElement | null;
+      return el ? el.scrollWidth > el.clientWidth + 2 : false;
+    });
+    expect(pnOverflowDesk).toBe(false);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const pnOverflowMob = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    expect(pnOverflowMob).toBe(false);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 2. Enter Sandbox Carrier AC and cycle Phoenix dust_haze -> Denver Winter snow -> Seattle rain
+    await page.locator('.menu-btn', { hasText: 'Sandbox' }).click();
+    await waitForPlayReady(page);
+
+    const setEnvAndWait = async (cityId: string, season: string, weather: string) => {
+      await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+      await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+      await page.getByTestId('sandbox-city-select').selectOption(cityId);
+      await page.locator('.sandbox-env-controls .env-pill-btn', { hasText: new RegExp(`^${season}$`, 'i') }).click();
+      await page.locator('.sandbox-env-controls .env-pill-btn', { hasText: new RegExp(`^${weather}$`, 'i') }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.tablet-shell')).toBeHidden();
+    };
+
+    // Phoenix + Summer + Dust Haze
+    await setEnvAndWait('phoenix_az', 'Summer', 'Dust Haze');
+    await page.waitForFunction(() => {
+      const env = (window.__SIM_DEBUG__ as unknown as { getEnvironmentState?: () => { weatherParticles?: { activeMode: string }; atmosphere?: { useExpFog: boolean; biomeLabel: string } } })?.getEnvironmentState?.();
+      return env?.weatherParticles?.activeMode === 'dust_haze' && env?.atmosphere?.useExpFog === true;
+    }, { timeout: 10_000 });
+    const phxStats = await page.evaluate(() => ({
+      stats: window.__SIM_DEBUG__?.getStats?.(),
+      snap: window.__SIM_DEBUG__?.getSnapshot?.()
+    }));
+    expect(phxStats.snap?.thermo.elevationFt).toBe(1080);
+    expect(phxStats.stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // Denver + Winter + Snow
+    await setEnvAndWait('denver_co', 'Winter', 'Snow');
+    await page.waitForFunction(() => {
+      const env = (window.__SIM_DEBUG__ as unknown as { getEnvironmentState?: () => { weatherParticles?: { activeMode: string } } })?.getEnvironmentState?.();
+      return env?.weatherParticles?.activeMode === 'snow';
+    }, { timeout: 10_000 });
+    const denStats = await page.evaluate(() => ({
+      stats: window.__SIM_DEBUG__?.getStats?.(),
+      snap: window.__SIM_DEBUG__?.getSnapshot?.()
+    }));
+    expect(denStats.snap?.thermo.elevationFt).toBe(5280);
+    expect(denStats.stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // Seattle + Spring + Rain
+    await setEnvAndWait('seattle_wa', 'Spring', 'Rain');
+    await page.waitForFunction(() => {
+      const env = (window.__SIM_DEBUG__ as unknown as { getEnvironmentState?: () => { weatherParticles?: { activeMode: string } } })?.getEnvironmentState?.();
+      return env?.weatherParticles?.activeMode === 'rain';
+    }, { timeout: 10_000 });
+    const seaStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(seaStats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // 3. Switch to Pitco SG14 indoor kitchen -> confirm ZERO outdoor weather particles indoors
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('FRY-01', 'career'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'FRY-01', { timeout: 15_000 });
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    const pitcoEnv = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { getEnvironmentState?: () => { weatherParticles?: { activeMode: string; activeParticleCount: number; visible: boolean } } })?.getEnvironmentState?.()
+    );
+    expect(pitcoEnv?.weatherParticles?.activeMode).toBe('none');
+    expect(pitcoEnv?.weatherParticles?.activeParticleCount).toBe(0);
+    expect(pitcoEnv?.weatherParticles?.visible).toBe(false);
+
     expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

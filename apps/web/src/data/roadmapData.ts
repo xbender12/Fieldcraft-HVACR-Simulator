@@ -68,7 +68,7 @@ export const ROADMAP_CATEGORIES: readonly RoadmapCategory[] = [
       { name: 'Modular Residential Yard Kit', detail: '5 GLBs across 4 presets (Open Patio, Side Alley, Corner Alcove, Breezeway) with flush Box3 fences.', status: 'live' },
       { name: 'Modular Commercial Kitchen Kit', detail: '5 GLBs across 3 presets (Wide Cookline, Tight Diner Corner, Prep Alcove) batched to 2 static DC.', status: 'live' },
       { name: 'Calendar Seasons & Atmosphere', detail: 'Spring/Summer/Fall/Winter foliage & temps, Morning/Midday/Golden Hour/Dusk lighting & sconces.', status: 'live' },
-      { name: 'Dynamic Regional State Climates', detail: 'Selectable U.S. state climate tables beyond the 4 built-in regional baseline profiles.', status: 'in_progress' },
+      { name: 'U.S. Climate Districts, 3D Biomes & Weather', detail: '6 IECC districts, 18 NOAA/BLS cities, zoomable U.S. map, relocation, 3D yard biomes & active rain/snow/dust.', status: 'live' },
       { name: 'Dedicated Shop Electrical Bench', detail: 'Stage 0 interactive trainer board for meter modes, voltage drops & ladder practice.', status: 'planned' }
     ]
   },

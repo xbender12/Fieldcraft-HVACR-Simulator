@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import type { Season, TimeOfDay, WeatherMood, YardLayoutPreset } from '@hvac/schema';
+import type { Season, TimeOfDay, UsDistrictId, WeatherMood, YardLayoutPreset } from '@hvac/schema';
 import { mergeVertexColoredParts, type VertexColoredPart } from '../meshBatcher.js';
 import type { MicroMapSet, ResolvedGraphicsConfig } from '../graphicsPresets.js';
 import type { LoadedGlbAsset } from '../gltfLoader.js';
 import { YARD_ANCHORS, type ModelRegistry } from '../modelRegistry.js';
 import { disposeObjectSubtree } from '../disposal.js';
-import { SEASON_VISUAL_PALETTES } from './atmosphereController.js';
+import { SEASON_VISUAL_PALETTES, type YardBiomePalette } from './atmosphereController.js';
 import type { Aabb3, ClearanceViolation } from './kitchenLayout.js';
 
 export type YardModelKey =
@@ -553,6 +553,8 @@ export class YardLayout {
   private porchSconceLamp: THREE.Mesh | null = null;
   private porchSconceMat: THREE.MeshStandardMaterial;
   private lawnMat: THREE.MeshStandardMaterial;
+  private snowPatchMesh: THREE.Mesh | null = null;
+  private activeBiomePalette: YardBiomePalette | null = null;
 
   private glbTemplates = new Map<YardModelKey, LoadedGlbAsset>();
   private glbDynamicMeshes: THREE.Mesh[] = [];
@@ -560,6 +562,9 @@ export class YardLayout {
   private glbDynamicMats: THREE.Material[] = [];
   private staticMat: THREE.MeshStandardMaterial | null = null;
   private foliageMat: THREE.MeshStandardMaterial | null = null;
+  private foliageGeo: THREE.BufferGeometry | null = null;
+  private foliageBaseColors: Float32Array | null = null;
+  private lawnVertexCount = 0;
 
   private persistentGeos: THREE.BufferGeometry[] = [];
   private persistentMats: THREE.Material[] = [];
@@ -606,6 +611,7 @@ export class YardLayout {
     this.persistentGeos.push(lawnGeo);
     this.persistentMats.push(this.lawnMat);
 
+    this.buildSnowPatches();
     this.buildProceduralFallback();
 
     // Focused warm porch sconce light + warm dusk electrical bay readability fill
@@ -620,6 +626,51 @@ export class YardLayout {
     this.root.add(this.proceduralGroup);
     this.root.add(this.glbGroup);
     this.applySeasonTint('summer');
+  }
+
+  private buildSnowPatches(): void {
+    // 1 pooled draw call (visible ONLY in Winter / snow / cold_snap in cold districts; 0 DC otherwise!)
+    const driftSpecs: Array<[number, number, number, number, number]> = [
+      // [x, z, rx, rz, rotY] — strictly outside Carrier pad, bag mat & driveway
+      [1.85, 1.35, 1.35, 0.85, 0.25],
+      [2.65, 2.85, 1.65, 1.05, -0.35],
+      [-1.35, 2.95, 1.45, 0.92, 0.42],
+      [0.45, 3.35, 1.85, 0.95, -0.15],
+      [1.95, -0.05, 0.88, 0.42, 0.08],
+      [-1.65, 0.35, 0.65, 0.46, -0.22]
+    ];
+    const parts: VertexColoredPart[] = [];
+    const tmpGeos: THREE.BufferGeometry[] = [];
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const p = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    for (const [x, z, rx, rz, rotY] of driftSpecs) {
+      const g = new THREE.CylinderGeometry(0.82, 1.0, 0.036, 10, 1);
+      tmpGeos.push(g);
+      p.set(x, LAWN_Y + 0.008, z);
+      q.setFromAxisAngle(yAxis, rotY);
+      sc.set(rx, 1, rz);
+      m.compose(p, q, sc);
+      parts.push({ geo: g, color: 0xeef5fc, matrix: m.clone() });
+    }
+    const mergedGeo = mergeVertexColoredParts(parts);
+    tmpGeos.forEach((g) => g.dispose());
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.01,
+      envMapIntensity: 0.35
+    });
+    const mesh = new THREE.Mesh(mergedGeo, mat);
+    mesh.name = 'YardSnowPatches';
+    mesh.receiveShadow = true;
+    mesh.visible = false;
+    this.snowPatchMesh = mesh;
+    this.root.add(mesh);
+    this.persistentGeos.push(mergedGeo);
+    this.persistentMats.push(mat);
   }
 
   private buildProceduralFallback(): void {
@@ -674,6 +725,9 @@ export class YardLayout {
     this.glbDynamicMats = [];
     this.staticMat = null;
     this.foliageMat = null;
+    this.foliageGeo = null;
+    this.foliageBaseColors = null;
+    this.lawnVertexCount = 0;
   }
 
   private rebuildForPreset(preset: YardLayoutPreset): void {
@@ -690,11 +744,17 @@ export class YardLayout {
     const staticParts: VertexColoredPart[] = [];
     const foliageParts: VertexColoredPart[] = [];
 
-    // Fold the wide suburban lawn skirt directly into YardFoliage_Matte (`-1 DC` vs separate mesh!)
+    // Fold the wide biome ground plane directly into YardFoliage_Matte (`-1 DC` vs separate mesh!)
+    // Record its exact vertex range `[0..lawnVertexCount)` + base shrub/stone vertex colors so
+    // `applyBiomePalette()` tints the ground independently of shrubs & river stones at 0 extra DC!
     const lawnMatrix = new THREE.Matrix4().makeTranslation(0, LAWN_Y, 1.5);
+    const lawnVertCount = this.fallbackLawnMesh.geometry.index
+      ? this.fallbackLawnMesh.geometry.index.count
+      : this.fallbackLawnMesh.geometry.getAttribute('position').count;
+    this.lawnVertexCount = lawnVertCount;
     foliageParts.push({
       geo: this.fallbackLawnMesh.geometry,
-      color: 0x5a823c,
+      color: this.activeBiomePalette?.groundColorHex ?? 0x5a823c,
       matrix: lawnMatrix
     });
 
@@ -928,6 +988,11 @@ export class YardLayout {
       foliageMesh.receiveShadow = true;
       this.glbGroup.add(foliageMesh);
       this.foliageMat = foliageMat;
+      this.foliageGeo = foliageGeo;
+      const baseColAttr = foliageGeo.getAttribute('color') as THREE.BufferAttribute | undefined;
+      this.foliageBaseColors = baseColAttr
+        ? new Float32Array(baseColAttr.array as Float32Array)
+        : null;
       this.glbDynamicMeshes.push(foliageMesh);
       this.glbDynamicGeos.push(foliageGeo);
       this.glbDynamicMats.push(foliageMat);
@@ -936,7 +1001,50 @@ export class YardLayout {
 
     tempGeosToDispose.forEach((g) => g.dispose());
     this.proceduralGroup.visible = false;
-    this.applySeasonTint(this.activeSeason);
+    if (this.activeBiomePalette) {
+      this.applyBiomePalette(this.activeBiomePalette);
+    } else {
+      this.applySeasonTint(this.activeSeason);
+    }
+  }
+
+  public applyBiomePalette(palette: YardBiomePalette): void {
+    this.activeBiomePalette = palette;
+    this.lawnMat.color.setHex(palette.groundColorHex);
+    this.lawnMat.roughness = palette.groundRoughness;
+    if (
+      this.foliageMat &&
+      this.foliageGeo &&
+      this.foliageBaseColors &&
+      this.lawnVertexCount > 0
+    ) {
+      this.foliageMat.color.setHex(0xffffff);
+      this.foliageMat.roughness = Math.max(0.55, Math.min(0.95, palette.groundRoughness));
+      const colAttr = this.foliageGeo.getAttribute('color') as THREE.BufferAttribute | undefined;
+      if (colAttr) {
+        const gCol = new THREE.Color(palette.groundColorHex);
+        const fTint = new THREE.Color(palette.foliageTintHex);
+        const endLawn = Math.min(colAttr.count, this.lawnVertexCount);
+        for (let i = 0; i < endLawn; i++) {
+          colAttr.setXYZ(i, gCol.r, gCol.g, gCol.b);
+        }
+        const base = this.foliageBaseColors;
+        for (let i = endLawn; i < colAttr.count; i++) {
+          const o = i * 3;
+          colAttr.setXYZ(i, base[o] * fTint.r, base[o + 1] * fTint.g, base[o + 2] * fTint.b);
+        }
+        colAttr.needsUpdate = true;
+      }
+    } else if (this.foliageMat) {
+      this.foliageMat.color.setHex(palette.foliageTintHex);
+    }
+    if (this.staticMat) {
+      this.staticMat.color.setHex(palette.staticTintHex);
+      this.staticMat.roughness = palette.staticRoughness;
+    }
+    if (this.snowPatchMesh) {
+      this.snowPatchMesh.visible = palette.showSnowPatches;
+    }
   }
 
   public applySeasonTint(season: Season): void {
@@ -976,13 +1084,16 @@ export class YardLayout {
     season: Season;
     timeOfDay: TimeOfDay;
     weather: WeatherMood;
+    districtId?: UsDistrictId;
+    biomePalette: YardBiomePalette;
     sconceOn: boolean;
     sconceLightIntensity: number;
     sconceEmissiveIntensity: number;
     workFillIntensity: number;
   }): void {
+    this.activeSeason = opts.season;
     this.activeTimeOfDay = opts.timeOfDay;
-    this.applySeasonTint(opts.season);
+    this.applyBiomePalette(opts.biomePalette);
     this.applyEnvReflectionScale();
     this.sconceOn = opts.sconceOn;
     this.sconceLightBase = opts.sconceLightIntensity;

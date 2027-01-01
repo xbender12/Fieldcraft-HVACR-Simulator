@@ -34,9 +34,11 @@ import {
   generateDailyChallengeTicket,
   generateSeededPitcoTicket,
   generateSeededTicket,
+  getCitiesInDistrict,
   getRankProgress,
   getUsCityById,
-  isFollowUpReady
+  isFollowUpReady,
+  US_CLIMATE_DISTRICTS
 } from '@hvac/sim-career';
 import { ToolShopPanel } from './ToolShopPanel.js';
 import { UsTerritoryMap } from './UsTerritoryMap.js';
@@ -227,7 +229,7 @@ export function ServiceTabletModal({
   };
   const pendingEnvRef = useRef<{ env: ScenarioEnvironmentConfig; key: string; dirtyUntilMs: number } | null>(null);
   const envKeyOf = (ev: ScenarioEnvironmentConfig) =>
-    `${ev.seed}|${ev.seedSource}|${ev.layoutPreset}|${ev.season}|${ev.timeOfDay}|${ev.weather}|${Math.round(ev.ambientTempF)}`;
+    `${ev.seed}|${ev.seedSource}|${ev.layoutPreset}|${ev.season}|${ev.timeOfDay}|${ev.weather}|${ev.cityId ?? ''}|${Math.round(ev.ambientTempF)}`;
   const [optimisticEnv, setOptimisticEnv] = useState<ScenarioEnvironmentConfig | null>(null);
 
   useEffect(() => {
@@ -256,10 +258,21 @@ export function ServiceTabletModal({
       pendingEnvRef.current && performance.now() < pendingEnvRef.current.dirtyUntilMs
         ? pendingEnvRef.current.env
         : baseEnv;
+    const effectiveCity = !isPitco && (patch.cityId ?? prior.cityId)
+      ? getUsCityById(patch.cityId ?? prior.cityId)
+      : null;
+    const seasonPatch =
+      effectiveCity && patch.season && patch.ambientTempF === undefined
+        ? {
+            ambientTempF: effectiveCity.seasons[patch.season].avgF,
+            humidityPct: effectiveCity.seasons[patch.season].humidityPct
+          }
+        : {};
+    const finalPatch: SandboxEnvironmentPatch = { ...patch, ...seasonPatch };
     const nextEnv: ScenarioEnvironmentConfig = {
       ...prior,
       seedSource: 'sandbox_rng',
-      ...patch
+      ...finalPatch
     };
     pendingEnvRef.current = {
       env: nextEnv,
@@ -267,7 +280,20 @@ export function ServiceTabletModal({
       dirtyUntilMs: performance.now() + 650
     };
     setOptimisticEnv(nextEnv);
-    onSend({ type: 'SET_SANDBOX_ENVIRONMENT', patch });
+    onSend({ type: 'SET_SANDBOX_ENVIRONMENT', patch: finalPatch });
+  };
+
+  const applySandboxCity = (cityId: string) => {
+    const city = getUsCityById(cityId);
+    const sc = city.seasons[currentEnv.season];
+    updateSandboxEnv({
+      cityId: city.id,
+      districtId: city.districtId,
+      cityName: `${city.name}, ${city.stateCode}`,
+      elevationFt: city.elevationFt,
+      ambientTempF: sc.avgF,
+      humidityPct: sc.humidityPct
+    });
   };
 
   const renderSandboxEnvBar = (compact = false) => {
@@ -276,6 +302,25 @@ export function ServiceTabletModal({
       return (
         <div class="sandbox-env-strip" role="region" aria-label="Sandbox Environment Quick Bar">
           <span class="sandbox-strip-tag">SANDBOX ENV</span>
+          {!isPitco && (
+            <select
+              class="sandbox-strip-select"
+              data-testid="sandbox-city-select"
+              aria-label="District / City"
+              value={currentEnv.cityId ?? DEFAULT_CAREER_CITY_ID}
+              onChange={(ev) => applySandboxCity((ev.target as HTMLSelectElement).value)}
+            >
+              {US_CLIMATE_DISTRICTS.map((dist) => (
+                <optgroup key={dist.id} label={dist.name}>
+                  {getCitiesInDistrict(dist.id).map((city) => (
+                    <option key={city.id} value={city.id}>
+                      {city.name}, {city.stateCode} ({city.elevationFt.toLocaleString()} ft)
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
           <select
             class="sandbox-strip-select"
             aria-label="Season"
@@ -374,6 +419,29 @@ export function ServiceTabletModal({
             Reroll Seed
           </button>
         </div>
+
+        {!isPitco && (
+          <div class="sandbox-env-row">
+            <label class="sandbox-env-label" htmlFor="sandbox-city-select-full">Region / City</label>
+            <select
+              id="sandbox-city-select-full"
+              data-testid="sandbox-city-select"
+              class="sandbox-layout-select"
+              value={currentEnv.cityId ?? DEFAULT_CAREER_CITY_ID}
+              onChange={(ev) => applySandboxCity((ev.target as HTMLSelectElement).value)}
+            >
+              {US_CLIMATE_DISTRICTS.map((dist) => (
+                <optgroup key={dist.id} label={`${dist.name} (IECC ${dist.ieccZones})`}>
+                  {getCitiesInDistrict(dist.id).map((city) => (
+                    <option key={city.id} value={city.id}>
+                      {city.name}, {city.stateCode} — {city.elevationFt.toLocaleString()} ft • IECC {city.ieccZone}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div class="sandbox-env-row">
           <span class="sandbox-env-label">Season</span>

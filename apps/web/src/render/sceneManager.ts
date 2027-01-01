@@ -31,6 +31,7 @@ import {
   YardLayout
 } from './environments/yardLayout.js';
 import { AtmosphereController } from './environments/atmosphereController.js';
+import { OutdoorWeatherParticles } from './environments/weatherParticles.js';
 import { disposeObjectSubtree } from './disposal.js';
 import { ToolBagActor } from './toolBagActor.js';
 import { MenuEnvironment } from './menuEnvironment.js';
@@ -162,6 +163,7 @@ export class SceneManager {
   private applianceAdapters = new Map<ApplianceKind, RenderApplianceAdapter>();
   private audioTelemetryGetter: (() => number) | null = null;
   private atmosphereCtrl = new AtmosphereController();
+  private weatherParticles: OutdoorWeatherParticles | null = null;
   private hasExplicitEnvironment = false;
   private lastEnvKey = '';
   private activeApplianceKind: ApplianceKind = 'carrier_24sca536';
@@ -230,6 +232,7 @@ export class SceneManager {
   private menuFog = new THREE.Fog(0x070b16, 3.0, 9.5);
   private jobsiteBg = new THREE.Color(0xcde2f3);
   private jobsiteFog = new THREE.Fog(0xcde2f3, 14, 48);
+  private jobsiteFogExp2 = new THREE.FogExp2(0xd6a77a, 0.046);
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -357,6 +360,9 @@ export class SceneManager {
     this.jobsiteGroup.add(this.manifoldActor.root);
     this.jobsiteGroup.add(this.beacon.mesh);
     this.jobsiteGroup.add(this.partOverlay.group);
+    this.weatherParticles = new OutdoorWeatherParticles();
+    this.weatherParticles.setDensityScale(this.graphicsQuality, this.getEffectiveLodScale());
+    this.jobsiteGroup.add(this.weatherParticles.root);
 
     this.raycastTargets = [
       ...this.rig.interactiveMeshes,
@@ -511,12 +517,14 @@ export class SceneManager {
         sunLight: this.sunLight,
         hemiLight: this.hemiLight,
         jobsiteBg: this.jobsiteBg,
-        jobsiteFog: this.jobsiteFog
+        jobsiteFog: this.jobsiteFog,
+        jobsiteFogExp2: this.jobsiteFogExp2
       },
       this.resolvedConfig,
       isPitco ? null : this.yardLayout,
       isPitco ? this.kitchenLayout : null
     );
+    this.weatherParticles?.setWeather(env.weather, this.sceneMode === 'play' && !isPitco);
   }
 
   public applyScenarioEnvironment(env: ScenarioEnvironmentConfig): void {
@@ -534,12 +542,14 @@ export class SceneManager {
         sunLight: this.sunLight,
         hemiLight: this.hemiLight,
         jobsiteBg: this.jobsiteBg,
-        jobsiteFog: this.jobsiteFog
+        jobsiteFog: this.jobsiteFog,
+        jobsiteFogExp2: this.jobsiteFogExp2
       },
       this.resolvedConfig,
       isPitco ? null : this.yardLayout,
       isPitco ? this.kitchenLayout : null
     );
+    this.weatherParticles?.setWeather(env.weather, this.sceneMode === 'play' && !isPitco);
 
     if (layoutChanged) {
       this.rebuildRaycastPool();
@@ -564,6 +574,11 @@ export class SceneManager {
       kitchenPreset,
       yardGlbCount: this.yardLayout?.getGlbLoadedCount() ?? 0,
       kitchenGlbCount: this.kitchenLayout?.getGlbLoadedCount() ?? 0,
+      weatherParticles: this.weatherParticles?.getTelemetry() ?? {
+        activeMode: 'none',
+        activeParticleCount: 0,
+        visible: false
+      },
       carrierClearanceViolations: validateLayoutClearance(YARD_LAYOUT_SPECS[yardPreset].propBoxes),
       kitchenClearanceViolations: validateKitchenLayoutClearance(
         KITCHEN_LAYOUT_SPECS[kitchenPreset].propBoxes
@@ -808,6 +823,7 @@ export class SceneManager {
     this.meterActor?.applyGraphicsTier(config, microMaps);
     this.manifoldActor?.applyGraphicsTier(config, microMaps);
     this.menuEnv.setLodScale(this.getEffectiveLodScale());
+    this.weatherParticles?.setDensityScale(config.preset, this.getEffectiveLodScale());
   }
 
   public getHardwareProfile(): HardwareProfile {
@@ -818,6 +834,10 @@ export class SceneManager {
     this.lodMode = mode;
     this.lodDistanceScale = Math.max(0.5, Math.min(2.0, customScale));
     this.menuEnv.setLodScale(this.getEffectiveLodScale());
+    this.weatherParticles?.setDensityScale(
+      this.resolvedConfig?.preset ?? this.graphicsQuality,
+      this.getEffectiveLodScale()
+    );
   }
 
   private getEffectiveLodScale(): number {
@@ -1927,7 +1947,7 @@ export class SceneManager {
     }
     if (snap.environment && this.rig) {
       const env = snap.environment;
-      const key = `${nextKind}|${env.seed}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}`;
+      const key = `${nextKind}|${env.seed}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}|${env.cityId ?? ''}|${env.districtId ?? ''}`;
       if (key !== this.lastEnvKey) {
         this.lastEnvKey = key;
         this.applyScenarioEnvironment(env);
@@ -2058,6 +2078,10 @@ export class SceneManager {
     const isMenu = mode === 'menu';
     this.menuEnv.root.visible = isMenu;
     this.jobsiteGroup.visible = !isMenu;
+    this.weatherParticles?.setWeather(
+      this.atmosphereCtrl.getEnvironment().weather,
+      !isMenu && this.activeApplianceKind !== 'pitco_sg14'
+    );
     this.scene.background = isMenu ? this.menuBg : this.jobsiteBg;
     this.transitioningCam = false;
     this.fpsCtrl.clearKeys();
@@ -2711,6 +2735,9 @@ export class SceneManager {
           supportsManifold && this.toolDeploy.manifold,
           this.camera.position
         );
+        if (this.sceneMode === 'play' && !isPitco) {
+          this.weatherParticles?.update(dt, this.camera.position, this.activeWorkZone);
+        }
         // Update Macro Beacon OR Direct Micro Part Glow (supports simultaneous batch fastener highlights!)
         let hasProjPos = false;
         let isBatchFasteners = false;
@@ -2936,6 +2963,8 @@ export class SceneManager {
     this.manifoldActor?.dispose();
     this.beacon?.dispose();
     this.partOverlay?.dispose();
+    this.weatherParticles?.dispose();
+    this.weatherParticles = null;
     disposeObjectSubtree(this.scene, { textures: protectedTex });
     this.lightingRig.dispose();
     this.raycastTargets = [];

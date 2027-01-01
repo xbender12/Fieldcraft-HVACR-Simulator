@@ -612,9 +612,19 @@ function applyEnvironmentUpdate(
   const rawTemp = Number.isFinite(incoming.ambientTempF)
     ? incoming.ambientTempF
     : s.environment.ambientTempF;
+  const allowExtremeOutdoor =
+    !isPitco &&
+    Boolean(
+      incoming.cityId ||
+        incoming.weather === 'snow' ||
+        incoming.weather === 'cold_snap' ||
+        incoming.weather === 'heatwave'
+    );
   const clampedAmbient = isPitco
     ? Math.max(74, Math.min(104, Math.round(rawTemp)))
-    : Math.max(50, Math.min(115, Math.round(rawTemp)));
+    : allowExtremeOutdoor
+      ? Math.max(10, Math.min(118, Math.round(rawTemp)))
+      : Math.max(50, Math.min(115, Math.round(rawTemp)));
 
   let layoutPreset = incoming.layoutPreset;
   let unitPlacementSlot = incoming.unitPlacementSlot;
@@ -654,9 +664,27 @@ function applyEnvironmentUpdate(
     unitPlacementSlot,
     season,
     ambientTempF: clampedAmbient,
-    calendarDateLabel
+    calendarDateLabel,
+    ...(isPitco
+      ? {
+          cityId: undefined,
+          districtId: undefined,
+          cityName: undefined,
+          elevationFt: undefined
+        }
+      : {})
   };
   s.thermoState.ambientTempF = clampedAmbient;
+  if (!isPitco && typeof incoming.elevationFt === 'number' && Number.isFinite(incoming.elevationFt)) {
+    const safeElev = Math.max(0, Math.min(6000, Math.round(incoming.elevationFt)));
+    s.thermoState.elevationFt = safeElev;
+    s.ticket = {
+      ...s.ticket,
+      elevationFt: safeElev,
+      cityId: incoming.cityId ?? s.ticket.cityId,
+      districtId: incoming.districtId ?? s.ticket.districtId
+    };
+  }
   if (isPitco) {
     s.fryer!.oilVat.ambientTempF = clampedAmbient;
   }

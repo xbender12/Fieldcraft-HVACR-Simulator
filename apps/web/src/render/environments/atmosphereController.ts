@@ -4,6 +4,7 @@ import type {
   ScenarioEnvironmentConfig,
   Season,
   TimeOfDay,
+  UsDistrictId,
   WeatherMood
 } from '@hvac/schema';
 import type { ResolvedGraphicsConfig } from '../graphicsPresets.js';
@@ -12,6 +13,21 @@ export interface SeasonVisualPalette {
   foliageTintHex: number;
   lawnTintHex: number;
   foliageLabel: string;
+}
+
+export interface YardBiomePalette {
+  biomeId: UsDistrictId;
+  biomeLabel: string;
+  groundColorHex: number;
+  groundRoughness: number;
+  foliageTintHex: number;
+  staticTintHex: number;
+  staticRoughness: number;
+  showSnowPatches: boolean;
+  useExpFog: boolean;
+  expFogDensity: number;
+  skyTintHex: number;
+  skyTintStrength: number;
 }
 
 export const SEASON_VISUAL_PALETTES: Record<Season, SeasonVisualPalette> = {
@@ -36,6 +52,158 @@ export const SEASON_VISUAL_PALETTES: Record<Season, SeasonVisualPalette> = {
     foliageLabel: 'Cool Muted Spruce'
   }
 };
+
+/**
+ * Pure biome palette resolver driven directly by Pass 1's `UsDistrictId`, `Season`, `WeatherMood`,
+ * and `TimeOfDay`. Keeps midday siding, WARNING sticker, and 3D multimeter LCD contrast crisp.
+ */
+export function resolveYardBiomePalette(
+  districtId: UsDistrictId | undefined,
+  season: Season,
+  weather: WeatherMood,
+  timeOfDay: TimeOfDay
+): YardBiomePalette {
+  const id: UsDistrictId = districtId ?? 'southeast_piedmont';
+  const dampMidday = season === 'summer' && timeOfDay === 'midday';
+
+  // Base defaults per U.S. climate district
+  let palette: YardBiomePalette;
+  switch (id) {
+    case 'desert_southwest':
+      palette = {
+        biomeId: id,
+        biomeLabel: 'Desert Xeriscape',
+        groundColorHex: 0xc2a278,
+        groundRoughness: 0.94,
+        foliageTintHex: 0x9ab08e,
+        staticTintHex: dampMidday ? 0xebdcc6 : 0xf4e3cc,
+        staticRoughness: 0.80,
+        showSnowPatches: false,
+        useExpFog: false,
+        expFogDensity: 0.022,
+        skyTintHex: 0xf4d8b4,
+        skyTintStrength: 0.16
+      };
+      break;
+    case 'humid_gulf_south':
+      palette = {
+        biomeId: id,
+        biomeLabel: 'Humid Gulf Lush',
+        groundColorHex: 0x3f7531,
+        groundRoughness: 0.86,
+        foliageTintHex: 0x9ef095,
+        staticTintHex: dampMidday ? 0xdedbd2 : 0xffffff,
+        staticRoughness: 0.70,
+        showSnowPatches: false,
+        useExpFog: false,
+        expFogDensity: 0.020,
+        skyTintHex: 0xdce8dc,
+        skyTintStrength: 0.12
+      };
+      break;
+    case 'pacific_marine':
+      palette = {
+        biomeId: id,
+        biomeLabel: 'Pacific Marine',
+        groundColorHex: 0x2f5a30,
+        groundRoughness: 0.64,
+        foliageTintHex: 0x7cb88c,
+        staticTintHex: 0xd6e0ea,
+        staticRoughness: 0.46,
+        showSnowPatches: false,
+        useExpFog: false,
+        expFogDensity: 0.026,
+        skyTintHex: 0xaabcc9,
+        skyTintStrength: 0.24
+      };
+      break;
+    case 'cold_northeast_midwest':
+    case 'high_altitude_rockies': {
+      const isWinterLike = season === 'winter' || weather === 'snow' || weather === 'cold_snap';
+      palette = {
+        biomeId: id,
+        biomeLabel:
+          id === 'high_altitude_rockies' ? 'Rockies Alpine' : 'Northern Four-Season',
+        groundColorHex: isWinterLike
+          ? 0xaebbc4
+          : season === 'fall'
+            ? 0x7f7545
+            : season === 'spring'
+              ? 0x5c8b43
+              : 0x4f7c38,
+        groundRoughness: isWinterLike ? 0.90 : 0.88,
+        foliageTintHex: isWinterLike
+          ? 0x9cb4be
+          : season === 'fall'
+            ? 0xffa654
+            : season === 'spring'
+              ? 0xbcf098
+              : 0xffffff,
+        staticTintHex: isWinterLike ? 0xedf4fb : dampMidday ? 0xdfdcd4 : 0xffffff,
+        staticRoughness: isWinterLike ? 0.74 : 0.72,
+        showSnowPatches: isWinterLike,
+        useExpFog: false,
+        expFogDensity: 0.020,
+        skyTintHex: isWinterLike ? 0xdbe9f6 : 0xffffff,
+        skyTintStrength: isWinterLike ? 0.20 : 0.0
+      };
+      break;
+    }
+    case 'southeast_piedmont':
+    default:
+      palette = {
+        biomeId: 'southeast_piedmont',
+        biomeLabel: 'Southeast Piedmont',
+        groundColorHex:
+          season === 'winter'
+            ? 0x5b6c4c
+            : season === 'fall'
+              ? 0x7c7442
+              : season === 'spring'
+                ? 0x5f9142
+                : 0x4c7e35,
+        groundRoughness: 0.90,
+        foliageTintHex: SEASON_VISUAL_PALETTES[season].foliageTintHex,
+        staticTintHex: dampMidday ? 0xe0ddd5 : 0xffffff,
+        staticRoughness: 0.72,
+        showSnowPatches: false,
+        useExpFog: false,
+        expFogDensity: 0.020,
+        skyTintHex: 0xffffff,
+        skyTintStrength: 0.0
+      };
+      break;
+  }
+
+  // Active weather overlays across any outdoor yard biome
+  if (weather === 'rain') {
+    palette.groundRoughness = Math.min(palette.groundRoughness, 0.44);
+    palette.staticRoughness = Math.min(palette.staticRoughness, 0.36);
+    const groundCol = new THREE.Color(palette.groundColorHex).multiplyScalar(0.76);
+    palette.groundColorHex = groundCol.getHex();
+    const staticCol = new THREE.Color(palette.staticTintHex).multiplyScalar(0.88);
+    palette.staticTintHex = staticCol.getHex();
+  } else if (weather === 'snow') {
+    palette.showSnowPatches = true;
+    palette.groundColorHex = 0xc9d6e0;
+    palette.groundRoughness = 0.92;
+    palette.foliageTintHex = 0xb8ccd9;
+    palette.staticTintHex = 0xeaf2fa;
+  } else if (weather === 'dust_haze') {
+    palette.useExpFog = true;
+    palette.expFogDensity = 0.046;
+    palette.skyTintHex = 0xd6a77a;
+    palette.skyTintStrength = 0.46;
+  } else if (weather === 'heatwave') {
+    palette.skyTintHex = 0xffe0ad;
+    palette.skyTintStrength = Math.max(palette.skyTintStrength, 0.18);
+  } else if (weather === 'cold_snap') {
+    palette.skyTintHex = 0xd2ebff;
+    palette.skyTintStrength = Math.max(palette.skyTintStrength, 0.24);
+  }
+
+  return palette;
+}
 
 interface TimeOfDayLightSpec {
   skyHex: number;
@@ -121,6 +289,8 @@ export interface OutdoorAtmosphereHooks {
     season: Season;
     timeOfDay: TimeOfDay;
     weather: WeatherMood;
+    districtId?: UsDistrictId;
+    biomePalette: YardBiomePalette;
     sconceOn: boolean;
     sconceLightIntensity: number;
     sconceEmissiveIntensity: number;
@@ -145,12 +315,16 @@ export interface AtmosphereSceneRefs {
   hemiLight: THREE.HemisphereLight;
   jobsiteBg: THREE.Color;
   jobsiteFog: THREE.Fog;
+  jobsiteFogExp2?: THREE.FogExp2;
 }
 
 export interface AppliedAtmosphereSummary {
   season: Season;
   timeOfDay: TimeOfDay;
   weather: WeatherMood;
+  districtId?: UsDistrictId;
+  biomeLabel: string;
+  useExpFog: boolean;
   skyHex: string;
   sconceOn: boolean;
   sunIntensity: number;
@@ -179,6 +353,8 @@ export class AtmosphereController {
     season: 'summer',
     timeOfDay: 'midday',
     weather: 'clear',
+    biomeLabel: 'Southeast Piedmont',
+    useExpFog: false,
     skyHex: '#cde2f3',
     sconceOn: false,
     sunIntensity: 1.56,
@@ -261,6 +437,8 @@ export class AtmosphereController {
         season,
         timeOfDay,
         weather,
+        biomeLabel: 'Commercial Kitchen',
+        useExpFog: false,
         skyHex: `#${refs.jobsiteBg.getHexString()}`,
         sconceOn: false,
         sunIntensity: Number(refs.sunLight.intensity.toFixed(2)),
@@ -269,10 +447,17 @@ export class AtmosphereController {
       return this.getSummary();
     }
 
-    // Outdoor Carrier 24SCA536 Residential Yard
+    // Outdoor Carrier 24SCA536 Residential Yard (Biome + Season + Weather)
+    const biomePalette = resolveYardBiomePalette(env.districtId, season, weather, timeOfDay);
     const tod = TIME_OF_DAY_OUTDOOR_SPECS[timeOfDay] ?? TIME_OF_DAY_OUTDOOR_SPECS.midday;
     this.tmpSky.setHex(tod.skyHex);
     this.tmpFog.setHex(tod.fogHex);
+
+    if (biomePalette.skyTintStrength > 0 && timeOfDay !== 'dusk_night') {
+      this.tmpTint.setHex(biomePalette.skyTintHex);
+      this.tmpSky.lerp(this.tmpTint, biomePalette.skyTintStrength);
+      this.tmpFog.lerp(this.tmpTint, biomePalette.skyTintStrength);
+    }
 
     let sunScale = 1.0;
     let hemiScale = 1.0;
@@ -360,6 +545,10 @@ export class AtmosphereController {
     refs.jobsiteFog.color.copy(this.tmpFog);
     refs.jobsiteFog.near = fogNear;
     refs.jobsiteFog.far = fogFar;
+    if (refs.jobsiteFogExp2) {
+      refs.jobsiteFogExp2.color.copy(this.tmpFog);
+      refs.jobsiteFogExp2.density = biomePalette.expFogDensity;
+    }
 
     refs.sunLight.position.set(
       tod.sunPos[0],
@@ -375,7 +564,11 @@ export class AtmosphereController {
 
     if (sceneMode === 'play') {
       refs.scene.background = refs.jobsiteBg;
-      refs.scene.fog = gfx?.useFog ? refs.jobsiteFog : null;
+      refs.scene.fog = gfx?.useFog
+        ? biomePalette.useExpFog && refs.jobsiteFogExp2
+          ? refs.jobsiteFogExp2
+          : refs.jobsiteFog
+        : null;
       // Scale PMREM RoomEnvironment IBL cleanly by time of day so dusk_night shows true twilight
       // contrast with warm porch sconce & bay work-fill instead of bright daytime white IBL glare.
       refs.scene.environmentIntensity =
@@ -389,6 +582,8 @@ export class AtmosphereController {
       season,
       timeOfDay,
       weather,
+      districtId: env.districtId,
+      biomePalette,
       sconceOn: tod.sconceOn,
       sconceLightIntensity: tod.sconceLightIntensity,
       sconceEmissiveIntensity: tod.sconceEmissiveIntensity,
@@ -399,6 +594,9 @@ export class AtmosphereController {
       season,
       timeOfDay,
       weather,
+      districtId: env.districtId,
+      biomeLabel: biomePalette.biomeLabel,
+      useExpFog: Boolean(gfx?.useFog && biomePalette.useExpFog && refs.jobsiteFogExp2),
       skyHex: `#${refs.jobsiteBg.getHexString()}`,
       sconceOn: tod.sconceOn,
       sunIntensity: Number(sunIntensity.toFixed(2)),

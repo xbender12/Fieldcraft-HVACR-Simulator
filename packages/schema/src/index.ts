@@ -1157,6 +1157,11 @@ export type SandboxEnvironmentPatch = Partial<
     | 'ambientTempF'
     | 'calendarDateLabel'
     | 'unitPlacementSlot'
+    | 'cityId'
+    | 'districtId'
+    | 'cityName'
+    | 'elevationFt'
+    | 'humidityPct'
   >
 >;
 

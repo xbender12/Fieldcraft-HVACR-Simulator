@@ -2,6 +2,34 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.14.0] - 2027-01-01
+
+### Added
+- **U.S. Climate Districts, 18-City NOAA/BLS Dataset & Territory Map (Pass 1 — `packages/schema`, `packages/sim-career`, `UsTerritoryMap.tsx`, `MainMenu.tsx`, `ServiceTabletModal.tsx`, `App.tsx`)**:
+  - Added 6 color-coded IECC/ASHRAE 169 climate districts (`desert_southwest`, `humid_gulf_south`, `southeast_piedmont`, `cold_northeast_midwest`, `high_altitude_rockies`, `pacific_marine`) with 3 real-world cities each (18 total), NOAA 1991–2020 seasonal temps/RH, real elevations (`3–5,310 ft`), BLS SOC 49-9021 wage multipliers (`0.95×–1.30×`), physical-only 1–5 difficulty ratings, and regional Carrier AC fault weights.
+  - Added zoomable color-coded U.S. SVG District Map with dynamic pill widths, smooth CSS zoom transitions, and anchored Lower City Stats Drawer (accessible from Main Menu for New Career & `Tablet → Territory` for relocation).
+  - Added rank-gated relocation (`Apprentice` locked, `Journeyman` same-district or Easy/Moderate nationwide, `Lead Tech`/`Master Tech` nationwide), deterministic daily weather rolls (`rain`, `cold_snap`, `snow`, `dust_haze`, `heatwave`), `+15%–25%` Weather Surge Pay bonuses, and live Carrier AC elevation/temp/humidity feeding into `@hvac/sim-thermo` and PT Chart. Legacy saves safely migrate to `atlanta_ga`.
+- **Code-Driven 3D Outdoor Yard Biomes & Lightweight Active Weather (Pass 2 — `atmosphereController.ts`, `yardLayout.ts`, `weatherParticles.ts`, `sceneManager.ts`)**:
+  - Added `resolveYardBiomePalette()` mapping Pass 1's `UsDistrictId` + `Season` + `WeatherMood` + `TimeOfDay` onto outdoor yard ground, foliage, house siding, roughness, snowdrifts, and atmospheric fog: Desert Southwest warm tan xeriscape/sage/stucco, Humid Gulf & Southeast deep lush grass, Cold NE/Rockies four-season + winter snowpack (`YardSnowPatches`, `0` DC inactive / `+1` DC winter), and Pacific Marine damp dark-green lawn + lower wet-sheen roughness.
+  - Added pooled `OutdoorWeatherParticles` (`<= 1` active draw call, `0` DC idle/indoors) for falling rain streaks (`LineSegments`), soft drifting snow (`Points`), and windblown desert dust motes (`Points` + `FogExp2` haze), scaled by Graphics/LOD presets, clipped away from the Carrier AC electrical bay & close-up cameras, and completely disabled indoors inside the Pitco SG14 kitchen.
+  - Extended `SandboxEnvironmentPatch` & always-visible **Sandbox Environment Bar** with grouped **District / City** selection (`18` cities), auto-updating ambient temp, elevation, biome, particles, and PT Chart live.
+- **Milestone Patch Notes Consolidation & Versioning Convention (`patchNotes.ts`, `roadmapData.ts`, `ROADMAP_AND_STATUS.md`)**:
+  - Bumped `APP_VERSION` to `0.14.0` and consolidated 38 micro-patch cards into **11 crisp milestone cards** (`v0.14.0`, `v0.13`, `v0.12`, `v0.11`, `v0.10`, `v0.9`, `v0.8`, `v0.7`, `v0.6`, `v0.5`, `v0.1–v0.4`).
+  - Documented the clean milestone versioning convention in `docs/ROADMAP_AND_STATUS.md` and flipped U.S. Climate Districts / Biomes / Weather to **Live** in `roadmapData.ts`.
+
+### Fixed
+- Kept `fallbackLawnMesh` independent from `YardFoliage_Matte` so biome ground colors (desert gravel, snowpack, wet marine lawn) tint independently from shrubs while preserving `<= 45` DC.
+- Included `env.cityId` & `env.districtId` in `SceneManager.lastEnvKey` so switching Sandbox cities immediately updates the 3D yard biome and lighting.
+- Fixed SVG kebab-case text-anchoring on `UsTerritoryMap` labels and removed stray `0` rendered on non-surge Dispatch cards.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **13/13** Vitest files passing (`0` failed, `0` skipped).
+- `npm run build`: clean Vite production bundle.
+- `npm run validate:assets`: **33/33** Meshopt GLBs PASS.
+- `npm run test:e2e`: **30/30** Playwright E2E tests PASS (incl. `Test 29` territory map/relocation and `Test 30` biomes/active weather/Pitco indoor exclusion/consolidated Patch Notes), `<= 45` DC across every biome & weather state, `0` console/deprecation/page/network errors.
+- Live Chromium visual audit (`1280×800` & `390×844`): verified Desert Southwest dust haze, Rockies winter snow, Pacific Marine rain, Pitco SG14 indoor zero-particle isolation, and consolidated Patch Notes with zero overflow.
+
 ## [0.13.2] - 2026-12-31
 
 ### Fixed

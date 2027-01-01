@@ -1,6 +1,13 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.13.2`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.14.0`) from what is **planned next**.
+
+> **Milestone Versioning Convention:** Group multi-pass feature work under a single milestone version (e.g., `v0.14.0` covers both Pass 1 Territory Map/Economy and Pass 2 3D Biomes/Active Weather) instead of issuing micro-patch numbers per pass. Player-facing Patch Notes roll older micro-patches into crisp milestone cards while `docs/CHANGELOG.md` and git tags retain full history.
+
+## Implemented & Verified (`v0.14.0` — U.S. Climate Districts, 3D Outdoor Yard Biomes & Active Weather)
+
+- [x] **U.S. Climate Districts, 18-City Dataset & Territory Relocation (`v0.14.0` Pass 1)**: 6 color-coded IECC districts × 3 NOAA/BLS-verified cities (`0.95×–1.30×` pay multiplier, `3–5,310 ft` elevation, physical-only 1–5 difficulty), zoomable U.S. SVG District Map + anchored Lower City Stats Drawer (Main Menu New Career + `Tablet → Territory`), rank-gated relocation (`Apprentice` / `Journeyman` / `Lead Tech`), deterministic daily weather rolls, `+15%–25%` Weather Surge Pay bonuses, and live Carrier AC elevation/temp/humidity feeding into `@hvac/sim-thermo` & PT Chart.
+- [x] **3D Outdoor Yard Biomes, Lightweight Active Weather & Sandbox Wiring (`v0.14.0` Pass 2)**: Code-driven `resolveYardBiomePalette()` adapting ground, roughness, foliage, siding, snowdrifts (`YardSnowPatches`), and fog (`FogExp2` dust haze) per District + Season + Weather; pooled `OutdoorWeatherParticles` (`<= 1` active DC, `0` DC idle/indoors) for falling rain, drifting snow, and desert dust motes (LOD-scaled, bay-clipped, strictly disabled inside Pitco SG14 kitchen); always-visible Sandbox Region/City + Season + Weather + Time controls; and consolidated 11-card milestone Patch Notes.
 
 ## Implemented & Verified (`v0.13.2` — Career Loop & 3D Tool Shop Playtest Bugfixes)
 
