@@ -2,6 +2,19 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.13.2] - 2026-12-31
+
+### Fixed
+- **Immediate Manometer / Thermal / Tool-Sync UI Flush (`App.tsx`)**: Added `forceUiFlushRef.current = true` (plus `'dial_click'` SFX on `TEST_GAS_MANIFOLD_WC`) for `TEST_GAS_MANIFOLD_WC`, `MARK_THERMAL_INSPECTED`, and `SYNC_TOOLS` so clicking `3: Manometer` updates the `4.00" W.C.` HUD chip and toast immediately instead of waiting behind the `190 ms` passive UI throttle.
+- **Backlit `SC680` / Upgraded 3D Meter LCD Anti-Blowout (`meterActor.ts`)**: Tuned backlit meter LCD color to `#8ecce8` with `#030a12` deep-ink text, `emissiveIntensity: 0.28`, `roughness: 0.95`, and `envMapIntensity: 0.04` so digits remain razor-sharp under bright commercial kitchen lighting and ACES Filmic tone mapping.
+- **3D Tool Shop Turntable Framing Headroom (`toolShopStage.ts`)**: Adjusted default & `resetView()` camera distance (`1.02 → 1.18`) and `lookTarget.y` (`0.26 → 0.28`) so taller tools (Legendary FLIR thermal camera) sit with crisp top/bottom headroom on desktop & mobile.
+- **Job Paystub Zero DOM Overflow (`styles.css`, `vertical-slice.spec.ts`)**: Added `overflow: hidden;` to `.rewards-hero-wide` and `.rewards-lines-wide` so floating payout badge `scale()` animations never push `.rewards-stage-body.scrollWidth` past `clientWidth` (`rwDelta: 0` across Return Visit & `OB-01` Paystubs). Added regression assertion in `Test 28`.
+
+### Verified
+- Strict human-style Chromium playtest (`playtest.mjs`, NO `?debug=1`, ZERO `window.__SIM_DEBUG__`, real mouse/wheel/keyboard): **32/32 PASS**, `0` bugs, `0` console errors/warnings, `0` page errors, `0` failed requests, **all 9 desktop/mobile overflow checks `false` (`rwDelta: 0`)**, `DC: 10–38`.
+- Visually inspected updated screenshots (`04_return_visit_dx_1280.png`, `06_ob01_paystub_1280.png`, `07_ob01_paystub_390.png`, `10_shop_legendary_1280.png`, `11b_shop_after_6x_stress_1280.png`, `12_carrier_sandbox_perks_1280.png`, `13_pitco_sandbox_manometer_1280.png`).
+- All 5 automated release gates run cleanly after final edits (`typecheck`, `test`, `build`, `validate:assets`, full 28-test `test:e2e`).
+
 ## [0.13.1] - 2026-12-31
 
 ### Added

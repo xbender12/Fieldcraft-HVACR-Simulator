@@ -384,22 +384,24 @@ export class MeterActor {
       meterId === 'meter_pro_inrush_clamp' || meterId === 'meter_fieldpiece_sc680';
 
     if (this.faceMat) {
-      this.faceMat.emissive.setHex(isBacklit ? 0xe0f7ff : 0xdce8d5);
-      this.faceMat.emissiveIntensity = isBacklit ? 0.72 : 0.36;
+      this.faceMat.emissive.setHex(isBacklit ? 0x8ecce8 : 0xdce8d5);
+      this.faceMat.emissiveIntensity = isBacklit ? 0.28 : 0.36;
+      this.faceMat.roughness = isBacklit ? 0.95 : 0.88;
+      this.faceMat.envMapIntensity = isBacklit ? 0.04 : 0.08;
     }
 
     // Paint directly into faceplate LCD bay (x=36, y=76, w=440, h=222)
     ctx.save();
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(28, 68, 456, 238);
-    ctx.fillStyle = alert ? '#f29b9b' : isBacklit ? '#dff4ff' : '#8fa382';
+    ctx.fillStyle = alert ? '#f29b9b' : isBacklit ? '#8ecce8' : '#8fa382';
     ctx.fillRect(36, 76, 440, 222);
-    ctx.strokeStyle = isBacklit ? '#0c4a6e' : '#1c2618';
+    ctx.strokeStyle = isBacklit ? '#082f49' : '#1c2618';
     ctx.lineWidth = 6;
     ctx.strokeRect(39, 79, 434, 216);
 
     // Top status strip
-    ctx.fillStyle = isBacklit ? '#091522' : '#111820';
+    ctx.fillStyle = isBacklit ? '#030a12' : '#111820';
     ctx.font = 'bold 22px monospace';
     ctx.textAlign = 'left';
     const shortModel = meterId.includes('sc680')
@@ -430,13 +432,13 @@ export class MeterActor {
 
     // Main digital readout
     ctx.textAlign = 'right';
-    ctx.fillStyle = isBacklit ? '#091522' : '#111820';
+    ctx.fillStyle = isBacklit ? '#030a12' : '#111820';
     ctx.font = 'bold 78px monospace';
     ctx.fillText(m.displayText.slice(0, 10), 454, 208);
 
     // Bottom probe / clamp line
     ctx.textAlign = 'left';
-    ctx.fillStyle = isBacklit ? '#091522' : '#111820';
+    ctx.fillStyle = isBacklit ? '#030a12' : '#111820';
     ctx.font = 'bold 22px monospace';
     if (m.mode === 'AMPS_CLAMP') {
       ctx.fillText(`CLAMP: ${m.clampedWireId ?? 'NONE'}`, 54, 272);

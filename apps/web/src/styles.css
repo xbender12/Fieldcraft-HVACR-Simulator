@@ -2262,11 +2262,13 @@ button.danger {
 
 .rewards-hero-wide {
   padding: 24px 26px 20px;
+  overflow: hidden;
 }
 
 .rewards-lines-wide {
   padding: 16px 20px;
   gap: 9px;
+  overflow: hidden;
 }
 
 .payout-line-right {

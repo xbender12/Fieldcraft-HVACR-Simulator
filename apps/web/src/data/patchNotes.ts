@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.13.1';
+export const APP_VERSION = '0.13.2';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.13.2',
+    date: '2026-12-31',
+    badge: 'PLAYTEST BUGFIX PASS',
+    title: 'Career Loop & 3D Tool Shop Playtest Polish',
+    summary:
+      'Fixes every confirmed visual, contrast, and HUD responsiveness glitch caught during our full end-to-end human playtest of v0.13.0 and v0.13.1 (zero console warnings, zero WebGL context leaks, zero overflow across desktop & mobile).',
+    highlights: [
+      { tag: 'FIX', text: 'Instant Digital Manometer HUD Feedback: Added immediate snapshot flush (forceUiFlushRef) and tactile dial click SFX to TEST_GAS_MANIFOLD_WC, MARK_THERMAL_INSPECTED, and SYNC_TOOLS so clicking 3: Manometer updates the 4.00" W.C. chip and toast immediately without waiting on the 190 ms passive throttle.' },
+      { tag: '3D', text: 'Crisp Backlit SC680 LCD in Bright Kitchens: Calibrated backlit meter LCD tint (#8ecce8 / #030a12 ink) and emissiveIntensity (0.72 → 0.28, roughness 0.95) to eliminate ACES Filmic blowout inside bright Pitco kitchens while keeping dusk readability sharp.' },
+      { tag: '3D', text: '3D Inspect Room Headroom: Pulled default studio turntable camera distance from 1.02 → 1.18 (lookTarget.y: 0.28) so tall gear like the Legendary FLIR thermal camera frames cleanly on both 1280×800 and 390×844.' },
+      { tag: 'FIX', text: 'Zero Paystub DOM Overflow: Clipped animated payout scale pop inside .rewards-hero-wide and .rewards-lines-wide (overflow: hidden) so .rewards-stage-body maintains exact rwDelta: 0 across desktop and mobile.' }
+    ]
+  },
   {
     version: '0.13.1',
     date: '2026-12-31',

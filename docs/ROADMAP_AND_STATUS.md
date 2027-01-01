@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.13.1`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.13.2`) from what is **planned next**.
+
+## Implemented & Verified (`v0.13.2` — Career Loop & 3D Tool Shop Playtest Bugfixes)
+
+- [x] **Career Loop & 3D Tool Shop Playtest Bugfixes (`v0.13.2`)**: Strict 4-route human-style Chromium playtest (`32/32 PASS`, zero debug hooks, real mouse/wheel/keyboard, `1280×800` & `390×844`). Fixed instant UI snapshot flush for `TEST_GAS_MANIFOLD_WC` / `MARK_THERMAL_INSPECTED` / `SYNC_TOOLS`, eliminated backlit `SC680` 3D LCD blowout inside bright commercial kitchens, increased 3D Inspect Room turntable headroom (`distance: 1.18`, `lookTarget.y: 0.28`), and clipped `.rewards-hero-wide` / `.rewards-lines-wide` animations (`rwDelta: 0` on all paystubs) with regression coverage in `Test 28`.
 
 ## Implemented & Verified (`v0.13.1` — Career Loop Pass 2: 3D Studio Inspect Room Tool Shop & Live Tool Perks)
 

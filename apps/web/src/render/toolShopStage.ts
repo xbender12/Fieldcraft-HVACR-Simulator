@@ -58,13 +58,13 @@ class ToolShopStudioStage {
   // Orbit turntable interaction state
   private yaw = 0.55;
   private pitch = 0.22;
-  private distance = 1.02;
+  private distance = 1.18;
   private isDragging = false;
   private lastDragEndMs = 0;
   private lastPtrX = 0;
   private lastPtrY = 0;
 
-  private readonly lookTarget = new THREE.Vector3(0, 0.26, 0);
+  private readonly lookTarget = new THREE.Vector3(0, 0.28, 0);
 
   private readonly onPointerDown = (ev: PointerEvent) => {
     this.isDragging = true;
@@ -342,7 +342,7 @@ class ToolShopStudioStage {
   public resetView(): void {
     this.yaw = 0.55;
     this.pitch = 0.22;
-    this.distance = 1.02;
+    this.distance = 1.18;
   }
 
   public setTool(toolId: string, rarity: ToolRarity): void {

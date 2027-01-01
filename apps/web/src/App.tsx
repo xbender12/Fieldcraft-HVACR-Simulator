@@ -386,6 +386,13 @@ export function App() {
       audio?.playCue('dial_click');
       forceUiFlushRef.current = true;
     }
+    if (cmd.type === 'TEST_GAS_MANIFOLD_WC') {
+      audio?.playCue('dial_click');
+      forceUiFlushRef.current = true;
+    }
+    if (cmd.type === 'MARK_THERMAL_INSPECTED' || cmd.type === 'SYNC_TOOLS') {
+      forceUiFlushRef.current = true;
+    }
     if (cmd.type === 'REPLACE_FRYER_PART') {
       audio?.playCue('ratchet');
       forceUiFlushRef.current = true;

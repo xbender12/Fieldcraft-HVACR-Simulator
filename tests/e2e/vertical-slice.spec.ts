@@ -271,17 +271,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.13.1 — Career Loop Pass 2', () => {
+test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.13.1 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.1');
+    // Assert v0.13.2 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.2');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.13.1');
+    expect(appVersion).toBe('0.13.2');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2220,7 +2220,7 @@ test.describe('FieldCraft 3D v0.13.1 — Career Loop Pass 2', () => {
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.1');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.2');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -5504,6 +5504,13 @@ test.describe('FieldCraft 3D v0.13.1 — Career Loop Pass 2', () => {
     await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
     await page.getByTestId('log-return-visit-btn').click();
     await expect(page.getByTestId('job-paystub')).toBeVisible({ timeout: 10_000 });
+    await page.locator('.rewards-stage-body').click();
+    // v0.13.2 regression guard: floating payout badges must never cause horizontal scrollWidth overhang
+    const paystubOverflow = await page.evaluate(() => {
+      const rb = document.querySelector('.rewards-stage-body') as HTMLElement | null;
+      return rb ? rb.scrollWidth > rb.clientWidth + 2 : false;
+    });
+    expect(paystubOverflow).toBe(false);
     await page.getByRole('button', { name: 'Back to Dispatch', exact: true }).click();
 
     await page.evaluate(() => window.__SIM_DEBUG__?.grantDebugCashAndXp?.(2500, 4200));
