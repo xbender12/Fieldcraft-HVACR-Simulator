@@ -22,6 +22,7 @@ import {
 import { getClimateRegionProfile } from './climateProfiles.js';
 import { dateStringToSeed, mulberry32 } from './faultGenerator.js';
 import { getUsCityById, rollDailyCityWeather } from './usClimateDistricts.js';
+import { deriveAccessCode, normalizeSeedCode } from './seedPrng.js';
 
 export const YARD_LAYOUT_PRESETS: readonly YardLayoutPreset[] = [
   'open_patio',
@@ -377,6 +378,17 @@ export function generateScenarioEnvironment(
       ? cityWeather.weather
       : pickWeatherMood(rng, season, ambientTempF, false);
 
+  const propertySeed = normalizeSeedCode(
+    opts.overrides?.propertySeed ?? opts.overrides?.seed ?? effectiveSeed,
+    isKitchen ? 'COM' : 'RES'
+  );
+  const lotKind =
+    opts.overrides?.lotKind ?? (isKitchen ? 'commercial' : 'residential');
+  const accessCode =
+    lotKind === 'commercial'
+      ? (opts.overrides?.accessCode ?? deriveAccessCode(propertySeed))
+      : undefined;
+
   const config: ScenarioEnvironmentConfig = {
     seed: effectiveSeed,
     seedSource: opts.seedSource,
@@ -387,6 +399,9 @@ export function generateScenarioEnvironment(
     weather,
     ambientTempF,
     calendarDateLabel,
+    lotKind,
+    propertySeed,
+    ...(accessCode ? { accessCode } : {}),
     ...(city && cityWeather
       ? {
           cityId: city.id,

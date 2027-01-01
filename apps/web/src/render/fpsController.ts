@@ -90,6 +90,28 @@ export class FpsController {
     this.position.y = this.eyeHeight;
   }
 
+  public getPlayerPose(): { x: number; z: number; yaw: number } {
+    return { x: this.position.x, z: this.position.z, yaw: this.yaw };
+  }
+
+  public setSpawnPose(
+    x: number,
+    z: number,
+    yaw: number,
+    pitch: number,
+    bounds?: WalkBounds | null
+  ): void {
+    this.position.set(x, STAND_EYE_HEIGHT, z);
+    this.yaw = yaw;
+    this.pitch = THREE.MathUtils.clamp(pitch, -1.25, 1.25);
+    this.crouched = false;
+    this.eyeHeight = STAND_EYE_HEIGHT;
+    this.bobPhase = 0;
+    this.strideAccum = 0;
+    this.clampToBounds(bounds);
+    this.clearKeys();
+  }
+
   public resetToDefaultSpawn(bounds?: WalkBounds | null): void {
     this.position.copy(SPAWN_POS);
     this.yaw = SPAWN_YAW;
@@ -197,7 +219,9 @@ export class FpsController {
     z: number,
     manifoldDeployed: boolean,
     bounds?: WalkBounds | null,
-    isOutdoor = true
+    isOutdoor = true,
+    extraColliders?: readonly Aabb[] | null,
+    skipLegacyVanBox = false
   ): boolean {
     const minX = bounds ? bounds.x[0] : YARD_BOUNDS.minX;
     const maxX = bounds ? bounds.x[1] : YARD_BOUNDS.maxX;
@@ -207,8 +231,20 @@ export class FpsController {
     if (z < minZ || z > maxZ) return false;
     if (isOutdoor && overlapsAabb(x, z, CONDENSER_AABB)) return false;
     if (isOutdoor && manifoldDeployed && overlapsAabb(x, z, SERVICE_RIG_AABB)) return false;
-    // Parked white HVAC service van along left driveway (outdoor only)
-    if (isOutdoor && z >= 0.72 && x < -1.78) return false;
+    // Parked white HVAC service van along left driveway (outdoor legacy yard only)
+    if (isOutdoor && !skipLegacyVanBox && z >= 0.72 && x < -1.78) return false;
+    if (extraColliders && extraColliders.length > 0) {
+      for (const box of extraColliders) {
+        if (
+          x > box.minX - PLAYER_RADIUS &&
+          x < box.maxX + PLAYER_RADIUS &&
+          z > box.minZ - PLAYER_RADIUS &&
+          z < box.maxZ + PLAYER_RADIUS
+        ) {
+          return false;
+        }
+      }
+    }
     return true;
   }
 
@@ -224,12 +260,16 @@ export class FpsController {
     manifoldDeployed: boolean,
     onFootstep?: (surface: 'grass' | 'concrete', crouched: boolean) => void,
     bounds?: WalkBounds | null,
-    isOutdoor = true
-  ): void {
+    isOutdoor = true,
+    extraColliders?: readonly Aabb[] | null,
+    skipLegacyVanBox = false
+  ): { vx: number; vz: number } {
     const moveFwd = (this.keys.forward ? 1 : 0) - (this.keys.backward ? 1 : 0);
     const moveRight = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
 
     let movedDist = 0;
+    let outVx = 0;
+    let outVz = 0;
     if (moveFwd !== 0 || moveRight !== 0) {
       const len = Math.hypot(moveFwd, moveRight);
       const nf = moveFwd / len;
@@ -249,15 +289,20 @@ export class FpsController {
 
       // Smooth sliding collision independently on X then Z
       const nextX = startX + dx;
-      if (this.resolveAxis(nextX, startZ, manifoldDeployed, bounds, isOutdoor)) {
+      if (this.resolveAxis(nextX, startZ, manifoldDeployed, bounds, isOutdoor, extraColliders, skipLegacyVanBox)) {
         this.position.x = nextX;
       }
       const nextZ = startZ + dz;
-      if (this.resolveAxis(this.position.x, nextZ, manifoldDeployed, bounds, isOutdoor)) {
+      if (this.resolveAxis(this.position.x, nextZ, manifoldDeployed, bounds, isOutdoor, extraColliders, skipLegacyVanBox)) {
         this.position.z = nextZ;
       }
 
-      movedDist = Math.hypot(this.position.x - startX, this.position.z - startZ);
+      const movedX = this.position.x - startX;
+      const movedZ = this.position.z - startZ;
+      movedDist = Math.hypot(movedX, movedZ);
+      const safeDt = Math.max(0.001, dt);
+      outVx = movedX / safeDt;
+      outVz = movedZ / safeDt;
     }
 
     // Smooth crouch height interpolation
@@ -283,6 +328,7 @@ export class FpsController {
     }
 
     this.applyToCamera(camera, bobOffset);
+    return { vx: outVx, vz: outVz };
   }
 
   /**

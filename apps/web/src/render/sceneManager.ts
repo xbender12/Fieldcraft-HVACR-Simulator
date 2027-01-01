@@ -32,6 +32,12 @@ import {
 } from './environments/yardLayout.js';
 import { AtmosphereController } from './environments/atmosphereController.js';
 import { OutdoorWeatherParticles } from './environments/weatherParticles.js';
+import { ProceduralLotRenderer } from './environments/proceduralLotRenderer.js';
+import {
+  generatePropertyLot,
+  type GeneratedPropertyLot
+} from '@hvac/sim-career';
+import { resolveYardBiomePalette } from './environments/atmosphereController.js';
 import { disposeObjectSubtree } from './disposal.js';
 import { ToolBagActor } from './toolBagActor.js';
 import { MenuEnvironment } from './menuEnvironment.js';
@@ -109,6 +115,11 @@ export interface SceneCallbacks {
   onPartSwapSelectChange?: (part: SwappablePartKey | null) => void;
   onPartSwapCue?: (cue: 'snap' | 'drop' | 'blocked', part: SwappablePartKey) => void;
   onWireDropLand?: (wireId: string, targetNodeId: string) => void;
+  onOpenKeypad?: (accessCode: string) => void;
+  onGateToggle?: (open: boolean) => void;
+  onBinClatter?: (speed: number) => void;
+  onArrivalReached?: () => void;
+  onLotChanged?: (lot: GeneratedPropertyLot | null) => void;
 }
 
 export interface DebugStats {
@@ -164,8 +175,14 @@ export class SceneManager {
   private audioTelemetryGetter: (() => number) | null = null;
   private atmosphereCtrl = new AtmosphereController();
   private weatherParticles: OutdoorWeatherParticles | null = null;
+  private proceduralLot: ProceduralLotRenderer | null = null;
+  private arrivalReached = true;
+  private lastBinClatterMs = 0;
+  private grabDistance = 1.65;
+  private lastSpawnedLotKey = '';
   private hasExplicitEnvironment = false;
   private lastEnvKey = '';
+  private lastShadowEnvKey = '';
   private activeApplianceKind: ApplianceKind = 'carrier_24sca536';
   private bagActor: ToolBagActor | null = null;
   private meterActor: MeterActor | null = null;
@@ -364,6 +381,17 @@ export class SceneManager {
     this.weatherParticles.setDensityScale(this.graphicsQuality, this.getEffectiveLodScale());
     this.jobsiteGroup.add(this.weatherParticles.root);
 
+    this.proceduralLot = new ProceduralLotRenderer();
+    this.jobsiteGroup.add(this.proceduralLot.root);
+    if (this.modelRegistry) {
+      void this.proceduralLot.preloadModularGlbs(this.modelRegistry).then(() => {
+        if (this.proceduralLot?.isActive()) {
+          this.rebuildRaycastPool();
+          this.renderer.shadowMap.needsUpdate = true;
+        }
+      });
+    }
+
     this.raycastTargets = [
       ...this.rig.interactiveMeshes,
       ...this.meterActor.interactiveMeshes,
@@ -530,7 +558,63 @@ export class SceneManager {
   public applyScenarioEnvironment(env: ScenarioEnvironmentConfig): void {
     this.hasExplicitEnvironment = true;
     const isPitco = this.activeApplianceKind === 'pitco_sg14';
-    const layoutChanged = this.getActiveAdapter()?.applyEnvironment(env) ?? false;
+    const useProceduralLot = env.seedSource !== 'tutorial_fixed';
+    const fenceSuppressChanged = this.yardLayout?.setSuppressOuterFences(useProceduralLot && !isPitco) ?? false;
+    this.rig?.setProceduralLotActive(useProceduralLot && !isPitco);
+    const layoutChanged = (this.getActiveAdapter()?.applyEnvironment(env) ?? false) || fenceSuppressChanged;
+    let lotRebuilt = false;
+    if (useProceduralLot && this.proceduralLot) {
+      const lotKind = env.lotKind ?? (isPitco ? 'commercial' : 'residential');
+      const propSeed = env.propertySeed ?? env.seed;
+      const lotKey = `${lotKind}|${isPitco ? 'pitco' : 'carrier'}|${propSeed}|${env.districtId ?? ''}|${env.season}`;
+      if (!this.proceduralLot.isActive() || this.lastSpawnedLotKey !== lotKey) {
+        this.lastSpawnedLotKey = lotKey;
+        const generated = generatePropertyLot({
+          seed: propSeed,
+          lotKind,
+          isPitcoInterior: isPitco,
+          districtId: env.districtId ?? 'southeast_piedmont',
+          season: env.season
+        });
+        this.proceduralLot.applyLot(generated, this.modelRegistry);
+        const palette = resolveYardBiomePalette(env.districtId, env.season, env.weather, env.timeOfDay);
+        this.proceduralLot.applyBiomePalette(palette);
+        this.callbacks.onLotChanged?.(generated);
+        if (!isPitco && this.rig) {
+          this.rig.root.traverse((obj) => {
+            if (obj.name === 'GLB_SERVICE_VAN' || obj.userData?.kind === 'service_van') {
+              obj.visible = false;
+            }
+          });
+        }
+        this.arrivalReached = false;
+        const wb = this.proceduralLot.getLot()?.walkBounds ?? null;
+        if (!this.isTouchOrMobile() && this.sceneMode === 'play') {
+          this.controlMode = 'walk';
+          this.controls.enabled = false;
+          this.fpsCtrl.setSpawnPose(
+            generated.spawnPose.x,
+            generated.spawnPose.z,
+            generated.spawnPose.yaw,
+            generated.spawnPose.pitch,
+            wb
+          );
+          this.fpsCtrl.applyToCamera(this.camera, 0);
+          this.renderer.domElement.style.cursor = 'crosshair';
+          this.emitControlState();
+        }
+        lotRebuilt = true;
+      } else {
+        const palette = resolveYardBiomePalette(env.districtId, env.season, env.weather, env.timeOfDay);
+        this.proceduralLot.applyBiomePalette(palette);
+      }
+    } else if (this.proceduralLot?.isActive()) {
+      this.proceduralLot.deactivate();
+      this.lastSpawnedLotKey = '';
+      this.arrivalReached = true;
+      this.callbacks.onLotChanged?.(null);
+      lotRebuilt = true;
+    }
 
     this.atmosphereCtrl.apply(
       env,
@@ -551,17 +635,24 @@ export class SceneManager {
     );
     this.weatherParticles?.setWeather(env.weather, this.sceneMode === 'play' && !isPitco);
 
-    if (layoutChanged) {
+    if (layoutChanged || lotRebuilt) {
       this.rebuildRaycastPool();
     }
-    const walkBounds = this.getActiveAdapter()?.getWalkBounds() ?? null;
+    const walkBounds = this.proceduralLot?.isActive()
+      ? (this.proceduralLot.getLot()?.walkBounds ?? null)
+      : (this.getActiveAdapter()?.getWalkBounds() ?? null);
     if (walkBounds) {
       this.fpsCtrl.clampToBounds(walkBounds);
       if (this.controlMode === 'walk') {
         this.fpsCtrl.applyToCamera(this.camera, 0);
       }
     }
-    this.renderer.shadowMap.needsUpdate = true;
+    const shadowEnvKey = `${env.districtId ?? ''}|${env.season}|${env.timeOfDay}|${this.activeApplianceKind}`;
+    const sunKeyChanged = shadowEnvKey !== this.lastShadowEnvKey;
+    if (sunKeyChanged) this.lastShadowEnvKey = shadowEnvKey;
+    if (layoutChanged || lotRebuilt || sunKeyChanged) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
 
   public getEnvironmentState(): Record<string, unknown> {
@@ -601,10 +692,14 @@ export class SceneManager {
         ...this.bagActor.bagGroup.children
       );
     }
+    if (this.proceduralLot?.isActive()) {
+      targets.push(...this.proceduralLot.interactiveMeshes);
+    }
     this.raycastTargets = targets;
 
     const occluders: THREE.Object3D[] = active ? active.getOccluderMeshes() : [];
     if (this.bagActor) occluders.push(...this.bagActor.occluderMeshes);
+    if (this.proceduralLot?.isActive()) occluders.push(...this.proceduralLot.occluderMeshes);
     this.occluderMeshes = occluders;
 
     const seen = new Set<THREE.Object3D>();
@@ -1286,7 +1381,12 @@ export class SceneManager {
         if (meta) data = meta;
         else continue;
       } else if (h.object.userData?.kind) {
-        data = h.object.userData;
+        if (h.object.userData.kind === 'clutter_bin' && this.proceduralLot) {
+          const binId = this.proceduralLot.getBinIdFromHit(h.object.userData, h.instanceId);
+          data = { ...h.object.userData, binId };
+        } else {
+          data = h.object.userData;
+        }
       }
 
       // Skip invisible non-interactive helper meshes
@@ -1439,6 +1539,9 @@ export class SceneManager {
   private hitKindToZone(data: Record<string, unknown>): CameraPresetKey | 'service_van' | null {
     const kind = String(data.kind ?? '');
     if (kind === 'service_van') return 'service_van';
+    if (kind === 'yard_gate' || kind === 'keypad_box' || kind === 'commercial_door' || kind === 'clutter_bin') {
+      return null;
+    }
     if (kind === 'meter_body' || kind === 'meter_dial' || kind === 'meter_btn') return 'meter';
     if (kind === 'manifold_body' || kind === 'manifold_wheel') return 'gauges';
     if (kind === 'service_port' || kind === 'service_rig_btn') return 'valves';
@@ -1515,6 +1618,14 @@ export class SceneManager {
 
   private handlePointerMove = (ev: PointerEvent): void => {
     if (this.uiOverlayInteracting || this.sceneMode !== 'play') return;
+    if (this.proceduralLot?.getGrabbedBinId()) {
+      this._fwdScratch.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      const tx = this.camera.position.x + this._fwdScratch.x * this.grabDistance;
+      const ty = this.camera.position.y + this._fwdScratch.y * this.grabDistance - 0.12;
+      const tz = this.camera.position.z + this._fwdScratch.z * this.grabDistance;
+      this.proceduralLot.updateGrabTarget(tx, ty, tz, 0.016);
+      return;
+    }
     if (this.controlMode === 'walk') {
       if (this.pointerLocked) {
         this.fpsCtrl.applyMouseDelta(ev.movementX || 0, ev.movementY || 0);
@@ -1633,16 +1744,24 @@ export class SceneManager {
     }
     if (this.sceneMode === 'play' && this.controlMode === 'walk') {
       if (ev.button === 0 && !this.pointerLocked) {
-        // First click when unlocked ONLY acquires camera control — never clicks a 3D object underneath!
         this.walkLockConsumedClick = true;
         if (!this.isTouchOrMobile()) {
           this.requestWalkPointerLock();
         }
-        // Always enable drag-look fallback immediately in case Pointer Lock is declined/unavailable
         this.isDraggingLook = true;
         this.dragLastPos = { x: ev.clientX, y: ev.clientY };
       } else if (ev.button === 0 && this.pointerLocked) {
         this.walkLockConsumedClick = false;
+        if (this.proceduralLot?.isActive()) {
+          this.pointer.set(0, 0);
+          const aimHit = this.getHit();
+          if (aimHit?.data.kind === 'clutter_bin' && typeof aimHit.data.binId === 'string') {
+            this.proceduralLot.grabBin(aimHit.data.binId);
+            this.grabDistance = 1.65;
+            this.callbacks.onHoverObject(null);
+            return;
+          }
+        }
       }
       return;
     }
@@ -1656,6 +1775,19 @@ export class SceneManager {
         return;
       }
       if (ev.button === 0) {
+        if (this.proceduralLot?.isActive() && this.movementInputEnabled) {
+          this.updatePointer(ev);
+          const binHit = this.getHit();
+          if (binHit?.data.kind === 'clutter_bin' && typeof binHit.data.binId === 'string') {
+            this.proceduralLot.grabBin(binHit.data.binId);
+            this.grabDistance = 2.4;
+            this.controls.enabled = false;
+            this.transitioningCam = false;
+            this.hasPreClickSnapshot = false;
+            this.renderer.domElement.style.cursor = 'grabbing';
+            return;
+          }
+        }
         const swapCtrl = this.getActiveSwapController();
         const wireRig = this.getActiveWireRig();
         if (this.movementInputEnabled && (swapCtrl || wireRig)) {
@@ -1747,6 +1879,22 @@ export class SceneManager {
   private handlePointerUp = (ev: PointerEvent): void => {
     if (this.uiOverlayInteracting) return;
     this.isDraggingLook = false;
+    if (this.proceduralLot?.getGrabbedBinId()) {
+      const grabbedId = this.proceduralLot.getGrabbedBinId()!;
+      const holdDist = Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y);
+      this._fwdScratch.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      if (holdDist <= 6) {
+        this.proceduralLot.releaseGrab({ x: 0, y: 0, z: 0 });
+        this.proceduralLot.kickBin(grabbedId, this._fwdScratch.x, this._fwdScratch.z, 3.6);
+        this.emitBinClatter(3.6);
+      } else {
+        this.proceduralLot.releaseGrab();
+      }
+      this.controls.enabled = this.sceneMode === 'play' && this.controlMode === 'work';
+      this.renderer.domElement.style.cursor = this.controlMode === 'walk' ? 'crosshair' : 'grab';
+      this.hasPreClickSnapshot = false;
+      return;
+    }
     if (this.pendingWireDrag) {
       const wireRig = this.getActiveWireRig();
       const wd = this.pendingWireDrag;
@@ -1812,7 +1960,21 @@ export class SceneManager {
       this.pointer.set(0, 0);
       const hit = this.getHit();
       if (hit) {
-        this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
+        if (hit.data.kind === 'yard_gate' && this.proceduralLot) {
+        const open = this.proceduralLot.toggleGate();
+        this.callbacks.onGateToggle?.(open);
+        this.callbacks.onHoverObject(null);
+        return;
+      }
+      if ((hit.data.kind === 'keypad_box' || hit.data.kind === 'commercial_door') && this.proceduralLot) {
+        if (!this.proceduralLot.isDoorUnlocked()) {
+          const code = this.proceduralLot.getLot()?.entryObstacle.accessCode ?? '0000';
+          this.callbacks.onOpenKeypad?.(code);
+        }
+        this.callbacks.onHoverObject(null);
+        return;
+      }
+      this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
       }
       return;
     }
@@ -1838,6 +2000,20 @@ export class SceneManager {
       }
       if (hit.data.kind === 'wire' && typeof hit.data.wireId === 'string') {
         this.rig?.nudgeWire(hit.data.wireId, 0.022);
+      }
+      if (hit.data.kind === 'yard_gate' && this.proceduralLot) {
+        const open = this.proceduralLot.toggleGate();
+        this.callbacks.onGateToggle?.(open);
+        this.callbacks.onHoverObject(null);
+        return;
+      }
+      if ((hit.data.kind === 'keypad_box' || hit.data.kind === 'commercial_door') && this.proceduralLot) {
+        if (!this.proceduralLot.isDoorUnlocked()) {
+          const code = this.proceduralLot.getLot()?.entryObstacle.accessCode ?? '0000';
+          this.callbacks.onOpenKeypad?.(code);
+        }
+        this.callbacks.onHoverObject(null);
+        return;
       }
       this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
       const hk = String(hit.data.kind ?? '');
@@ -1947,7 +2123,7 @@ export class SceneManager {
     }
     if (snap.environment && this.rig) {
       const env = snap.environment;
-      const key = `${nextKind}|${env.seed}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}|${env.cityId ?? ''}|${env.districtId ?? ''}`;
+      const key = `${nextKind}|${env.seed}|${env.propertySeed ?? ''}|${env.lotKind ?? ''}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}|${env.cityId ?? ''}|${env.districtId ?? ''}`;
       if (key !== this.lastEnvKey) {
         this.lastEnvKey = key;
         this.applyScenarioEnvironment(env);
@@ -2001,6 +2177,10 @@ export class SceneManager {
     });
     this.lastShadowKey = '';
     this.lastEnvKey = '';
+    this.lastSpawnedLotKey = '';
+    this.proceduralLot?.deactivate();
+    this.arrivalReached = true;
+    this.callbacks.onLotChanged?.(null);
     this.lastProjEmitKey = '';
     this.renderer.shadowMap.needsUpdate = true;
   }
@@ -2212,6 +2392,7 @@ export class SceneManager {
 
   public enterWorkMode(preset?: CameraPresetKey): void {
     this.clearHoverState();
+    this.markArrivalReached();
     this.controlMode = 'work';
     this.fpsCtrl.clearKeys();
     this.clearWorkPanKeys();
@@ -2258,9 +2439,64 @@ export class SceneManager {
     this.emitControlState();
   }
 
-  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | null {
+  private emitBinClatter(speed: number): void {
+    const now = performance.now();
+    if (now - this.lastBinClatterMs < 110) return;
+    this.lastBinClatterMs = now;
+    this.callbacks.onBinClatter?.(speed);
+  }
+
+  public unlockEntryObstacle(): boolean {
+    if (!this.proceduralLot?.isActive()) return false;
+    const lot = this.proceduralLot.getLot();
+    if (!lot) return false;
+    if (lot.entryObstacle.kind === 'yard_gate') {
+      this.proceduralLot.setGateOpen(true);
+      this.callbacks.onGateToggle?.(true);
+      return true;
+    }
+    const ok = this.proceduralLot.unlockDoor();
+    if (ok) this.callbacks.onGateToggle?.(true);
+    return ok;
+  }
+
+  public toggleGate(): boolean {
+    if (!this.proceduralLot?.isActive()) return false;
+    const open = this.proceduralLot.toggleGate();
+    this.callbacks.onGateToggle?.(open);
+    return open;
+  }
+
+  public markArrivalReached(): void {
+    if (this.arrivalReached) return;
+    this.arrivalReached = true;
+    this.callbacks.onArrivalReached?.();
+  }
+
+  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | null {
     if (this.controlMode !== 'walk') return null;
     this.updateCenterAim();
+    if (this.currentAim?.kind === 'yard_gate' && this.proceduralLot) {
+      const open = this.proceduralLot.toggleGate();
+      this.callbacks.onGateToggle?.(open);
+      return 'yard_gate';
+    }
+    if ((this.currentAim?.kind === 'keypad_box' || this.currentAim?.kind === 'commercial_door') && this.proceduralLot) {
+      if (!this.proceduralLot.isDoorUnlocked()) {
+        this.callbacks.onOpenKeypad?.(this.proceduralLot.getLot()?.entryObstacle.accessCode ?? '0000');
+      }
+      return 'keypad_box';
+    }
+    if (this.currentAim?.kind === 'clutter_bin' && this.proceduralLot) {
+      this.pointer.set(0, 0);
+      const hit = this.getHit();
+      if (hit?.data.binId && typeof hit.data.binId === 'string') {
+        this._fwdScratch.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        this.proceduralLot.kickBin(hit.data.binId, this._fwdScratch.x, this._fwdScratch.z, 3.8);
+        this.emitBinClatter(3.8);
+      }
+      return 'clutter_bin';
+    }
     const isPitco = this.activeApplianceKind === 'pitco_sg14';
     const zone = this.currentAim?.zone ?? this.fpsCtrl.getNearestWorkZone({ isPitco });
     if (!zone) return null;
@@ -2304,6 +2540,33 @@ export class SceneManager {
         );
       }
     }
+    if (targetKey === 'van') {
+      const lot = this.proceduralLot?.getLot();
+      const vx = lot ? lot.vanPose.x : -2.6;
+      const vz = lot ? lot.vanPose.z : 2.8;
+      const spx = lot ? lot.spawnPose.x : -1.2;
+      const spz = lot ? lot.spawnPose.z : 3.2;
+      this.activeWorkZone = 'van';
+      this.proceduralLot?.setInteriorWorkModeCulled(false);
+      if (this.controlMode === 'walk') {
+        this.enterWorkMode();
+      }
+      this.camPosGoal.set(spx + (spx > vx ? 1.8 : -1.8), 2.1, spz + 1.4);
+      this.camTargetGoal.set(vx, 0.9, vz);
+      this.transitioningCam = true;
+      return 'van';
+    }
+    const isCloseBayPreset =
+      targetKey === 'electrical' ||
+      targetKey === 'meter' ||
+      targetKey === 'disconnect' ||
+      targetKey === 'valves' ||
+      targetKey === 'gauges' ||
+      targetKey === 'compressor' ||
+      targetKey === 'control_bay' ||
+      targetKey === 'gas_valve' ||
+      targetKey === 'burners';
+    this.proceduralLot?.setInteriorWorkModeCulled(isCloseBayPreset);
     const p = this.getActivePresetTable()[targetKey];
     if (!p) return this.activeWorkZone ?? targetKey;
     this.activeWorkZone = targetKey;
@@ -2480,9 +2743,63 @@ export class SceneManager {
           yardCount,
           totalLoaded: applianceCount + toolCount + propCount + pitcoCount + kitchenCount + yardCount,
           totalExpected: 33,
+          modularLoadedCount: this.proceduralLot?.getLoadedModularCount() ?? 0,
           glbFallbackCount: fallback.glbFallbackCount,
           glbFallbackReasons: fallback.glbFallbackReasons
         };
+      },
+      getPropertyLotState: () => ({
+        active: this.proceduralLot?.isActive() ?? false,
+        lot: this.proceduralLot?.getLot() ?? null,
+        gateOpen: this.proceduralLot?.isGateOpen() ?? false,
+        doorUnlocked: this.proceduralLot?.isDoorUnlocked() ?? false,
+        arrivalReached: this.arrivalReached,
+        bins: this.proceduralLot?.getBinStates() ?? [],
+        playerPose: this.fpsCtrl.getPlayerPose(),
+        drawCalls: this.renderer.info.render.calls
+      }),
+      getDrawCallBreakdown: () => {
+        const visibleMeshes: string[] = [];
+        const shadowCasters: string[] = [];
+        const walk = (obj: THREE.Object3D, parentVisible: boolean) => {
+          const vis = parentVisible && obj.visible;
+          if (!vis) return;
+          if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh || obj instanceof THREE.Points || obj instanceof THREE.LineSegments) {
+            const label = obj.name || obj.type;
+            visibleMeshes.push(label);
+            if (obj.castShadow) shadowCasters.push(label);
+          }
+          for (const child of obj.children) walk(child, vis);
+        };
+        walk(this.scene, true);
+        return {
+          drawCalls: this.renderer.info.render.calls,
+          visibleMeshes,
+          shadowCasters
+        };
+      },
+      unlockEntryObstacle: () => this.unlockEntryObstacle(),
+      openKeypadForActiveLot: () => {
+        if (!this.proceduralLot?.isActive()) return false;
+        const lot = this.proceduralLot.getLot();
+        if (!lot || lot.entryObstacle.kind !== 'commercial_door_keypad') return false;
+        this.callbacks.onOpenKeypad?.(lot.entryObstacle.accessCode ?? '0000');
+        return true;
+      },
+      teleportToUnit: () => {
+        const wb = this.proceduralLot?.getLot()?.walkBounds ?? this.getActiveAdapter()?.getWalkBounds() ?? null;
+        this.fpsCtrl.setSpawnPose(0.65, 1.85, 0.34, -0.18, wb);
+        this.fpsCtrl.applyToCamera(this.camera, 0);
+        this.markArrivalReached();
+      },
+      simulateBinToss: (binId?: string) => {
+        if (!this.proceduralLot?.isActive()) return false;
+        const list = this.proceduralLot.getBinStates();
+        const target = binId ?? list[0]?.id;
+        if (!target) return false;
+        this.proceduralLot.kickBin(target, 0.7, 0.7, 4.4);
+        this.emitBinClatter(4.4);
+        return true;
       },
       setVisualSeed: (seed: string | number, options?: { isOnboarding?: boolean; careerTier?: number }) =>
         this.setVisualSeed(seed, options),
@@ -2602,16 +2919,41 @@ export class SceneManager {
 
       if (this.controlMode === 'walk') {
         const activeAdapter = this.getActiveAdapter();
-        const walkBounds = activeAdapter?.getWalkBounds() ?? null;
-        const isOutdoor = this.activeApplianceKind !== 'pitco_sg14';
-        this.fpsCtrl.update(
+        const lotActive = Boolean(this.proceduralLot?.isActive());
+        const walkBounds = lotActive
+          ? (this.proceduralLot!.getLot()?.walkBounds ?? null)
+          : (activeAdapter?.getWalkBounds() ?? null);
+        const isOutdoor = lotActive ? !(this.proceduralLot!.getLot()?.isPitcoInterior) : this.activeApplianceKind !== 'pitco_sg14';
+        const extraColliders = lotActive ? this.proceduralLot!.getWalkColliders() : null;
+        const vel = this.fpsCtrl.update(
           dt,
           this.camera,
           (activeAdapter?.supportsManifold ?? true) && this.toolDeploy.manifold,
           (surface, crouched) => this.callbacks.onFootstep?.(surface, crouched),
           walkBounds,
-          isOutdoor
+          isOutdoor,
+          extraColliders,
+          lotActive
         );
+        if (lotActive) {
+          const bumps = this.proceduralLot!.applyPlayerBump(
+            this.fpsCtrl.position.x,
+            this.fpsCtrl.position.z,
+            vel.vx,
+            vel.vz
+          );
+          if (bumps.length > 0) this.emitBinClatter(bumps[0].speed);
+          if (!this.arrivalReached) {
+            const distToUnit = Math.hypot(this.fpsCtrl.position.x, this.fpsCtrl.position.z);
+            const entryClear =
+              this.proceduralLot!.getLot()?.entryObstacle.kind === 'yard_gate'
+                ? this.proceduralLot!.isGateOpen() || distToUnit <= 2.75
+                : this.proceduralLot!.isDoorUnlocked();
+            if (distToUnit <= 2.75 && entryClear) {
+              this.markArrivalReached();
+            }
+          }
+        }
         if (
           walkBounds &&
           (this.fpsCtrl.position.x < walkBounds.x[0] ||
@@ -2855,6 +3197,10 @@ export class SceneManager {
         }
         this.beacon?.update(this.elapsedSec);
         this.partOverlay?.update(this.elapsedSec);
+        if (this.proceduralLot?.isActive()) {
+          const binEvents = this.proceduralLot.update(dt);
+          if (binEvents.length > 0) this.emitBinClatter(binEvents[0].speed);
+        }
 
         // Zero-allocation screen projection for micro-label & off-screen cam-rail pulse
         if (this.highlightSpec.kind !== 'none' && this.highlightSpec.targetId && hasProjPos) {
@@ -2965,6 +3311,8 @@ export class SceneManager {
     this.partOverlay?.dispose();
     this.weatherParticles?.dispose();
     this.weatherParticles = null;
+    this.proceduralLot?.dispose();
+    this.proceduralLot = null;
     disposeObjectSubtree(this.scene, { textures: protectedTex });
     this.lightingRig.dispose();
     this.raycastTargets = [];

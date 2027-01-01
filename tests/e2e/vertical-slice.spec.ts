@@ -278,10 +278,10 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.14.0 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.14.0');
+    // Assert v0.15.0 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.15.0');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.14.0');
+    expect(appVersion).toBe('0.15.0');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2220,7 +2220,7 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.14.0');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.15.0');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -2910,6 +2910,17 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     // Confirm drawCalls <= 45 in Kitchen Walk view
     const kitchenWalkStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
     expect(kitchenWalkStats?.drawCalls ?? 999, 'Pitco Kitchen Walk drawCalls <= 45').toBeLessThanOrEqual(45);
+
+    // Walk through commercial alley keypad door to reach the fryer so quick-jumps unlock (v0.15.0 arrival rule)
+    await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__ as unknown as {
+        unlockEntryObstacle?: () => boolean;
+        teleportToUnit?: () => void;
+      };
+      dbg.unlockEntryObstacle?.();
+      dbg.teleportToUnit?.();
+    });
+    await expect(page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true })).toBeEnabled();
 
     // 2. Closed FRYER_DOOR raycast occlusion check: switch to Control Bay view while door is CLOSED -> must hit fryer_door, NEVER interior terminal/gas_knob!
     await page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true }).click();
@@ -5680,7 +5691,7 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
 
     // 1. Consolidated Patch Notes modal check at 1280x800 & 390x844
     await page.locator('.menu-version-pill').click();
-    await expect(page.locator('.pn-hero')).toContainText('v0.14.0');
+    await expect(page.locator('.pn-hero')).toContainText('v0.15.0');
     const cardCount = await page.locator('.pn-card').count();
     expect(cardCount).toBeGreaterThanOrEqual(2);
     await page.getByRole('button', { name: /Show Older Patch Notes/ }).click();
@@ -5757,6 +5768,173 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(pitcoEnv?.weatherParticles?.activeMode).toBe('none');
     expect(pitcoEnv?.weatherParticles?.activeParticleCount).toBe(0);
     expect(pitcoEnv?.weatherParticles?.visible).toBe(false);
+
+    expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 31 — v0.15.0 Procedural Seed Lots, Van Spawn, Gate & Keypad Obstacles, Floaty Clutter Bins & 2D Property Map', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    await page.locator('.menu-btn', { hasText: 'Sandbox' }).click();
+    await waitForPlayReady(page);
+
+    // 1. Apply deterministic residential seed PHX-8492 in Sandbox
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.getByTestId('sandbox-city-select').selectOption('phoenix_az');
+    await page.getByTestId('sandbox-seed-input').fill('PHX-8492');
+    await page.getByTestId('sandbox-apply-seed-btn').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tablet-shell')).toBeHidden();
+
+    await page.waitForFunction(() => {
+      const lotState = (window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { active: boolean; lot?: { propertySeed: string; lotKind: string; bins: unknown[] } };
+      })?.getPropertyLotState?.();
+      return Boolean(lotState?.active && lotState?.lot?.propertySeed === 'PHX-8492' && lotState?.lot?.lotKind === 'residential');
+    }, { timeout: 10_000 });
+
+    const resState = await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => {
+          active: boolean;
+          gateOpen: boolean;
+          arrivalReached: boolean;
+          bins: Array<{ id: string; x: number; y: number; z: number }>;
+          lot?: { propertySeed: string; lotKind: string; drivewaySide: string; entryObstacle: { kind: string } };
+          drawCalls: number;
+        };
+        getSnapshot?: () => { activeFaultIds: string[] };
+      };
+      return { lotState: dbg.getPropertyLotState?.(), faults: dbg.getSnapshot?.()?.activeFaultIds ?? [] };
+    });
+    expect(resState.lotState?.lot?.entryObstacle.kind).toBe('yard_gate');
+    expect(resState.lotState?.bins.length ?? 0).toBeGreaterThanOrEqual(3);
+    expect(resState.lotState?.bins.length ?? 0).toBeLessThanOrEqual(6);
+    expect(resState.lotState?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    await expect(page.getByTestId('arrival-lock-hint')).toBeVisible();
+
+    // 2. Open 2D Property Map at 1280x800 & 390x844 (zero horizontal overflow)
+    await page.getByTestId('open-property-map-btn').click();
+    await expect(page.getByTestId('property-map-panel')).toBeVisible();
+    await expect(page.getByTestId('propmap-seed')).toHaveText('PHX-8492');
+    const mapOverflowDesk = await page.evaluate(() => {
+      const el = document.querySelector('.propmap-panel') as HTMLElement | null;
+      return el ? el.scrollWidth > el.clientWidth + 2 : false;
+    });
+    expect(mapOverflowDesk).toBe(false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mapOverflowMob = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    expect(mapOverflowMob).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('Escape');
+
+    // 3. Unlatch side-yard gate & toss clutter bin -> verify finite physics movement
+    const binBefore = resState.lotState!.bins[0];
+    await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__ as unknown as {
+        unlockEntryObstacle?: () => boolean;
+        simulateBinToss?: () => boolean;
+      };
+      dbg.unlockEntryObstacle?.();
+      dbg.simulateBinToss?.();
+    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let left = 25;
+          const step = () => {
+            if (--left <= 0) resolve();
+            else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })
+    );
+    const afterToss = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { gateOpen: boolean; bins: Array<{ id: string; x: number; y: number; z: number }>; drawCalls: number };
+      })?.getPropertyLotState?.()
+    );
+    expect(afterToss?.gateOpen).toBe(true);
+    const binAfter = afterToss!.bins[0];
+    expect(Number.isFinite(binAfter.x) && Number.isFinite(binAfter.y) && Number.isFinite(binAfter.z)).toBe(true);
+    expect(Math.hypot(binAfter.x - binBefore.x, binAfter.z - binBefore.z)).toBeGreaterThan(0.05);
+    expect(afterToss?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // 4. Reach unit -> quick-jumps unlock & Van quick-jump appears
+    await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { teleportToUnit?: () => void })?.teleportToUnit?.());
+    await expect(page.getByTestId('cam-btn-van')).toBeVisible();
+    await expect(page.getByTestId('arrival-lock-hint')).toBeHidden();
+
+    // 5. Switch to Commercial lot & verify deterministic 4-digit Keypad Door unlock
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.getByTestId('sandbox-lot-commercial').click();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => {
+      const lotState = (window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { lot?: { lotKind: string; entryObstacle: { kind: string; accessCode?: string } } };
+      })?.getPropertyLotState?.();
+      return lotState?.lot?.lotKind === 'commercial' && Boolean(lotState?.lot?.entryObstacle.accessCode);
+    }, { timeout: 10_000 });
+    const pin = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { lot?: { entryObstacle: { accessCode?: string } } };
+      })?.getPropertyLotState?.()?.lot?.entryObstacle.accessCode ?? ''
+    );
+    expect(pin).toMatch(/^\d{4}$/);
+
+    await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as { openKeypadForActiveLot?: () => boolean })?.openKeypadForActiveLot?.()
+    );
+    await expect(page.getByTestId('keypad-modal')).toBeVisible();
+    for (const digit of pin) {
+      await page.getByTestId(`keypad-key-${digit}`).click();
+    }
+    await page.getByTestId('keypad-key-#').click();
+    await expect(page.getByTestId('keypad-modal')).toBeHidden();
+
+    const commUnlocked = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { doorUnlocked: boolean; drawCalls: number };
+      })?.getPropertyLotState?.()
+    );
+    expect(commUnlocked?.doorUnlocked).toBe(true);
+    expect(commUnlocked?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // Verify re-applying PHX-8492 Residential reproduces exact driveway side & fault
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.getByTestId('sandbox-lot-residential').click();
+    await page.getByTestId('sandbox-seed-input').fill('PHX-8492');
+    await page.getByTestId('sandbox-apply-seed-btn').click();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => {
+      const lotState = (window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { lot?: { lotKind: string; propertySeed: string } };
+      })?.getPropertyLotState?.();
+      return lotState?.lot?.lotKind === 'residential' && lotState?.lot?.propertySeed === 'PHX-8492';
+    }, { timeout: 10_000 });
+    const repro = await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__ as unknown as {
+        getPropertyLotState?: () => { lot?: { drivewaySide: string }; drawCalls: number };
+        getSnapshot?: () => { activeFaultIds: string[] };
+      };
+      return { lotState: dbg.getPropertyLotState?.(), faults: dbg.getSnapshot?.()?.activeFaultIds ?? [] };
+    });
+    expect(repro.lotState?.lot?.drivewaySide).toBe(resState.lotState?.lot?.drivewaySide);
+    expect(repro.faults).toEqual(resState.faults);
+    expect(repro.lotState?.drawCalls ?? 999).toBeLessThanOrEqual(45);
 
     expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
     expect(consoleErrors).toEqual([]);

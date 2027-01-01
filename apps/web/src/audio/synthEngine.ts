@@ -30,6 +30,11 @@ export type AudioCue =
   | 'impact'
   | 'shop_buy'
   | 'shop_equip'
+  | 'gate_latch'
+  | 'keypad_beep'
+  | 'keypad_unlock'
+  | 'keypad_deny'
+  | 'bin_clatter'
   | 'contactor_clunk'
   | 'arc_flash'
   | 'beep'
@@ -1373,6 +1378,35 @@ export class ProceduralAudioEngine {
         this.playOneShot('metalClick', 0.42, 1.12);
         this.playSynthClick(310, 0.11, 0.025, t + 0.03);
         return;
+
+      case 'gate_latch':
+        this.playOneShot('metalClick', 0.55, 0.88);
+        this.playSynthClick(240, 0.14, 0.04, t + 0.02);
+        this.playSynthClick(165, 0.10, 0.06, t + 0.08);
+        return;
+
+      case 'keypad_beep':
+        this.playSynthClick(1180, 0.11, 0.055, t);
+        return;
+
+      case 'keypad_unlock':
+        this.playSynthClick(880, 0.12, 0.08, t);
+        this.playSynthClick(1320, 0.14, 0.11, t + 0.09);
+        this.playOneShot('metalClick', 0.48, 0.78);
+        return;
+
+      case 'keypad_deny':
+        this.playSynthClick(280, 0.14, 0.11, t);
+        this.playSynthClick(220, 0.14, 0.16, t + 0.13);
+        return;
+
+      case 'bin_clatter': {
+        // Light hollow polypropylene bounce / tumble thump
+        const pitchJitter = 0.90 + Math.random() * 0.24;
+        this.playSynthClick(145 * pitchJitter, 0.22, 0.065, t);
+        this.playSynthClick(290 * pitchJitter, 0.09, 0.038, t + 0.035);
+        return;
+      }
 
       case 'impact': {
         // 4-pulse Milwaukee M12 impact hammer burst layered with metallic ring

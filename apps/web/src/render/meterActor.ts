@@ -793,7 +793,8 @@ export class MeterActor {
         metalThreshold: 1.01,
         matteRoughness: 0.44,
         matteMetalness: 0.22,
-        envMapIntensity: this.envMapIntensity
+        envMapIntensity: this.envMapIntensity,
+        castShadow: false
       });
       for (const m of res.meshes) {
         m.userData = { kind: 'meter_body', label: '3D Multimeter (Click to zoom onto LCD & dial)' };
@@ -810,7 +811,8 @@ export class MeterActor {
         metalThreshold: 1.01,
         matteRoughness: 0.44,
         matteMetalness: 0.08,
-        envMapIntensity: this.envMapIntensity
+        envMapIntensity: this.envMapIntensity,
+        castShadow: false
       });
       for (const m of dRes.meshes) {
         m.userData = { kind: 'meter_dial', label: 'Rotary Dial (Left-click: next mode / Right-click: prev mode)' };

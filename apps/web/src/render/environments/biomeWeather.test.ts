@@ -26,9 +26,10 @@ describe('v0.14.0 Pass 2 — 3D Yard Biomes & Milestone Patch Notes', () => {
     expect(desertDust.expFogDensity).toBeGreaterThan(0.03);
   });
 
-  it('consolidates player-facing Patch Notes cleanly under v0.14.0 milestone cards', () => {
-    expect(APP_VERSION).toBe('0.14.0');
-    expect(PATCH_NOTES[0].version).toBe('0.14.0');
+  it('consolidates player-facing Patch Notes cleanly under milestone cards', () => {
+    expect(APP_VERSION).toBe('0.15.0');
+    expect(PATCH_NOTES[0].version).toBe('0.15.0');
+    expect(PATCH_NOTES.some((p) => p.version === '0.14.0')).toBe(true);
     expect(PATCH_NOTES.length).toBeLessThanOrEqual(12);
     expect(PATCH_NOTES.length).toBeGreaterThanOrEqual(8);
   });

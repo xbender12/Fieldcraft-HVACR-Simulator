@@ -101,9 +101,9 @@ All 5 Modular Outdoor Residential Yard Blender Meshopt `.glb` assets (**`78.0 KB
     - Exposed front-left brass `gas_valve_union` (`[-0.098, 0.440, -0.114]`) hosts 14 instanced iridescent sky-blue soap bubbles (`PITCO_SOAP_BUBBLES_INST`, `0` DC idle / `+1` DC active) when Tool `[4] Soap` (`APPLY_SOAP_BUBBLES`) clears the NFPA 54 leak-check gate.
     - Quick-pop **`Hot Card`** bottom-toolbar modal (`HotSidePocketCardModal.tsx`) and Tablet Pocket Card #6 render shared `PITCO_DIAGNOSTIC_THRESHOLDS` with zero horizontal overflow at `1280×800` and `390×844` (`25–44 DC`, `0` GLB fallbacks).
 
-## 2D. Modular Kitbashing Prop Pack (`v0.15.0` Pass 1)
+## 2D. Modular Kitbashing Prop Pack & Procedural Lot Renderer (`v0.15.0`)
 
-16 reusable Blender-authored Meshopt `.glb` assets (`assets/blender/modular/*.blend` → `apps/web/public/models/modular/*.glb`, **`146.9 KB` total**, **`0` embedded images**, **`49/49` total project GLBs passing Khronos `gltf-validator` with `0` errors**) cataloged in the headless registry **`packages/catalog/src/propRegistry.ts`** (`MODULAR_PROP_REGISTRY`). Existing `apps/web/public/models/props/service_van.glb` and `ModelRegistry.SHARED_MODEL_URLS` (`totalExpected: 33`) remain untouched until Pass 2 wires procedural seeding.
+16 reusable Blender-authored Meshopt `.glb` assets (`assets/blender/modular/*.blend` → `apps/web/public/models/modular/*.glb`, **`146.9 KB` total**, **`0` embedded images**, **`49/49` total project GLBs passing Khronos `gltf-validator` with `0` errors**) cataloged in the headless registry **`packages/catalog/src/propRegistry.ts`** (`MODULAR_PROP_REGISTRY`). Existing `apps/web/public/models/props/service_van.glb` and `ModelRegistry.SHARED_MODEL_URLS` (`totalExpected: 33`) remain untouched while `ProceduralLotRenderer` loads modular GLBs directly by URL and reports `modularLoadedCount` (`16`).
 
 - **Conventions**: `1 unit = 1 meter`, linear-RGB scalar PBR materials (`prune({ keepLeaves: true })` strips unused `TEXCOORD_0` accessors just like existing repo GLBs), outward normals, bottom-centered pivot (`minY = 0.000 m`) except swinging obstacles (`hinge_x0`: `minX` within `7 mm` of `0`), props `< 800` tris (`44–530` tris), vehicle `< 2,500` tris (`1,668` tris).
 
@@ -125,6 +125,12 @@ All 5 Modular Outdoor Residential Yard Blender Meshopt `.glb` assets (**`78.0 KB
 | `clutter_bin_a.glb` | `obstacle` | `6.1 KB` / `220` | `0.620 × 0.386 × 0.420` | `bottom_center` | `Mat_Tote_Body`, `Mat_Tote_Lid` (dynamic `14 kg`) |
 | `clutter_bin_b.glb` | `obstacle` | `8.0 KB` / `352` | `0.530 × 0.923 × 0.587` | `bottom_center` | `Mat_Bin_Body`, `Mat_Bin_Trim` (dynamic `22 kg`) |
 | `service_van.glb` | `vehicle` | `26.5 KB` / `1,668` | `2.236 × 2.196 × 5.300` | `bottom_center` | `Mat_Van_Body`, `Mat_Van_DarkTrim`, `Mat_Van_MetalRack` (roof ladder rack + ladder + beacon) |
+
+- **Pass 2 Procedural Lot Integration (`lotGenerator.ts`, `clutterBinPhysics.ts`, `proceduralLotRenderer.ts`)**:
+  - **3-Layer Deterministic Lot Grammar**: Layer 1 places street/alley, driveway, van pose, building walls, work pad, fence segments, and entry obstacle (`yard_gate.glb` or `commercial_door_keypad.glb`); Layer 2 applies strict exclusion masks around van, walkways, entry swing, work pad, and buildings for brick/plank garden beds and alternating pavers; Layer 3 scatters `tree_canopy`, `shrub_*`, and `boulder_small` via 2D value noise with `>= 1.25 m` X fence clearance.
+  - **Batching & Draw-Call Hygiene (`20–22` DC live, `<= 45` DC ceiling)**: Merges static lot slabs and non-foliage props into 1 `ProceduralLotStatic_Matte` draw call (plus 1 biome-tintable `ProceduralLot_Foliage_Tint`, `MODULAR_SERVICE_VAN`, hinged gate/door, and instanced `clutter_bin_a`/`clutter_bin_b`). `clearBuiltLot()` calls `this.lotGroup.clear()` after `disposeObjectSubtree()` to prevent cross-seed mesh stacking. Redundant sun shadow casting is disabled on interior/small hardware/bag/meter/tablet/van sub-parts (`5` shadow casters outdoors), and eye-level occlusion hides `compressorGroup` (`y <= 0.72`) and `fanBladePivot` (`y < 0.68`) during front `Elec Bay` close-ups.
+  - **`KHR_mesh_quantization` Root-Scale & Grounding Contract**: `collapseSceneToSingleMesh()` decomposes `root.matrixWorld` and inverts **without scale** so quantized node scales (`KEYPAD_BOX` `0.08475`, `DOOR_LEAF` `1.05`) are preserved exactly; `DOOR_LEAF` and `MODULAR_YARD_GATE` align both `min.x` (hinge) and `min.y` (`Y = 0` floor contact) after bounding-box computation.
+  - **Floaty Clutter Bin Physics & 2D Property Map**: `ClutterBinPhysicsWorld` (`g = -6.2 m/s²`, 2 substeps, bounce/tumble/sleep, walk-bump kick, hold-LMB grab & toss, NaN guards) drives instanced bins, and `PropertyMapPanel.tsx` renders a live color-coded SVG map (legend, player heading arrow, commercial PIN badge, `Copy Seed`) with zero overflow at `1280×800` and `390×844`.
 
 ## 3. Named Socket & Raycast Interaction Contract
 

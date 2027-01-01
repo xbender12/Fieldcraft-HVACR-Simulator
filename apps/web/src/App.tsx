@@ -42,7 +42,8 @@ import {
   resolveActiveToolPerks,
   reviewFsrsCard,
   selectStartingCareerCity,
-  selectPostJobQuizItems
+  selectPostJobQuizItems,
+  type GeneratedPropertyLot
 } from '@hvac/sim-career';
 import { disposeToolShopStage, getShopStudioStats } from './render/toolShopStage.js';
 import { SimClient } from './worker/simClient.js';
@@ -96,6 +97,8 @@ import { PatchNotesModal } from './ui/PatchNotesModal.js';
 import { SettingsModal } from './ui/SettingsModal.js';
 import { JobCompleteModal } from './ui/JobCompleteModal.js';
 import { UsTerritoryMap } from './ui/UsTerritoryMap.js';
+import { KeypadModal } from './ui/KeypadModal.js';
+import { PropertyMapPanel } from './ui/PropertyMapPanel.js';
 import { APP_VERSION } from './data/patchNotes.js';
 import { DevDebugPanel, DevLogEntry } from './ui/DevDebugPanel.js';
 
@@ -154,9 +157,16 @@ export function App() {
   selectedSwapPartRef.current = selectedSwapPart;
   const [showSchematic, setShowSchematic] = useState(false);
   const [showHotCard, setShowHotCard] = useState(false);
+  const [showPropertyMap, setShowPropertyMap] = useState(false);
+  const [keypadCode, setKeypadCode] = useState<string | null>(null);
+  const [activeLot, setActiveLot] = useState<GeneratedPropertyLot | null>(null);
+  const [arrivalUnlocked, setArrivalUnlocked] = useState(true);
+  const [mapRefreshTick, setMapRefreshTick] = useState(0);
   const modalStateRef = useRef({
     showPatchNotes: false,
     showTerritory: false,
+    showPropertyMap: false,
+    showKeypad: false,
     showSchematic: false,
     showHotCard: false,
     showTablet: false,
@@ -329,7 +339,11 @@ export function App() {
   const send = (cmd: SimCommand) => {
     unlockAudio();
     const audio = audioRef.current;
-    if (cmd.type === 'PLACE_BAG') audio?.playCue('bag_place');
+    if (cmd.type === 'PLACE_BAG') {
+      audio?.playCue('bag_place');
+      setArrivalUnlocked(true);
+      sceneRef.current?.markArrivalReached();
+    }
     if (cmd.type === 'TOGGLE_BAG_OPEN') audio?.playCue('zipper');
     if (cmd.type === 'REMOVE_SCREW' || cmd.type === 'INSTALL_SCREW') {
       const driverPerks = resolveActiveToolPerks(
@@ -1509,6 +1523,28 @@ export function App() {
               setShowTablet(true);
             }
           }
+        },
+        onOpenKeypad: (accessCode) => {
+          setKeypadCode(accessCode);
+        },
+        onGateToggle: (open) => {
+          audioRef.current?.playCue('gate_latch');
+          flashToast(open ? 'Side-yard gate unlatched & opened.' : 'Side-yard gate closed.');
+        },
+        onBinClatter: () => {
+          audioRef.current?.playCue('bin_clatter');
+        },
+        onArrivalReached: () => {
+          setArrivalUnlocked(true);
+          flashToast('Unit reached — camera quick-jumps unlocked!');
+        },
+        onLotChanged: (lot) => {
+          setActiveLot(lot);
+          if (lot) {
+            setArrivalUnlocked(false);
+          } else {
+            setArrivalUnlocked(true);
+          }
         }
       });
       manager.setStepSimHook((dtMs) => sim.send({ type: 'STEP_SIM', dtMs }));
@@ -1665,7 +1701,7 @@ export function App() {
   }, [screen]);
 
   useEffect(() => {
-    const anyModal = showSettings || showPatchNotes || showTerritory || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
+    const anyModal = showSettings || showPatchNotes || showTerritory || showPropertyMap || !!keypadCode || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
     if (anyModal) {
       setHoverInfo(null);
     }
@@ -1675,7 +1711,7 @@ export function App() {
       sceneRef.current?.armWorldClickGuard(180);
     }
     prevAnyModalRef.current = anyModal;
-  }, [screen, showSettings, showPatchNotes, showTerritory, showTablet, showSchematic, showHotCard, invoice, snapshot?.pendingBlackBox]);
+  }, [screen, showSettings, showPatchNotes, showTerritory, showPropertyMap, keypadCode, showTablet, showSchematic, showHotCard, invoice, snapshot?.pendingBlackBox]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1707,6 +1743,12 @@ export function App() {
         if (ms.showPatchNotes) {
           modalCloseEscGuardUntilRef.current = now + 260;
           setShowPatchNotes(false);
+        } else if (ms.showKeypad) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setKeypadCode(null);
+        } else if (ms.showPropertyMap) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowPropertyMap(false);
         } else if (ms.showTerritory) {
           modalCloseEscGuardUntilRef.current = now + 260;
           setShowTerritory(false);
@@ -1744,9 +1786,9 @@ export function App() {
       }
 
       const msNow = modalStateRef.current;
-      const blockingModal = msNow.showSettings || msNow.showPatchNotes || msNow.showTerritory || msNow.hasPendingBlackBox;
+      const blockingModal = msNow.showSettings || msNow.showPatchNotes || msNow.showTerritory || msNow.showKeypad || msNow.hasPendingBlackBox;
       if (screenRef.current !== 'play' || blockingModal) return;
-      const overlayModalOpen = msNow.showSchematic || msNow.showHotCard || msNow.showTablet || msNow.hasInvoice;
+      const overlayModalOpen = msNow.showSchematic || msNow.showHotCard || msNow.showPropertyMap || msNow.showTablet || msNow.hasInvoice;
       const k = ev.key.toLowerCase();
       const plainKey = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
       const toolSlot: '1' | '2' | '3' | '4' | null = !plainKey
@@ -1785,8 +1827,14 @@ export function App() {
       }
       if (k === 't') {
         ev.preventDefault();
+        setShowPropertyMap(false);
         setTabletInitialTab('workorder');
         setShowTablet((prev) => !prev);
+      } else if (k === 'm') {
+        ev.preventDefault();
+        setShowTablet(false);
+        setShowSchematic(false);
+        setShowPropertyMap((prev) => !prev);
       } else if (k === 'l') {
         ev.preventDefault();
         const cur = simRef.current?.getSnapshot();
@@ -1884,7 +1932,10 @@ export function App() {
     setPrevInvoiceProfile(null);
     setShowSchematic(false);
     setShowHotCard(false);
+    setShowPropertyMap(false);
+    setKeypadCode(null);
     setShowTablet(false);
+    setArrivalUnlocked(ticket.environment?.seedSource === 'tutorial_fixed' || Boolean(ticket.isOnboarding) || Boolean(ticket.isMistakeLab));
     setHoverInfo(null);
     setMeterDeployed(false);
     setManifoldDeployed(false);
@@ -1982,10 +2033,12 @@ export function App() {
     flashToast(`Equipped ${tool.name}.`);
   };
 
-  const handleSelectStartingCity = (cityId: string) => {
+  const handleSelectStartingCity = (cityId: string, customMasterSeed?: string) => {
     const city = getUsCityById(cityId);
+    const base = selectStartingCareerCity(profileRef.current, cityId);
+    const withSeed = customMasterSeed ? { ...base, masterSeed: customMasterSeed } : base;
     const updated = ensureActiveDayCalls(
-      selectStartingCareerCity(profileRef.current, cityId),
+      withSeed,
       SPLIT_AC_FAULTS,
       PITCO_SG14_FAULTS
     );
@@ -2134,11 +2187,34 @@ export function App() {
   );
   const requiredDockTool =
     snapshot && settings.guidedHints ? getActiveObjective(snapshot, tapProbeTarget, selectedSwapPart)?.requiredDockTool ?? null : null;
+  // Lightweight 250ms live refresh strictly while 2D Property Map is visible
+  useEffect(() => {
+    if (!showPropertyMap && !showTablet) return;
+    const id = window.setInterval(() => setMapRefreshTick((n) => n + 1), 250);
+    return () => window.clearInterval(id);
+  }, [showPropertyMap, showTablet]);
+
+  const liveLotDebug = (() => {
+    void mapRefreshTick;
+    return (window as unknown as {
+      __SIM_DEBUG__?: {
+        getPropertyLotState?: () => {
+          playerPose?: { x: number; z: number; yaw: number };
+          gateOpen?: boolean;
+          doorUnlocked?: boolean;
+          bins?: Array<{ id: string; x: number; z: number; propId: string }>;
+        };
+      };
+    }).__SIM_DEBUG__?.getPropertyLotState?.();
+  })();
+
   const shouldPulseStow = requiredDockTool === 'stow' || (anyToolOut && allOnboardingStepsDone);
   const coachModalOpen = showSchematic || showTablet;
   modalStateRef.current = {
     showPatchNotes,
     showTerritory,
+    showPropertyMap,
+    showKeypad: !!keypadCode,
     showSchematic,
     showHotCard,
     showTablet,
@@ -2250,29 +2326,56 @@ export function App() {
                     >
                       {controlState.mode === 'walk' ? 'Walk' : 'Walk [Q]'}
                     </button>
+                    {activeLot && !arrivalUnlocked && (
+                      <span
+                        class="arrival-lock-hint"
+                        data-testid="arrival-lock-hint"
+                        title="Walk past the gate/door to the unit (or drop your tool bag) to unlock quick-jumps"
+                      >
+                        🔒 Walk to unit
+                      </span>
+                    )}
                     {isPitco ? (
                       <>
-                        <button class={camBtnClass('exterior')} onClick={() => focusCam('exterior')}>Unit</button>
-                        <button class={camBtnClass('bag')} onClick={() => focusCam('bag')}>Bag</button>
-                        <button class={camBtnClass('vat')} onClick={() => focusCam('vat')}>Vat</button>
-                        <button class={camBtnClass('control_bay')} onClick={() => focusCam('control_bay')}>Control Bay</button>
-                        <button class={camBtnClass('gas_valve')} onClick={() => focusCam('gas_valve')}>Gas Valve</button>
-                        <button class={camBtnClass('burners')} onClick={() => focusCam('burners')}>Burners</button>
-                        <button class={camBtnClass('meter')} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
+                        {arrivalUnlocked && activeLot && (
+                          <button class={camBtnClass('van')} onClick={() => focusCam('van')}>Van</button>
+                        )}
+                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('exterior')}>Unit</button>
+                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('bag')}>Bag</button>
+                        <button class={camBtnClass('vat')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('vat')}>Vat</button>
+                        <button class={camBtnClass('control_bay')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('control_bay')}>Control Bay</button>
+                        <button class={camBtnClass('gas_valve')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('gas_valve')}>Gas Valve</button>
+                        <button class={camBtnClass('burners')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('burners')}>Burners</button>
+                        <button class={camBtnClass('meter')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
                       </>
                     ) : (
                       <>
-                        <button class={camBtnClass('exterior')} onClick={() => focusCam('exterior')}>Unit</button>
-                        <button class={camBtnClass('bag')} onClick={() => focusCam('bag')}>Bag</button>
-                        <button class={camBtnClass('disconnect')} onClick={() => focusCam('disconnect')}>Disc</button>
-                        <button class={camBtnClass('electrical')} onClick={() => focusCam('electrical')}>Elec Bay</button>
-                        <button class={camBtnClass('meter')} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
-                        <button class={camBtnClass('valves')} onClick={() => focusCam('valves')}>Valves</button>
-                        <button class={camBtnClass('gauges')} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
-                        <button class={camBtnClass('compressor')} onClick={() => focusCam('compressor')}>Comp</button>
-                        <button class={camBtnClass('top_fan')} onClick={() => focusCam('top_fan')}>Top Fan</button>
+                        {arrivalUnlocked && activeLot && (
+                          <button class={camBtnClass('van')} data-testid="cam-btn-van" onClick={() => focusCam('van')}>Van</button>
+                        )}
+                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('exterior')}>Unit</button>
+                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('bag')}>Bag</button>
+                        <button class={camBtnClass('disconnect')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('disconnect')}>Disc</button>
+                        <button class={camBtnClass('electrical')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('electrical')}>Elec Bay</button>
+                        <button class={camBtnClass('meter')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
+                        <button class={camBtnClass('valves')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('valves')}>Valves</button>
+                        <button class={camBtnClass('gauges')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
+                        <button class={camBtnClass('compressor')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('compressor')}>Comp</button>
+                        <button class={camBtnClass('top_fan')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('top_fan')}>Top Fan</button>
                       </>
                     )}
+                    <button
+                      class={showPropertyMap ? 'active' : ''}
+                      data-testid="open-property-map-btn"
+                      onClick={() => {
+                        setShowTablet(false);
+                        setShowSchematic(false);
+                        setShowPropertyMap((prev) => !prev);
+                      }}
+                      title="Open color-coded 2D Property Map (M)"
+                    >
+                      Map [M]
+                    </button>
                   </div>
 
                   <div class="hud-top-right">
@@ -3102,6 +3205,11 @@ export function App() {
           guidedHints={settings.guidedHints}
           sessionPhotos={sessionPhotos}
           pinnedPhotoId={pinnedPhotoId}
+          lot={activeLot}
+          playerPose={liveLotDebug?.playerPose ?? null}
+          gateOpen={Boolean(liveLotDebug?.gateOpen)}
+          doorUnlocked={Boolean(liveLotDebug?.doorUnlocked)}
+          bins={liveLotDebug?.bins ?? []}
           onSnapPhoto={handleSnapPhoto}
           onPinPhoto={setPinnedPhotoId}
           onDeletePhoto={(id) => setSessionPhotos((prev) => prev.filter((p) => p.id !== id))}
@@ -3219,13 +3327,38 @@ export function App() {
 
       {showPatchNotes && <PatchNotesModal onClose={() => setShowPatchNotes(false)} />}
 
+      {keypadCode && (
+        <KeypadModal
+          expectedCode={keypadCode}
+          propertySeed={activeLot?.propertySeed ?? snapshot?.environment?.propertySeed ?? 'COM'}
+          onAudioCue={(cue) => audioRef.current?.playCue(cue)}
+          onUnlock={() => {
+            sceneRef.current?.unlockEntryObstacle();
+            setKeypadCode(null);
+            flashToast('Door unlocked — proceed to the equipment!');
+          }}
+          onClose={() => setKeypadCode(null)}
+        />
+      )}
+
+      {showPropertyMap && (
+        <PropertyMapPanel
+          lot={activeLot}
+          playerPose={liveLotDebug?.playerPose ?? null}
+          gateOpen={Boolean(liveLotDebug?.gateOpen)}
+          doorUnlocked={Boolean(liveLotDebug?.doorUnlocked)}
+          bins={liveLotDebug?.bins ?? []}
+          onClose={() => setShowPropertyMap(false)}
+        />
+      )}
+
       {showTerritory && (
         <UsTerritoryMap
           mode={profile.completedTicketIds.length === 0 ? 'new_career' : 'relocate'}
           profile={profile}
-          onSelectCity={(cityId) => {
+          onSelectCity={(cityId, customSeed) => {
             if (profile.completedTicketIds.length === 0) {
-              handleSelectStartingCity(cityId);
+              handleSelectStartingCity(cityId, customSeed);
             } else {
               handleRelocateCity(cityId);
               setShowTerritory(false);

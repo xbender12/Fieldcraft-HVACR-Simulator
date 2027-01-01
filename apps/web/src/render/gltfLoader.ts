@@ -27,6 +27,8 @@ export interface TwoBucketBatchOptions {
   /** Metalness threshold separating Matte/Dielectric from Satin/Polished Metal (default 0.45). */
   metalThreshold?: number;
   namePrefix?: string;
+  /** Whether produced batched meshes cast sun shadows (default true). */
+  castShadow?: boolean;
 }
 
 export interface TwoBucketBatchResult {
@@ -64,6 +66,7 @@ export function collapseGlbNodeToTwoBucketMeshes(
   }
   const threshold = options.metalThreshold ?? 0.45;
   const envMapIntensity = options.envMapIntensity ?? 1.0;
+  const castShadow = options.castShadow ?? true;
 
   // Leaf-mesh fast path: single-primitive GLB nodes like PANEL_ELEC or DISC_HANDLE have zero children,
   // so return and register them directly instead of dropping them!
@@ -84,7 +87,7 @@ export function collapseGlbNodeToTwoBucketMeshes(
         envMapIntensity
       });
       node.material = nextMat;
-      node.castShadow = true;
+      node.castShadow = castShadow;
       node.receiveShadow = true;
       rawMat.dispose();
       return {
@@ -171,7 +174,7 @@ export function collapseGlbNodeToTwoBucketMeshes(
     });
     matteMesh = new THREE.Mesh(mergeVertexColoredParts(matteParts), matteMat);
     matteMesh.name = `${prefix}_Matte`;
-    matteMesh.castShadow = true;
+    matteMesh.castShadow = castShadow;
     matteMesh.receiveShadow = true;
     node.add(matteMesh);
     meshes.push(matteMesh);
@@ -186,7 +189,7 @@ export function collapseGlbNodeToTwoBucketMeshes(
     });
     metalMesh = new THREE.Mesh(mergeVertexColoredParts(metalParts), metalMat);
     metalMesh.name = `${prefix}_Metal`;
-    metalMesh.castShadow = true;
+    metalMesh.castShadow = castShadow;
     metalMesh.receiveShadow = true;
     node.add(metalMesh);
     meshes.push(metalMesh);

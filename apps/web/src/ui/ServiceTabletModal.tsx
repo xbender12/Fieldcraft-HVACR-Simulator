@@ -34,14 +34,18 @@ import {
   generateDailyChallengeTicket,
   generateSeededPitcoTicket,
   generateSeededTicket,
+  generateShareableSeed,
   getCitiesInDistrict,
   getRankProgress,
   getUsCityById,
   isFollowUpReady,
-  US_CLIMATE_DISTRICTS
+  normalizeSeedCode,
+  US_CLIMATE_DISTRICTS,
+  type GeneratedPropertyLot
 } from '@hvac/sim-career';
 import { ToolShopPanel } from './ToolShopPanel.js';
 import { UsTerritoryMap } from './UsTerritoryMap.js';
+import { PropertyMapPanel } from './PropertyMapPanel.js';
 import {
   atmosphericPsia,
   REFRIGERANT_PT_SPECS,
@@ -62,6 +66,7 @@ export type TabletTab =
   | 'ptchart'
   | 'pocket'
   | 'dispatch'
+  | 'map'
   | 'territory'
   | 'shop';
 
@@ -118,6 +123,11 @@ interface Props {
   guidedHints?: boolean;
   sessionPhotos: SessionPhoto[];
   pinnedPhotoId: string | null;
+  lot?: GeneratedPropertyLot | null;
+  playerPose?: { x: number; z: number; yaw: number } | null;
+  gateOpen?: boolean;
+  doorUnlocked?: boolean;
+  bins?: Array<{ id: string; x: number; z: number; propId: string }>;
   onSnapPhoto: () => void;
   onPinPhoto: (id: string | null) => void;
   onDeletePhoto: (id: string) => void;
@@ -147,6 +157,11 @@ export function ServiceTabletModal({
   guidedHints = true,
   sessionPhotos,
   pinnedPhotoId,
+  lot = null,
+  playerPose = null,
+  gateOpen = false,
+  doorUnlocked = false,
+  bins = [],
   onSnapPhoto,
   onPinPhoto,
   onDeletePhoto,
@@ -399,25 +414,57 @@ export function ServiceTabletModal({
         </div>
 
         <div class="sandbox-env-row">
-          <label class="sandbox-env-label" htmlFor="sandbox-seed-input">Seed</label>
+          <label class="sandbox-env-label" htmlFor="sandbox-seed-input">Property Seed</label>
           <input
             id="sandbox-seed-input"
+            data-testid="sandbox-seed-input"
             type="text"
             class="sandbox-seed-input"
-            value={currentEnv.seed}
-            onInput={(ev) => updateSandboxEnv({ seed: (ev.target as HTMLInputElement).value })}
+            value={currentEnv.propertySeed ?? currentEnv.seed}
+            onInput={(ev) => updateSandboxEnv({ seed: (ev.target as HTMLInputElement).value, propertySeed: (ev.target as HTMLInputElement).value })}
           />
           <button
             type="button"
-            class="primary"
+            data-testid="sandbox-apply-seed-btn"
             style={{ fontSize: '10.5px', padding: '4px 8px' }}
             onClick={() => {
-              const rerolled = `SBX-${Math.floor(Math.random() * 0xffffff).toString(16).toUpperCase().padStart(6, '0')}`;
-              updateSandboxEnv({ seed: rerolled });
+              const code = normalizeSeedCode(currentEnv.propertySeed ?? currentEnv.seed, isPitco ? 'COM' : 'PHX');
+              updateSandboxEnv({ seed: code, propertySeed: code, applySeedFault: true });
             }}
           >
-            Reroll Seed
+            Apply Seed
           </button>
+          <button
+            type="button"
+            class="primary"
+            data-testid="sandbox-randomize-seed-btn"
+            style={{ fontSize: '10.5px', padding: '4px 8px' }}
+            onClick={() => {
+              const prefix = isPitco ? 'COM' : getUsCityById(currentEnv.cityId ?? DEFAULT_CAREER_CITY_ID).stateCode;
+              const rerolled = generateShareableSeed(prefix);
+              updateSandboxEnv({ seed: rerolled, propertySeed: rerolled, applySeedFault: true });
+            }}
+          >
+            Randomize Seed
+          </button>
+        </div>
+
+        <div class="sandbox-env-row">
+          <span class="sandbox-env-label">Lot Type</span>
+          <div class="env-pill-group">
+            {(['residential', 'commercial'] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                data-testid={`sandbox-lot-${kind}`}
+                class={`env-pill-btn ${(currentEnv.lotKind ?? (isPitco ? 'commercial' : 'residential')) === kind ? 'active' : ''}`}
+                disabled={isPitco && kind === 'residential'}
+                onClick={() => updateSandboxEnv({ lotKind: kind, applySeedFault: false })}
+              >
+                {kind === 'residential' ? 'Residential (Gate)' : 'Commercial (Keypad)'}
+              </button>
+            ))}
+          </div>
         </div>
 
         {!isPitco && (
@@ -640,6 +687,13 @@ export function ServiceTabletModal({
             Dispatch / Sandbox{isTabTarget('dispatch') && clickHereBadge}
           </button>
           <button
+            class={tab === 'map' ? 'active' : ''}
+            data-testid="tablet-tab-map"
+            onClick={() => setTab('map')}
+          >
+            Property Map
+          </button>
+          <button
             class={tab === 'territory' ? 'active' : ''}
             data-testid="tablet-tab-territory"
             onClick={() => setTab('territory')}
@@ -673,6 +727,34 @@ export function ServiceTabletModal({
                 <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '6px' }}>
                   Customer: {snapshot.ticket.customerName} • Ambient: {t.ambientTempF}°F • Elevation: {t.elevationFt} ft • Ref: {snapshot.refrigerant}
                 </div>
+                {(currentEnv.propertySeed || lot?.propertySeed || currentEnv.accessCode || lot?.entryObstacle.accessCode) && (
+                  <div class="workorder-seed-bar">
+                    <span class="chip cyan" data-testid="workorder-seed">
+                      Seed: {lot?.propertySeed ?? currentEnv.propertySeed ?? currentEnv.seed}
+                    </span>
+                    <button
+                      type="button"
+                      style={{ fontSize: '10px', padding: '2px 7px' }}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(lot?.propertySeed ?? currentEnv.propertySeed ?? currentEnv.seed);
+                      }}
+                    >
+                      Copy Seed
+                    </button>
+                    {(lot?.entryObstacle.accessCode || currentEnv.accessCode) && (
+                      <span class="chip amber" data-testid="workorder-access-code">
+                        Door PIN: {lot?.entryObstacle.accessCode ?? currentEnv.accessCode}#
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      style={{ fontSize: '10px', padding: '2px 7px' }}
+                      onClick={() => setTab('map')}
+                    >
+                      Open 2D Map
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div class="card">
@@ -1942,6 +2024,17 @@ export function ServiceTabletModal({
                 </div>
               </div>
             </>
+          )}
+
+          {tab === 'map' && (
+            <PropertyMapPanel
+              lot={lot}
+              playerPose={playerPose}
+              gateOpen={gateOpen}
+              doorUnlocked={doorUnlocked}
+              bins={bins}
+              embedded
+            />
           )}
 
           {tab === 'territory' && (

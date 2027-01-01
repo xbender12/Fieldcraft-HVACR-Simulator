@@ -275,7 +275,7 @@ export class PhysicalPartSwapController<K extends string> {
       const mesh = new THREE.Mesh(cfg.buildNewPartGeometry(key), mat);
       mesh.name = `STAGED_NEW_${String(key).toUpperCase()}`;
       mesh.position.set(spec.newRestPos[0], spec.newRestPos[1], spec.newRestPos[2]);
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.visible = false;
       mesh.userData = {
         kind: 'staged_new_part',
@@ -295,7 +295,7 @@ export class PhysicalPartSwapController<K extends string> {
       const oldMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.20 });
       const flyOld = new THREE.Mesh(oldGeo, oldMat);
       flyOld.name = `OLD_FLY_${String(key).toUpperCase()}`;
-      flyOld.castShadow = true;
+      flyOld.castShadow = false;
       flyOld.visible = false;
       this.flyingOldMeshes[key] = flyOld;
       this.root.add(flyOld);
@@ -630,7 +630,7 @@ export class PhysicalPartSwapController<K extends string> {
       this.swapTraysMesh = new THREE.Mesh(merged, this.swapTraysMat);
       this.swapTraysMesh.name = this.cfg.traysMeshName;
       this.swapTraysMesh.receiveShadow = true;
-      this.swapTraysMesh.castShadow = true;
+      this.swapTraysMesh.castShadow = false;
       this.root.add(this.swapTraysMesh);
     } else {
       this.swapTraysMesh.geometry.dispose();

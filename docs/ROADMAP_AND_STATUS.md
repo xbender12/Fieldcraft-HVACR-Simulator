@@ -1,8 +1,13 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.14.0`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.15.0`) from what is **planned next**.
 
 > **Milestone Versioning Convention:** Group multi-pass feature work under a single milestone version (e.g., `v0.14.0` covers both Pass 1 Territory Map/Economy and Pass 2 3D Biomes/Active Weather) instead of issuing micro-patch numbers per pass. Player-facing Patch Notes roll older micro-patches into crisp milestone cards while `docs/CHANGELOG.md` and git tags retain full history.
+
+## Implemented & Verified (`v0.15.0` — Modular Prop Kit, Seeded Procedural Lots, Arrival Obstacles, Floaty Clutter Bins & 2D Property Map)
+
+- [x] **Modular Kitbashing Prop Pack (`v0.15.0` Pass 1)**: 16 Blender-authored Meshopt `.glb` assets (`146.9 KB` total, `0` embedded images, `49/49` validated GLBs) covering foliage/garden kits (`fern_a/b/c`, `shrub_desert`, `shrub_lush`, `tree_canopy`), hardscape (`stepping_stone_a/b`, `landscape_brick`, `wood_plank`, `boulder_small`), arrival obstacles/bins (`yard_gate`, `commercial_door_keypad`, `clutter_bin_a/b`), and `service_van.glb`, registered in headless `packages/catalog/src/propRegistry.ts`.
+- [x] **Deterministic Seeded Procedural Lots, Arrival Obstacles, Floaty Bin Physics & 2D Property Map (`v0.15.0` Pass 2)**: Mulberry32 + FNV-1a shareable property seeds (`PHX-8492`, custom user strings, persisted `masterSeed` on New Career, Sandbox seed/lot controls reproducing layout + PIN + fault); 3-layer Residential & Commercial lot generator (`lotGenerator.ts`); `ProceduralLotRenderer` (`20–22` DC live, `lotGroup.clear()` leak-free, `KHR_mesh_quantization` root-scale preservation, grounded `Y = 0` gate & door); van spawn + locked quick-jumps until arrival/bag placement; interactive side-yard gate & 4-digit commercial `KeypadModal` (red → green LED); `ClutterBinPhysicsWorld` (`g = -6.2 m/s²`, walk-bump kick, hold-LMB grab & toss, hollow plastic clatter SFX); and color-coded live SVG `PropertyMapPanel` (`Map [M]` + Tablet tab, `0` overflow on `1280×800` & `390×844`). Verified: **6/6 typecheck, 141/141 Vitest, 49/49 validated GLBs, clean Vite build, 31/31 Playwright E2E, and 8 live Chromium screenshots (`20–22` DC, `0` errors)**.
 
 ## Implemented & Verified (`v0.14.0` — U.S. Climate Districts, 3D Outdoor Yard Biomes & Active Weather)
 

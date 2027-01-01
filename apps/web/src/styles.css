@@ -5999,3 +5999,304 @@ button.danger {
     flex-shrink: 0;
   }
 }
+
+/* =========================================================================
+   v0.15.0: Procedural Seed Lots, Commercial Keypad Modal, 2D Property Map
+   & Arrival Quick-Jump Hint
+   ========================================================================= */
+
+.arrival-lock-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.career-seed-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.workorder-seed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.keypad-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 165;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.68);
+  backdrop-filter: blur(4px);
+}
+
+.keypad-housing {
+  width: min(300px, 92vw);
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border: 2px solid #475569;
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+.keypad-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.keypad-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #cbd5e1;
+}
+
+.keypad-close {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.keypad-led {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.7);
+  border: 1px solid #334155;
+  color: #e2e8f0;
+}
+
+.keypad-led.granted {
+  border-color: #22c55e;
+  color: #86efac;
+}
+
+.keypad-led.denied {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.keypad-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.keypad-dot.granted {
+  background: #22c55e;
+  box-shadow: 0 0 10px #22c55e;
+}
+
+.keypad-dot.denied {
+  background: #ef4444;
+  box-shadow: 0 0 10px #ef4444;
+}
+
+.keypad-screen {
+  font-family: monospace;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-align: center;
+  padding: 10px 8px;
+  border-radius: 9px;
+  background: #0b1420;
+  border: 1.5px solid #38bdf8;
+  color: #7dd3fc;
+}
+
+.keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.keypad-btn {
+  height: 46px;
+  font-size: 17px;
+  font-weight: 800;
+  border-radius: 10px;
+  background: #334155;
+  border: 1px solid #64748b;
+  color: #f8fafc;
+}
+
+.keypad-btn:hover {
+  background: #475569;
+}
+
+.keypad-btn.clear {
+  font-size: 12px;
+  background: rgba(127, 29, 29, 0.55);
+  border-color: #ef4444;
+}
+
+.keypad-btn.enter {
+  background: rgba(22, 101, 52, 0.65);
+  border-color: #22c55e;
+}
+
+.keypad-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.propmap-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 145;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.68);
+  backdrop-filter: blur(4px);
+  padding: 14px;
+}
+
+.propmap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #f1f5f9;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.propmap-panel.modal {
+  width: min(820px, 95vw);
+  max-height: 90vh;
+  background: var(--bg-panel);
+  border: 1px solid #475569;
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+.propmap-panel.embedded {
+  width: 100%;
+}
+
+.propmap-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.propmap-head h3 {
+  margin: 0 0 4px 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.propmap-sub {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.propmap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.propmap-copy-btn {
+  font-size: 10.5px;
+  padding: 3px 8px;
+}
+
+.propmap-svg-wrap {
+  width: 100%;
+  background: #0b1220;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 6px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+}
+
+.propmap-svg {
+  width: 100%;
+  max-height: 54vh;
+  height: auto;
+  display: block;
+}
+
+.propmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.propmap-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.propmap-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.propmap-empty {
+  padding: 16px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px dashed #475569;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+@media (max-width: 720px) {
+  .propmap-panel.modal {
+    width: 96vw;
+    padding: 10px 11px;
+  }
+  .propmap-legend {
+    gap: 4px 8px;
+    font-size: 9.5px;
+  }
+  .career-seed-picker {
+    width: 100%;
+  }
+  .career-seed-picker input {
+    flex: 1;
+  }
+}

@@ -2,23 +2,41 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
-## [Unreleased — v0.15.0 Pass 1] - 2027-01-01
+## [0.15.0] - 2027-01-01
 
 ### Added
-- **Modular Kitbashing Prop Pack via Blender MCP (`assets/blender/modular/`, `apps/web/public/models/modular/`)**:
-  - Built, visually rendered/verified in Blender, Meshopt-optimized, and validated **16 lightweight reusable `.glb` assets** (**`146.9 KB` total**, **`0` embedded images**, exact `minY = 0` grounding):
-    - **Foliage & Slotted Garden Kit (6)**: `fern_a.glb`, `fern_b.glb`, `fern_c.glb` (3 distinct `garden_fern` variants, `390` tris each), `shrub_desert.glb` (`374` tris), `shrub_lush.glb` (`400` tris), and `tree_canopy.glb` (`530` tris, separate `Mat_TreeTrunk` + tintable `Mat_TreeCanopy`).
-    - **Atomic Hardscape (5)**: `stepping_stone_a.glb` (`44` tris), `stepping_stone_b.glb` (`50` tris), `landscape_brick.glb` (`44` tris), `wood_plank.glb` (`44` tris), and `boulder_small.glb` (`80` tris).
-    - **Arrival Obstacles & Bins (4)**: `yard_gate.glb` (`508` tris, `hinge_x0`, `SOCK_HINGE_AXIS`, `SOCK_GATE_LATCH`), `commercial_door_keypad.glb` (`488` tris, `hinge_x0`, independent root-level sibling `KEYPAD_BOX`, `SOCK_HINGE_AXIS`, `SOCK_DOOR_HANDLE`, `SOCK_KEYPAD_MOUNT`), `clutter_bin_a.glb` (`220` tris, dynamic `14 kg`), and `clutter_bin_b.glb` (`352` tris, dynamic `22 kg`).
-    - **Vehicle (1)**: `service_van.glb` (`1,668` tris, `26.5 KB`, white HVAC cargo van w/ roof ladder rack, ladder, alloy rims & beacon; kept separate from `apps/web/public/models/props/service_van.glb`).
-- **Typed Modular Prop & Kit Registry (`packages/catalog/src/propRegistry.ts`, `packages/catalog/test/propRegistry.test.ts`)**:
-  - Pure headless catalog (zero DOM/Three.js imports) defining all 16 assets with verified bounding footprints, pivot rules, `allowedZones`, `biomeTags`, `instanced` flags, `tintableMaterial`, `interactiveNodes`, and `physics` defaults, plus zone/biome filter helpers and a top-of-file guide for adding future `.glb` props.
-  - Re-exported from `packages/catalog/src/index.ts`; left `apps/web/src/data/patchNotes.ts`, `apps/web/src/render/modelRegistry.ts` (`totalExpected: 33`), and git tags untouched per Pass-1 rules.
+- **Modular Kitbashing Prop Pack via Blender MCP (Pass 1 — `assets/blender/modular/`, `apps/web/public/models/modular/`, `packages/catalog/src/propRegistry.ts`)**:
+  - Built, visually rendered/verified in Blender, Meshopt-optimized, and validated **16 lightweight reusable `.glb` assets** (**`146.9 KB` total**, **`0` embedded images**, exact `minY = 0` grounding): 6 foliage/garden assets (`fern_a/b/c`, `shrub_desert`, `shrub_lush`, `tree_canopy`), 5 hardscape pieces (`stepping_stone_a/b`, `landscape_brick`, `wood_plank`, `boulder_small`), 4 obstacles/bins (`yard_gate`, `commercial_door_keypad`, `clutter_bin_a`, `clutter_bin_b`), and `service_van.glb` (`1,668` tris).
+  - Registered all 16 assets in headless `MODULAR_PROP_REGISTRY` (`packages/catalog/src/propRegistry.ts` + `propRegistry.test.ts`), preserving `ModelRegistry.SHARED_MODEL_URLS` (`totalExpected: 33`).
+- **Master Career Seed & Shareable Property Seeds (Pass 2 — `packages/sim-career/src/seedPrng.ts`, `careerEngine.ts`, `dailyDispatch.ts`, `scenarioGenerator.ts`, `UsTerritoryMap.tsx`, `ServiceTabletModal.tsx`)**:
+  - Added deterministic Mulberry32 + FNV-1a string hashing (`hashSeedString`, `createSeededRng`, `normalizeSeedCode`, `generateShareableSeed`, `deriveChildSeed`, `deriveAccessCode`, `valueNoise2D`) supporting shareable codes like `PHX-8492` or custom user strings.
+  - Persisted `masterSeed` on New Career (with optional custom seed input & randomizer in `UsTerritoryMap.tsx`), derived deterministic per-job property seeds and commercial rotation in `dailyDispatch.ts`, and added Sandbox `Property Seed`, `Apply Seed`, `Randomize Seed`, and `Lot Type` (`Residential` / `Commercial`) controls reproducing identical lot layout, landscaping, obstacles, PIN, and active fault (`applySeedFault`).
+- **Smart 3-Layer Procedural Lot Generator (`packages/sim-career/src/lotGenerator.ts`, `proceduralLot.test.ts`)**:
+  - **Layer 1 (Architectural Grammar)**: Residential (Street → Driveway + Van → House/Garage → Walkable Path + Cedar Fence + Latched `yard_gate.glb` → Carrier AC pad) and Commercial (Loading Alley + Van → Building + `commercial_door_keypad.glb` → Carrier AC corral or Pitco SG14 kitchen).
+  - **Layer 2 (Exclusion Masks & Slotted Garden Beds)**: Strict clearance masks around van, walkways, entry swing, work pad, and buildings; evenly spaced brick/plank garden beds (`fern_a/b/c` or desert/lush equivalents) and alternating `stepping_stone_a/b` pavers.
+  - **Layer 3 (Value-Noise Scatter)**: Deterministic 2D value-noise scatter for `tree_canopy`, `shrub_*`, and `boulder_small` with fence-line and footprint padding (`1.25 m` X margin).
+- **Van Spawn, Clear-Once Arrival Obstacles & Floaty Clutter Bin Physics (`clutterBinPhysics.ts`, `proceduralLotRenderer.ts`, `fpsController.ts`, `sceneManager.ts`, `KeypadModal.tsx`, `synthEngine.ts`)**:
+  - Non-tutorial jobs spawn beside `service_van.glb` in Walk Mode with top-bar quick-jumps locked (`🔒 Walk to unit`) until reaching the unit or placing the tool bag; unlocking enables quick-jumps and adds a `Van` quick-jump button.
+  - Interactive hinged `yard_gate.glb` (click / `[E]` unlatches and clears walk collision) and `commercial_door_keypad.glb` (deterministic 4-digit PIN displayed on Work Order & 2D Property Map; tactile 3×4 `KeypadModal` unlocks door with red → green LED status).
+  - `ClutterBinPhysicsWorld` drives 3–6 instanced clutter bins (`clutter_bin_a`, `clutter_bin_b`) with slightly floaty `g = -6.2 m/s²` gravity, 2-substep collision/bounce/tumble/sleep settling, walk-bump kicks, hold-LMB grab & toss momentum, zero NaN/tunneling, and synthesized `gate_latch` / `keypad_beep` / `keypad_unlock` / `keypad_deny` / `bin_clatter` audio cues.
+- **Color-Coded 2D Property Map (`apps/web/src/ui/PropertyMapPanel.tsx`, `App.tsx`, `styles.css`)**:
+  - Live responsive SVG map accessible from both `Tablet → Property Map` and quick-toggle `Map [M]` modal (`M` hotkey), showing color-coded lot zones, legend, live player position/heading arrow, PIN badge on commercial lots, and `Copy Seed` button with zero overflow at `1280×800` and `390×844`.
+- **Debug Harness & Consolidated Patch Notes (`sceneManager.ts`, `patchNotes.ts`, `roadmapData.ts`)**:
+  - Added `getPropertyLotState()`, `unlockEntryObstacle()`, `openKeypadForActiveLot()`, `teleportToUnit()`, `simulateBinToss()`, and `getDrawCallBreakdown()` to `window.__SIM_DEBUG__`; bumped `APP_VERSION` to `0.15.0` and updated `patchNotes.ts` (`12` milestone cards) and `roadmapData.ts` (`49/49` validated Meshopt GLBs).
+
+### Fixed
+- **ProceduralLotRenderer GPU/Scene-Graph Leak (`proceduralLotRenderer.ts`)**: Added missing `this.lotGroup.clear()` after `disposeObjectSubtree(this.lotGroup)` in `clearBuiltLot()` so switching seeds/cities never stacks duplicate lot meshes (`54` DC → `20–22` DC).
+- **Draw-Call & Shadow-Caster Budgeting (`<= 45` DC Everywhere)**: Merged static lot slabs and non-foliage modular props into a single `ProceduralLotStatic_Matte` mesh (plus `ProceduralLot_Foliage_Tint` and instanced bins); added optional `castShadow` to `collapseGlbNodeToTwoBucketMeshes()`, disabled redundant shadow casting on small interior/bag/meter/tablet/van sub-parts (`5` shadow casters outdoors); added eye-level interior occlusion for `compressorGroup` & `fanBladePivot` during `Elec Bay` close-ups (`y < 0.68 m`); gated `shadowMap.needsUpdate` in `applyScenarioEnvironment()` to geometry/sun-angle changes; and hid legacy Carrier shrubs/van/door when `ProceduralLotRenderer` is active.
+- **`KHR_mesh_quantization` Root-Scale Preservation & Grounding (`proceduralLotRenderer.ts`, `lotGenerator.ts`)**: Preserved `root.scale` inside `collapseSceneToSingleMesh()` (fixing `KEYPAD_BOX` `11.8×` blow-up from `scale = 0.08475` and `DOOR_LEAF` `scale = 1.05` mismatch), grounded `DOOR_LEAF` and `MODULAR_YARD_GATE` cleanly to `Y = 0`, positioned the keypad LED flush at `eo.z + 0.118`, and tightened Layer-3 scatter X margin to `1.25 m` so zero foliage dots touch perimeter fences.
+- **E2E Suite Alignment (`tests/e2e/vertical-slice.spec.ts`)**: Updated `Test 1` / `Test 15` version assertions to `v0.15.0`, updated `Test 19` to unlock the commercial alley keypad door before verifying `Control Bay` occlusion, and added `Test 31` covering deterministic residential/commercial seeds, `KeypadModal` PIN unlock, floaty bin toss, arrival lock/unlock, and 2D Property Map overflow checks.
 
 ### Verified
-- `npm run validate:assets`: **49/49** GLBs PASS (`33` existing + `16` modular, `0` Khronos errors, `0` non-KTX2 images).
-- Post-quantization Node GLB audit confirmed exact `minY = 0` on all 16 modular assets, hinge `minX = -0.004 / -0.007`, props `44–530` tris (`< 800`), `service_van` `1,668` tris (`< 2,500`), dual trunk/canopy materials on `tree_canopy.glb`, and root-sibling `KEYPAD_BOX` on `commercial_door_keypad.glb`.
-- `npm run typecheck`, `npm test`, and `npm run build` verified green (details logged in commit `feat(v0.15.0-p1): blender modular prop kit and typed asset registry`).
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **15/15** Vitest files (**`141/141`** tests) PASS.
+- `npm run build`: clean Vite production build.
+- `npm run validate:assets`: **49/49** Meshopt GLBs PASS (`33` existing + `16` modular, `0` errors, `0` embedded images).
+- `npm run test:e2e`: **31/31** Playwright E2E tests verified green (`30/31` in batch + `Test 13` green on rerun; `Test 30` & `Test 31` re-verified green after visual QA fixes), strictly `<= 45` DC, `0` console/deprecation/page/network errors.
+- Live Playwright Chromium visual QA (`1280×800` & `390×844` across all 4 required scenes): Residential `PHX-8492` (`20` DC), Commercial alley + `KeypadModal` PIN unlock w/ red→green LED & full-height opening steel door (`22` DC), clutter bin mid-toss & settled (`y: 0.193 → 0.560 → 0.193`, `sleeping: true`, `22` DC), and 2D Property Map (`deskOverflow: false`, `mobOverflow: false`, zero fence-overlapping dots, `0` errors/warnings).
 
 ## [0.14.0] - 2027-01-01
 

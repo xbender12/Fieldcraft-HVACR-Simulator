@@ -191,6 +191,12 @@ export type KitchenLayoutPreset =
 
 export type EnvironmentLayoutPreset = YardLayoutPreset | KitchenLayoutPreset;
 
+export type PropertyLotKind = 'residential' | 'commercial';
+
+export type DrivewaySide = 'left' | 'right';
+
+export type PathStyle = 'straight' | 'l_turn';
+
 export interface ClimateSeasonRange {
   minF: number;
   maxF: number;
@@ -235,6 +241,9 @@ export interface ScenarioEnvironmentConfig {
   humidityPct?: number;
   weatherSurgePct?: number;
   weatherSurgeLabel?: string;
+  lotKind?: PropertyLotKind;
+  propertySeed?: string;
+  accessCode?: string;
 }
 
 export type RefrigerantId =
@@ -414,6 +423,7 @@ export interface SchematicRung {
 
 export type CameraPresetKey =
   | 'bag'
+  | 'van'
   | 'exterior'
   | 'disconnect'
   | 'electrical'
@@ -884,6 +894,7 @@ export interface VanPartStock {
 
 export interface CareerProfile {
   techName: string;
+  masterSeed?: string;
   level: number;
   xp: number;
   rank: CareerRank;
@@ -1162,8 +1173,13 @@ export type SandboxEnvironmentPatch = Partial<
     | 'cityName'
     | 'elevationFt'
     | 'humidityPct'
+    | 'lotKind'
+    | 'propertySeed'
+    | 'accessCode'
   >
->;
+> & {
+  applySeedFault?: boolean;
+};
 
 export type SimCommand =
   | { type: 'LOAD_TICKET'; ticket: JobTicket; mode: 'career' | 'sandbox'; refrigerantOverride?: RefrigerantId; ownedToolIds?: string[]; equippedByCat?: Partial<Record<ToolCategory, string>>; calendar?: CareerCalendarState }

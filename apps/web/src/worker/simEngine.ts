@@ -37,10 +37,13 @@ import {
 import {
   calculateJobInvoice,
   createFollowUpTicketRecord,
+  createSeededRng,
   defaultDateLabelForSeason,
+  deriveAccessCode,
   generateScenarioEnvironment,
   isDateLabelConsistentWithSeason,
   KITCHEN_LAYOUT_PRESETS,
+  normalizeSeedCode,
   TUTORIAL_FIXED_ENVIRONMENTS,
   YARD_LAYOUT_PRESETS
 } from '@hvac/sim-career';
@@ -2304,6 +2307,7 @@ function createSimEngineImpl(
       if (p.ambientTempF !== undefined && !Number.isFinite(p.ambientTempF)) {
         return emitSnapshot();
       }
+      const isPitco = isPitcoState(state);
       const nextSeason = p.season ?? state.environment.season;
       const nextDateLabel =
         p.calendarDateLabel !== undefined
@@ -2311,14 +2315,52 @@ function createSimEngineImpl(
           : p.season && p.season !== state.environment.season
             ? defaultDateLabelForSeason(nextSeason)
             : state.environment.calendarDateLabel;
+      const nextSeed = p.seed !== undefined
+        ? normalizeSeedCode(p.seed, isPitco ? 'COM' : 'PHX')
+        : state.environment.seed;
+      const nextPropertySeed = p.propertySeed !== undefined
+        ? normalizeSeedCode(p.propertySeed, isPitco ? 'COM' : 'PHX')
+        : p.seed !== undefined
+          ? nextSeed
+          : (state.environment.propertySeed ?? nextSeed);
+      const nextLotKind =
+        p.lotKind ?? state.environment.lotKind ?? (isPitco ? 'commercial' : 'residential');
+      const nextAccessCode =
+        nextLotKind === 'commercial'
+          ? (p.accessCode ?? deriveAccessCode(nextPropertySeed))
+          : undefined;
       const merged: ScenarioEnvironmentConfig = {
         ...state.environment,
         ...p,
+        seed: nextSeed,
+        propertySeed: nextPropertySeed,
+        lotKind: nextLotKind,
+        accessCode: nextAccessCode,
         seedSource: 'sandbox_rng',
         season: nextSeason,
         calendarDateLabel: nextDateLabel
       };
       applyEnvironmentUpdate(state, merged);
+      if (p.applySeedFault) {
+        const pool = isPitco ? PITCO_SG14_FAULTS : SPLIT_AC_FAULTS;
+        if (pool.length > 0) {
+          const rng = createSeededRng(`${nextPropertySeed}::FAULT`);
+          const primary = pool[Math.floor(rng() * pool.length)];
+          state.activeFaultIds = new Set([primary.id]);
+          state.ticket = {
+            ...state.ticket,
+            activeFaultIds: [primary.id],
+            customerComplaint: primary.symptoms[0] ?? state.ticket.customerComplaint
+          };
+          if (isPitco) {
+            state.fryer = createInitialFryerState(state.ticket, state.activeFaultIds, state.environment.ambientTempF);
+          } else {
+            applyFaultMutations(state);
+          }
+          recomputeSimulation(state, 0.25, true);
+          pushMsg(state, `Applied seed ${nextPropertySeed} (${nextLotKind}) — fault synced.`);
+        }
+      }
       return emitSnapshot();
     }
 

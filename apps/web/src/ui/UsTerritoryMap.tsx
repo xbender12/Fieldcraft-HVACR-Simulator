@@ -8,10 +8,12 @@ import {
   canRelocateToCity,
   DEFAULT_CAREER_CITY_ID,
   formatWeatherMoodLabel,
+  generateShareableSeed,
   getCitiesInDistrict,
   getUsCityById,
   getUsDistrictById,
   getWeatherSurgeInfo,
+  normalizeSeedCode,
   US_CITIES,
   US_CLIMATE_DISTRICTS
 } from '@hvac/sim-career';
@@ -20,7 +22,7 @@ interface Props {
   mode: 'new_career' | 'relocate';
   profile: CareerProfile;
   embedded?: boolean;
-  onSelectCity: (cityId: string) => void;
+  onSelectCity: (cityId: string, customMasterSeed?: string) => void;
   onClose?: () => void;
 }
 
@@ -83,6 +85,9 @@ export function UsTerritoryMap({
   const [activeDistrictId, setActiveDistrictId] = useState<UsDistrictId | null>(null);
   const [hoveredDistrictId, setHoveredDistrictId] = useState<UsDistrictId | null>(null);
   const [selectedCityId, setSelectedCityId] = useState<string>(currentBaseCityId);
+  const [careerSeedInput, setCareerSeedInput] = useState<string>(
+    profile.masterSeed ?? generateShareableSeed(getUsCityById(currentBaseCityId).stateCode)
+  );
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -132,7 +137,10 @@ export function UsTerritoryMap({
       setFeedbackMsg(`Relocated base to ${selectedCity.name}, ${selectedCity.stateCode}!`);
       return;
     }
-    onSelectCity(selectedCity.id);
+    onSelectCity(
+      selectedCity.id,
+      mode === 'new_career' ? normalizeSeedCode(careerSeedInput, selectedCity.stateCode) : undefined
+    );
   };
 
   const ctaDisabled = mode === 'relocate' && !relocCheck.allowed;
@@ -419,6 +427,26 @@ export function UsTerritoryMap({
             )}
           </div>
           <div class="drawer-cta-wrap">
+            {mode === 'new_career' && (
+              <div class="career-seed-picker">
+                <input
+                  type="text"
+                  data-testid="career-seed-input"
+                  aria-label="Master Career Seed"
+                  class="sandbox-seed-input"
+                  style={{ width: '112px' }}
+                  value={careerSeedInput}
+                  onInput={(ev) => setCareerSeedInput((ev.target as HTMLInputElement).value)}
+                />
+                <button
+                  type="button"
+                  style={{ fontSize: '10px', padding: '5px 8px' }}
+                  onClick={() => setCareerSeedInput(generateShareableSeed(selectedCity.stateCode))}
+                >
+                  Random
+                </button>
+              </div>
+            )}
             <button
               type="button"
               data-testid="territory-cta-btn"

@@ -14,9 +14,24 @@ export interface PatchNoteRelease {
  * Keep in sync with `docs/CHANGELOG.md` on every milestone release (enforced by AGENTS.md).
  * Multi-pass features roll up into clean milestone cards rather than micro-patch sprawl.
  */
-export const APP_VERSION = '0.14.0';
+export const APP_VERSION = '0.15.0';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.15.0',
+    date: '2027-01-01',
+    badge: 'PROCEDURAL LOTS & OBSTACLES',
+    title: 'Modular Blender Prop Kit, Seeded Lots, Arrival Obstacles & 2D Property Map',
+    summary:
+      'Brings 16 new Blender-authored modular prop GLBs (49/49 validated) together with deterministic Master & shareable Property Seeds, a 3-layer Residential/Commercial lot generator, van-to-unit arrival gameplay, latched gates, numeric keypad doors, playfully floaty clutter bin physics, and a color-coded 2D Property Map.',
+    highlights: [
+      { tag: '3D', text: '16-Asset Modular Blender Prop Kit (`146.9 KB` Meshopt): Adds 3 fern variants, desert agave & lush yard shrubs, tintable canopy tree, slate/sandstone pavers, border brick, cedar plank, granite boulder, hinged side-yard gate, commercial steel door + numeric keypad box, tote/roll-cart clutter bins, and a roof-rack HVAC service van (all instanced under <= 45 draw calls).' },
+      { tag: 'NEW', text: 'Master Career Seed & Shareable Property Seeds: Pick or randomize a Master Career Seed on New Career to drive deterministic daily calls, weather, and child Property Seeds (e.g. `PHX-8492`). Type any seed in Sandbox + `Apply Seed` to reproduce the exact lot, landscaping, access code, and fault identically.' },
+      { tag: 'NEW', text: 'Smart 3-Layer Lot Generator: Rule-based lot grammar connects Street → Driveway+Van → Building → Path/Entry → Work Pad for Residential (Carrier AC) and Commercial (Pitco SG14 / Commercial AC), stamps brick/plank garden beds & alternating pavers via strict exclusion masks, and scatters biome-matched foliage with 2D value noise.' },
+      { tag: 'NEW', text: 'Van Spawn, Gate/Keypad Obstacles & Floaty Clutter Bins: Non-tutorial jobs spawn beside your Service Van with top-bar quick-jumps locked until arrival (unlocks `Van` jump back). Unlatch side-yard gates (`yard_gate`), unlock commercial doors with a 4-digit PIN keypad, and kick/grab/toss playfully floaty (~63% gravity) storage totes & roll-carts.' },
+      { tag: 'NEW', text: 'Color-Coded 2D Property Map (`Map [M]` & Tablet): Live SVG overhead lot map showing street, driveway, van, building, path, work pad, fence, gate/keypad door (with PIN badge), garden beds, foliage, clutter bins, live player position/heading arrow, and one-click Copy Seed.' }
+    ]
+  },
   {
     version: '0.14.0',
     date: '2027-01-01',

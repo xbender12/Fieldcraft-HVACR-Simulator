@@ -570,6 +570,7 @@ export class YardLayout {
   private persistentMats: THREE.Material[] = [];
 
   private activePreset: YardLayoutPreset = 'open_patio';
+  private suppressOuterFences = false;
   private activeSeason: Season = 'summer';
   private activeTimeOfDay: TimeOfDay = 'midday';
   private envMapIntensity = 1.0;
@@ -700,6 +701,16 @@ export class YardLayout {
     return this.activePreset;
   }
 
+  public setSuppressOuterFences(suppress: boolean): boolean {
+    if (this.suppressOuterFences === suppress) return false;
+    this.suppressOuterFences = suppress;
+    if (this.glbsLoaded) {
+      this.rebuildForPreset(this.activePreset);
+      return true;
+    }
+    return false;
+  }
+
   public getWalkBounds(): { x: [number, number]; z: [number, number] } {
     const spec = YARD_LAYOUT_SPECS[this.activePreset];
     return { x: [...spec.walkBoundsX], z: [...spec.walkBoundsZ] };
@@ -797,8 +808,8 @@ export class YardLayout {
     // Left border north of apron (x=-0.75, z=-0.56..+0.54)
     pushStaticBox(edgeT, edgeH, 1.10, -0.752, edgeTop, -0.01, edgeCol);
 
-    // Grounded concrete driveway apron beneath Career/Daily Call service_van (+0 DC, clear of shrub_l0!)
-    if (preset === 'open_patio' || preset === 'right_breezeway_shrubs') {
+    // Grounded concrete driveway apron beneath legacy Career/Daily Call service_van (+0 DC)
+    if (!this.suppressOuterFences && (preset === 'open_patio' || preset === 'right_breezeway_shrubs')) {
       pushStaticBox(2.60, 0.030, 4.30, -3.12, -0.020, 2.47, 0x9aa3ae);
       pushStaticBox(2.58, 0.004, 0.022, -3.12, -0.0185, 1.80, 0x64748b);
       pushStaticBox(2.58, 0.004, 0.022, -3.12, -0.0185, 3.25, 0x64748b);
@@ -816,10 +827,12 @@ export class YardLayout {
         fenceDims = { width: fenceSize.x, depth: fenceSize.z };
       }
     }
-    const allSlots: YardModulePlacement[] = [
-      ...spec.placements,
-      ...buildFenceRunPlacements(spec.fenceRuns, fenceDims, FENCE_Y)
-    ];
+    const baseSlots = this.suppressOuterFences
+      ? spec.placements.filter((s) => s.modelKey !== 'yard_shrub_cluster')
+      : spec.placements;
+    const allSlots: YardModulePlacement[] = this.suppressOuterFences
+      ? [...baseSlots]
+      : [...baseSlots, ...buildFenceRunPlacements(spec.fenceRuns, fenceDims, FENCE_Y)];
 
     for (const slot of allSlots) {
       const asset = this.glbTemplates.get(slot.modelKey);
@@ -984,7 +997,7 @@ export class YardLayout {
       });
       const foliageMesh = new THREE.Mesh(foliageGeo, foliageMat);
       foliageMesh.name = 'YardFoliage_Matte';
-      foliageMesh.castShadow = true;
+      foliageMesh.castShadow = false;
       foliageMesh.receiveShadow = true;
       this.glbGroup.add(foliageMesh);
       this.foliageMat = foliageMat;

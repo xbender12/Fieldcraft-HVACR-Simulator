@@ -69,6 +69,7 @@ export const ROADMAP_CATEGORIES: readonly RoadmapCategory[] = [
       { name: 'Modular Commercial Kitchen Kit', detail: '5 GLBs across 3 presets (Wide Cookline, Tight Diner Corner, Prep Alcove) batched to 2 static DC.', status: 'live' },
       { name: 'Calendar Seasons & Atmosphere', detail: 'Spring/Summer/Fall/Winter foliage & temps, Morning/Midday/Golden Hour/Dusk lighting & sconces.', status: 'live' },
       { name: 'U.S. Climate Districts, 3D Biomes & Weather', detail: '6 IECC districts, 18 NOAA/BLS cities, zoomable U.S. map, relocation, 3D yard biomes & active rain/snow/dust.', status: 'live' },
+      { name: 'Seeded Property Lots, Obstacles & 2D Map', detail: 'Shareable Property Seeds, 3-layer Residential/Commercial lots, van spawn, latched gates, PIN keypads, floaty bins & live 2D Property Map.', status: 'live' },
       { name: 'Dedicated Shop Electrical Bench', detail: 'Stage 0 interactive trainer board for meter modes, voltage drops & ladder practice.', status: 'planned' }
     ]
   },
@@ -89,7 +90,7 @@ export const ROADMAP_CATEGORIES: readonly RoadmapCategory[] = [
     title: 'Polish & Optimization',
     summary: 'Smooth mobile-first WebGL 2 performance, realistic sound & accessibility.',
     items: [
-      { name: '33/33 Validated Meshopt GLBs', detail: '2-bucket Metal/Matte batching, <= 45 draw calls, Khronos validation & zero silent fallbacks.', status: 'live' },
+      { name: '49/49 Validated Meshopt GLBs', detail: '33 OEM/unit/tool/kit + 16 modular prop kit GLBs, instanced rendering, <= 45 draw calls, Khronos validation & zero silent fallbacks.', status: 'live' },
       { name: '4-Tier Graphics, LOD & Leak Guards', detail: 'Auto/Potato/Performance/Balanced/Max presets, centralized disposal & flat GPU memory plateaus.', status: 'live' },
       { name: 'Hybrid Realistic Audio Engine', detail: '5 mixer buses, Adventure/Horizon/Goth House menu music & zero-stacking ambient teardown.', status: 'live' },
       { name: 'PWA Offline Cache & CVD Mode', detail: 'Service Worker asset caching, Okabe-Ito colorblind encoding & mobile 390×844 layout.', status: 'live' },

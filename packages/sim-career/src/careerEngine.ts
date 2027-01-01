@@ -32,6 +32,7 @@ import {
   rollDailyCityWeather
 } from './usClimateDistricts.js';
 import { runWorkspaceIntegrityCheck } from './toolBag.js';
+import { generateShareableSeed, normalizeSeedCode } from './seedPrng.js';
 
 const VALID_RANKS: readonly CareerRank[] = [
   'Apprentice',
@@ -411,8 +412,14 @@ export function hydrateLegacyCareerProfile(
       ? raw.activeWeather
       : rollDailyCityWeather(selectedCity, calendar.season, calendar.inGameDay, calendar.year);
 
+  const masterSeed =
+    typeof raw.masterSeed === 'string' && raw.masterSeed.trim().length > 0
+      ? normalizeSeedCode(raw.masterSeed, selectedCity.stateCode)
+      : defaults.masterSeed;
+
   return {
     techName,
+    masterSeed,
     level,
     xp,
     rank,
@@ -442,7 +449,8 @@ export function hydrateLegacyCareerProfile(
 
 export function createInitialCareerProfile(
   baselineTools: ToolDef[],
-  startingCityId: string = DEFAULT_CAREER_CITY_ID
+  startingCityId: string = DEFAULT_CAREER_CITY_ID,
+  customMasterSeed?: string
 ): CareerProfile {
   const ownedToolIds = baselineTools.filter((t) => t.tier === 'baseline').map((t) => t.id);
   const equippedToolsByCategory: CareerProfile['equippedToolsByCategory'] = {};
@@ -455,9 +463,13 @@ export function createInitialCareerProfile(
   const city = getUsCityById(startingCityId);
   const calendar = createInitialCareerCalendar(city.id);
   const activeWeather = rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
+  const masterSeed = customMasterSeed?.trim()
+    ? normalizeSeedCode(customMasterSeed, city.stateCode)
+    : generateShareableSeed(city.stateCode);
 
   return {
     techName: 'Apprentice Tech',
+    masterSeed,
     level: 1,
     xp: 0,
     rank: 'Apprentice',

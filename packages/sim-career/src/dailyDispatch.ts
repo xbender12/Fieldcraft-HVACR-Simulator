@@ -16,6 +16,7 @@ import {
   pickWeightedCarrierFault,
   rollDailyCityWeather
 } from './usClimateDistricts.js';
+import { deriveAccessCode, deriveChildSeed, hashSeedString } from './seedPrng.js';
 
 function baseXpForTier(tier: 1 | 2 | 3 | 4): number {
   if (tier === 1) return 80;
@@ -35,9 +36,13 @@ export function generateDailyDispatchCalls(
   pitcoFaults: FaultSpec[],
   calendar: CareerCalendarState,
   cityId?: string,
-  activeWeather?: DailyWeatherRoll
+  activeWeather?: DailyWeatherRoll,
+  masterSeed?: string
 ): DailyDispatchCall[] {
-  const daySeed = dateStringToSeed(`FIELDCRAFT-DAY-${calendar.year}-${calendar.dayOfYear}-${calendar.inGameDay}`);
+  const effectiveMasterSeed = masterSeed?.trim() || `FC-${calendar.year}`;
+  const daySeed = hashSeedString(
+    `${effectiveMasterSeed}-DAY-${calendar.year}-${calendar.dayOfYear}-${calendar.inGameDay}`
+  );
   const city = getUsCityById(cityId ?? calendar.regionId ?? DEFAULT_CAREER_CITY_ID);
   const weatherRoll =
     activeWeather && activeWeather.cityId === city.id && activeWeather.inGameDay === calendar.inGameDay
@@ -47,6 +52,13 @@ export function generateDailyDispatchCalls(
   const roundTo5 = (usd: number) => Math.round(usd / 5) * 5;
 
   // 1. Standard Carrier AC call (regionally weighted faults + city climate + BLS pay + weather surge)
+  const acPropertySeed = deriveChildSeed(
+    effectiveMasterSeed,
+    `D${calendar.inGameDay}-AC-${city.id}`,
+    city.stateCode
+  );
+  const acLotKind: 'residential' | 'commercial' =
+    calendar.inGameDay % 3 === 2 ? 'commercial' : 'residential';
   const acRng = mulberry32(daySeed ^ 0x1a2b3c ^ dateStringToSeed(city.id));
   const weightedPrimary = pickWeightedCarrierFault(carrierFaults, city, acRng);
   const acTicketBase = generateSeededTicket(carrierFaults, daySeed ^ 0x1a2b3c, {
@@ -67,17 +79,23 @@ export function generateDailyDispatchCalls(
     }
   }
   const acEnv = generateScenarioEnvironment({
-    seed: `DAY-${calendar.inGameDay}-AC-${calendar.year}-${city.id}`,
+    seed: acPropertySeed,
     seedSource: 'career_calendar',
     applianceId: acTicketBase.applianceId,
     calendar,
     cityId: city.id,
-    dailyWeather: weatherRoll
+    dailyWeather: weatherRoll,
+    overrides: {
+      lotKind: acLotKind,
+      propertySeed: acPropertySeed,
+      ...(acLotKind === 'commercial' ? { accessCode: deriveAccessCode(acPropertySeed) } : {})
+    }
   });
   const acBaseScaled = roundTo5(acTicketBase.basePayoutUsd * city.payMultiplier * surgeMult);
   const acTicket: JobTicket = {
     ...acTicketBase,
     activeFaultIds: acFaultIds,
+    siteType: acLotKind === 'commercial' ? 'commercial_rooftop' : 'residential_pad',
     customerComplaint: weightedPrimary.symptoms[0] ?? acTicketBase.customerComplaint,
     ambientTempF: weatherRoll.ambientTempF,
     elevationFt: city.elevationFt,
@@ -94,16 +112,26 @@ export function generateDailyDispatchCalls(
   };
 
   // 2. Standard Pitco SG14 call (indoor commercial kitchen mechanics unchanged)
+  const fryPropertySeed = deriveChildSeed(
+    effectiveMasterSeed,
+    `D${calendar.inGameDay}-FRY`,
+    'FRY'
+  );
   const fryTicketBase = generateSeededPitcoTicket(pitcoFaults, daySeed ^ 0x4d5e6f, {
     ticketId: `DAY${calendar.inGameDay}-FRY`,
     maxFaults: calendar.inGameDay % 4 === 0 ? 2 : 1,
     careerTier: calendar.inGameDay % 4 === 0 ? 2 : 1
   });
   const fryEnv = generateScenarioEnvironment({
-    seed: `DAY-${calendar.inGameDay}-FRY-${calendar.year}`,
+    seed: fryPropertySeed,
     seedSource: 'career_calendar',
     applianceId: fryTicketBase.applianceId,
-    calendar
+    calendar,
+    overrides: {
+      lotKind: 'commercial',
+      propertySeed: fryPropertySeed,
+      accessCode: deriveAccessCode(fryPropertySeed)
+    }
   });
   const fryTicket: JobTicket = {
     ...fryTicketBase,
@@ -117,11 +145,21 @@ export function generateDailyDispatchCalls(
   const isManometerCall = calendar.inGameDay % 2 === 1;
   let specTicket: JobTicket;
   if (isManometerCall) {
+    const specPropertySeed = deriveChildSeed(
+      effectiveMasterSeed,
+      `D${calendar.inGameDay}-SPEC-MANO`,
+      'SPEC'
+    );
     const specEnv = generateScenarioEnvironment({
-      seed: `DAY-${calendar.inGameDay}-SPEC-MANO-${calendar.year}`,
+      seed: specPropertySeed,
       seedSource: 'career_calendar',
       applianceId: PITCO_SG14_APPLIANCE_ID,
-      calendar
+      calendar,
+      overrides: {
+        lotKind: 'commercial',
+        propertySeed: specPropertySeed,
+        accessCode: deriveAccessCode(specPropertySeed)
+      }
     });
     const specFault =
       pitcoFaults.find((f) => f.id === 'pitco_weak_thermopile') ??
@@ -271,7 +309,7 @@ export function ensureActiveDayCalls(
 
   const generated = hasCurrentDayCalls
     ? profile.activeDayCalls
-    : generateDailyDispatchCalls(carrierFaults, pitcoFaults, calendar, city.id, weather);
+    : generateDailyDispatchCalls(carrierFaults, pitcoFaults, calendar, city.id, weather, profile.masterSeed);
   return {
     ...profile,
     selectedCityId: city.id,

@@ -315,7 +315,7 @@ export class ToolBagActor {
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.32 })
     );
     matTemp.forEach((g) => g.dispose());
-    this.matAndDishMesh.castShadow = true;
+    this.matAndDishMesh.castShadow = false;
     this.matAndDishMesh.receiveShadow = true;
     this.matAndDishMesh.visible = false;
     this.root.add(this.matAndDishMesh);
@@ -371,7 +371,7 @@ export class ToolBagActor {
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 })
     );
     this.proceduralFrameMesh = frameMesh;
-    frameMesh.castShadow = true;
+    frameMesh.castShadow = false;
     frameMesh.receiveShadow = true;
     frameMesh.userData = { kind: 'tool_bag', label: 'Tool Bag (Click to open/close)' };
     this.occluderMeshes.push(frameMesh);
@@ -417,7 +417,7 @@ export class ToolBagActor {
     );
     this.proceduralFlapMesh = flap;
     flap.position.y = 0.094;
-    flap.castShadow = true;
+    flap.castShadow = false;
     flap.userData = { kind: 'tool_bag', label: 'Tool Bag Flap (Click to open/close)' };
     this.occluderMeshes.push(flap);
     this.flapPivot.add(flap);
@@ -447,7 +447,7 @@ export class ToolBagActor {
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.28 });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(pos[0], pos[1], pos[2]);
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.visible = false;
       mesh.userData = { kind: 'bag_tool', toolId: id, label };
       this.toolMeshes.push({ id, mesh, mat });
@@ -544,7 +544,7 @@ export class ToolBagActor {
     this.proceduralTabMesh = this.tabletMesh;
     this.tabletMesh.position.set(-0.20, 0.016, 0.875);
     this.tabletMesh.rotation.set(0.06, -0.14, 0);
-    this.tabletMesh.castShadow = true;
+    this.tabletMesh.castShadow = false;
     this.tabletMesh.visible = false;
     this.tabletMesh.userData = {
       kind: 'service_tablet',
@@ -786,7 +786,7 @@ export class ToolBagActor {
     if (!this.stowedToolsBatchMesh) {
       this.stowedToolsBatchMesh = new THREE.Mesh(merged, this.stowedToolsBatchMat);
       this.stowedToolsBatchMesh.name = 'BagStowedTools_Merged';
-      this.stowedToolsBatchMesh.castShadow = true;
+      this.stowedToolsBatchMesh.castShadow = false;
       this.stowedToolsBatchMesh.userData = {
         kind: 'tool_bag',
         label: 'Tool Bag (Click to open/close)'
@@ -1060,7 +1060,7 @@ export class ToolBagActor {
           });
           const stationMesh = new THREE.Mesh(stationGeo, stationMat);
           stationMesh.name = 'BagStation_Merged';
-          stationMesh.castShadow = true;
+          stationMesh.castShadow = false;
           stationMesh.receiveShadow = true;
           stationMesh.userData = { kind: 'tool_bag', label: 'Tool Bag (Click to open/close)' };
           this.proceduralFrameMesh.visible = false;
@@ -1073,7 +1073,7 @@ export class ToolBagActor {
         }
       }
       if (flapNode) {
-        const fRes = collapseGlbNodeToTwoBucketMeshes(flapNode, { namePrefix: 'BagFlap', metalThreshold: 1.01, matteRoughness: 0.84, matteMetalness: 0.06 });
+        const fRes = collapseGlbNodeToTwoBucketMeshes(flapNode, { namePrefix: 'BagFlap', metalThreshold: 1.01, matteRoughness: 0.84, matteMetalness: 0.06, castShadow: false });
         for (const fm of [fRes.matteMat, fRes.metalMat]) {
           if (fm && !this.flapHighlightMats.includes(fm)) this.flapHighlightMats.push(fm);
         }
@@ -1091,7 +1091,7 @@ export class ToolBagActor {
       for (const [nodeName, toolId, label] of toolDefs) {
         const tn = bagAsset.scene.getObjectByName(nodeName);
         if (!tn) continue;
-        const tRes = collapseGlbNodeToTwoBucketMeshes(tn, { namePrefix: nodeName, metalThreshold: 1.01, matteRoughness: 0.44, matteMetalness: 0.24 });
+        const tRes = collapseGlbNodeToTwoBucketMeshes(tn, { namePrefix: nodeName, metalThreshold: 1.01, matteRoughness: 0.44, matteMetalness: 0.24, castShadow: false });
         const seenMat = new Set<THREE.MeshStandardMaterial>();
         const mats: THREE.MeshStandardMaterial[] = [];
         for (const m of [tRes.matteMat, tRes.metalMat]) {
@@ -1130,7 +1130,8 @@ export class ToolBagActor {
         namePrefix: 'TabletChassis',
         metalThreshold: 1.01,
         matteRoughness: 0.52,
-        matteMetalness: 0.16
+        matteMetalness: 0.16,
+        castShadow: false
       });
       for (const m of cRes.meshes) {
         m.userData = { kind: 'service_tablet', label: 'Field Service Tablet (Click or press T)' };

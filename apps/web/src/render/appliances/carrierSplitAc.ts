@@ -278,6 +278,10 @@ export class CarrierSplitAcRig {
   private readonly staticUnitFallbackParts: Array<{ geo: THREE.BufferGeometry; color: number; matrix?: THREE.Matrix4 }> = [];
   private readonly staticVanFallbackParts: Array<{ geo: THREE.BufferGeometry; color: number; matrix?: THREE.Matrix4 }> = [];
   private shrubInstMesh: THREE.InstancedMesh | null = null;
+  private frontDecalMesh: THREE.Mesh | null = null;
+  private vanDoorMesh: THREE.Mesh | null = null;
+  private glbServiceVanNode: THREE.Object3D | null = null;
+  private proceduralLotActive = false;
   private glbPropLoadedCount = 0;
   private currentVariation: JobsiteVariation | null = null;
   private lastEnvMapIntensity = 1.0;
@@ -776,6 +780,7 @@ export class CarrierSplitAcRig {
     );
     vanDoorMesh.rotation.y = Math.PI / 2;
     vanDoorMesh.position.set(-2.14, 1.136, vz - 0.35);
+    this.vanDoorMesh = vanDoorMesh;
     this.registerInteractive(vanDoorMesh, {
       kind: 'service_van',
       label: 'Service Van Parts Stock (Click or press E for Van Parts)'
@@ -853,6 +858,7 @@ export class CarrierSplitAcRig {
       new THREE.MeshStandardMaterial({ map: this.textures.frontCabinetDecal, roughness: 0.48, transparent: true })
     );
     frontDecal.position.set(-0.205, 0.46, 0.397);
+    this.frontDecalMesh = frontDecal;
     this.root.add(frontDecal);
 
     // Removable Louvered Electrical Access Cover
@@ -1504,7 +1510,7 @@ export class CarrierSplitAcRig {
     weldBotG.dispose();
     domeG.dispose();
     fusiteG.dispose();
-    compMesh.castShadow = true;
+    compMesh.castShadow = false;
     this.registerInteractive(compMesh, {
       kind: 'part',
       partId: 'comp_zp36',
@@ -2913,7 +2919,7 @@ export class CarrierSplitAcRig {
     const alwaysFull = lodScale >= 1.95 || camDist < 1.2;
     this.bayLight.visible = alwaysFull || bayOpen || camDist < 2.2 * lodScale;
     this.terminalInstMesh.visible =
-      (alwaysFull || bayOpen || snap.workspace.disconnectDoorOpen || snap.workspace.fusiteCoverRemoved || camDist < 2.4 * lodScale) &&
+      (alwaysFull || bayOpen || snap.workspace.disconnectDoorOpen || snap.workspace.fusiteCoverRemoved || camDist <= 3.8) &&
       (lodScale >= 1.95 || camDist <= 2.25);
     if (this.ferruleInstMesh) {
       const hasMergedHw = Boolean(
@@ -2922,10 +2928,24 @@ export class CarrierSplitAcRig {
         this.bayHardwareGeos.groundLug ||
         this.bayHardwareGeos.fuseHolder
       );
-      this.ferruleInstMesh.visible = !hasMergedHw && (alwaysFull || bayOpen || camDist < 2.2 * lodScale);
+      this.ferruleInstMesh.visible =
+        !hasMergedHw && (alwaysFull || bayOpen || options.xray || this.elecPanelT > 0.02) && (alwaysFull || camDist <= 2.2);
     }
     if (this.finsMesh) {
-      this.finsMesh.visible = alwaysFull || snap.workspace.topGrilleRemoved || !(lodScale < 0.72 && camDist > 3.1);
+      this.finsMesh.visible =
+        options.xray ||
+        snap.workspace.topGrilleRemoved ||
+        alwaysFull ||
+        (camDist <= 4.6 && !(lodScale < 0.72 && camDist > 3.1));
+    }
+    if (this.frontDecalMesh) {
+      this.frontDecalMesh.visible = camDist <= 4.2;
+    }
+    const lookingOverTop = !cameraPos || cameraPos.y > 0.72;
+    this.compressorGroup.visible =
+      snap.workspace.topGrilleRemoved || options.xray || (lookingOverTop && camDist <= 4.2);
+    if (this.glbDiscHandle) {
+      this.glbDiscHandle.visible = snap.workspace.disconnectDoorOpen || camDist <= 4.2;
     }
 
     if (this.contactShadowMesh && this.contactShadowMat) {
@@ -2981,7 +3001,9 @@ export class CarrierSplitAcRig {
 
     // Mutually cull cover decals & closed/far disconnect interior decals to save draw calls
     if (this.diagInnerMesh) this.diagInnerMesh.visible = bayOpen || this.elecPanelT >= 0.05;
-    if (this.nfpaOuterMesh) this.nfpaOuterMesh.visible = !(bayOpen && this.elecPanelT > 0.85);
+    if (this.nfpaOuterMesh) {
+      this.nfpaOuterMesh.visible = !(bayOpen && this.elecPanelT > 0.85) && camDist <= 4.2;
+    }
     const discClose = snap.workspace.disconnectDoorOpen && camDist <= 1.35;
     if (this.discInnerLblMesh) this.discInnerLblMesh.visible = discClose;
     if (this.discHandleDecalMesh) this.discHandleDecalMesh.visible = discClose;
@@ -3191,7 +3213,8 @@ export class CarrierSplitAcRig {
       this.contactorGroup.visible = showBayInterior && !conRemoved;
 
       const fanRemoved = pp.fan_motor.mountedState === 'removed';
-      this.fanBladePivot.visible = !fanRemoved;
+      const canSeeFanBlades = snap.workspace.topGrilleRemoved || options.xray || !cameraPos || cameraPos.y >= 0.68;
+      this.fanBladePivot.visible = !fanRemoved && canSeeFanBlades;
 
       // Legacy staging holder strictly reserved for fan_motor (fuse_3a, cap_dual & contactor stage beside Tool Bag!)
       const stagedPart: SwappablePartKey | null = pp.fan_motor.stagedNew ? 'fan_motor' : null;
@@ -3630,7 +3653,8 @@ export class CarrierSplitAcRig {
         const res = collapseGlbNodeToTwoBucketMeshes(bodyNode, {
           excludeSubtrees: [this.glbContactorPlunger],
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'C25_Body'
+          namePrefix: 'C25_Body',
+          castShadow: false
         });
         registerAll(res.meshes, { kind: 'part', partId: 'contactor_c25', label: 'Eaton C25CNB130T 1P+Shunt 30A Contactor' });
         for (const m of [res.matteMat, res.metalMat]) {
@@ -3644,7 +3668,8 @@ export class CarrierSplitAcRig {
         const pRes = collapseGlbNodeToTwoBucketMeshes(this.glbContactorPlunger, {
           metalThreshold: 1.01,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'C25_Plunger'
+          namePrefix: 'C25_Plunger',
+          castShadow: false
         });
         registerAll(pRes.meshes, { kind: 'part', partId: 'contactor_c25', label: 'Eaton C25CNB130T 1P+Shunt 30A Contactor' });
         for (const m of [pRes.matteMat, pRes.metalMat]) {
@@ -3678,7 +3703,8 @@ export class CarrierSplitAcRig {
           metalRoughness: 0.24,
           metalMetalness: 0.88,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'DualCap'
+          namePrefix: 'DualCap',
+          castShadow: false
         });
         registerAll(res.meshes, { kind: 'part', partId: 'cap_dual_45_5', label: '45/5 µF 440V Round Dual-Run Capacitor' });
         for (const m of [res.matteMat, res.metalMat]) {
@@ -3694,7 +3720,8 @@ export class CarrierSplitAcRig {
           metalRoughness: 0.24,
           metalMetalness: 0.88,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'DualCap_Lid'
+          namePrefix: 'DualCap_Lid',
+          castShadow: false
         });
         registerAll(lidRes.meshes, { kind: 'part', partId: 'cap_dual_45_5', label: '45/5 µF 440V Round Dual-Run Capacitor' });
         if (lidRes.metalMat) {
@@ -3739,7 +3766,8 @@ export class CarrierSplitAcRig {
           matteRoughness: 0.48,
           matteMetalness: 0.28,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'Disc_Door'
+          namePrefix: 'Disc_Door',
+          castShadow: false
         });
         registerAll(dRes.meshes, { kind: 'panel', panel: 'disconnect_door', label: '60A Disconnect Door (Click to open/close)' });
         for (const m of dRes.meshes) this.occluderMeshes.push(m);
@@ -3751,7 +3779,8 @@ export class CarrierSplitAcRig {
           matteRoughness: 0.62,
           matteMetalness: 0.06,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'Disc_Handle'
+          namePrefix: 'Disc_Handle',
+          castShadow: false
         });
         registerAll(hRes.meshes, { kind: 'disconnect_block', label: '60A Pull-Out Block (Click to pull OUT / push IN)' });
         for (const m of [hRes.matteMat, hRes.metalMat]) if (m) this.glbDiscHandleMats.push(m);
@@ -3772,7 +3801,8 @@ export class CarrierSplitAcRig {
         matteRoughness: 0.42,
         matteMetalness: 0.14,
         envMapIntensity: this.lastEnvMapIntensity,
-        namePrefix: 'Padlock'
+        namePrefix: 'Padlock',
+        castShadow: false
       });
       registerAll(res.meshes, { kind: 'loto_hasp', label: 'LOTO Padlock (Click to unlock / remove Lockout-Tagout)' });
     }
@@ -3856,7 +3886,8 @@ export class CarrierSplitAcRig {
           matteRoughness: 0.44,
           matteMetalness: 0.34,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'Comp'
+          namePrefix: 'Comp',
+          castShadow: false
         });
         registerAll(res.meshes, { kind: 'part', partId: 'comp_zp36', label: 'Copeland ZP36K5E-PFV Scroll Compressor' });
         for (const m of [res.matteMat, res.metalMat]) {
@@ -3903,7 +3934,7 @@ export class CarrierSplitAcRig {
         );
         vTemp.forEach((g) => g.dispose());
         vMesh.name = 'Valves_Brass';
-        vMesh.castShadow = true;
+        vMesh.castShadow = false;
         vMesh.receiveShadow = true;
         registerAll([vMesh], {
           kind: 'service_port',
@@ -3918,7 +3949,8 @@ export class CarrierSplitAcRig {
           matteRoughness: 0.34,
           matteMetalness: 0.50,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'Filter_Drier'
+          namePrefix: 'Filter_Drier',
+          castShadow: false
         });
         registerAll(res.meshes, { kind: 'part', partId: 'filter_drier', label: 'Sporlan C-083-S Liquid-Line Filter Drier' });
         if (res.matteMat) this.glbDrierMat = res.matteMat;
@@ -3976,7 +4008,8 @@ export class CarrierSplitAcRig {
           metalRoughness: 0.28,
           metalMetalness: 0.86,
           envMapIntensity: this.lastEnvMapIntensity,
-          namePrefix: 'FanBlades'
+          namePrefix: 'FanBlades',
+          castShadow: false
         });
         if (res.metalMat) this.brushedMetalMats.push(res.metalMat);
         fanNode.position.set(0, 0, 0);
@@ -4030,13 +4063,16 @@ export class CarrierSplitAcRig {
       this.glbPropLoadedCount += 1;
       vanAsset.scene.position.set(-3.15, -0.020, 2.82);
       vanAsset.scene.name = 'GLB_SERVICE_VAN';
+      vanAsset.scene.visible = !this.proceduralLotActive;
       collapseGlbNodeToTwoBucketMeshes(vanAsset.scene, {
         namePrefix: 'ServiceVan',
         metalThreshold: 1.01,
         matteRoughness: 0.44,
         matteMetalness: 0.22,
-        envMapIntensity: this.lastEnvMapIntensity
+        envMapIntensity: this.lastEnvMapIntensity,
+        castShadow: false
       });
+      this.glbServiceVanNode = vanAsset.scene;
       if (this.proceduralVanFallbackMesh) this.proceduralVanFallbackMesh.visible = false;
       this.root.add(vanAsset.scene);
     }
@@ -4073,7 +4109,7 @@ export class CarrierSplitAcRig {
       );
       wallTemp.forEach((g) => g.dispose());
       wallPropsMesh.name = 'WallProps_Static';
-      wallPropsMesh.castShadow = true;
+      wallPropsMesh.castShadow = false;
       wallPropsMesh.receiveShadow = true;
       this.root.add(wallPropsMesh);
     }
@@ -4087,8 +4123,9 @@ export class CarrierSplitAcRig {
         [3.35, -0.077, 1.35, 1.12, 0.9]
       ];
       const inst = new THREE.InstancedMesh(shrubGeo, shrubMat, placements.length);
-      inst.castShadow = true;
+      inst.castShadow = false;
       inst.receiveShadow = true;
+      inst.visible = !this.proceduralLotActive;
       const dm = new THREE.Object3D();
       placements.forEach(([px, py, pz, s, ry], i) => {
         dm.position.set(px, py, pz);
@@ -4105,6 +4142,22 @@ export class CarrierSplitAcRig {
     this.lastVisualModeKey = '';
     this.lastBayVisible = null; // Force deterministic visibility sync on next frame
     return addedInteractive;
+  }
+
+  public setProceduralLotActive(active: boolean): void {
+    this.proceduralLotActive = active;
+    if (this.shrubInstMesh) {
+      this.shrubInstMesh.visible = !active;
+    }
+    if (this.glbServiceVanNode) {
+      this.glbServiceVanNode.visible = !active;
+    }
+    if (this.proceduralVanFallbackMesh) {
+      this.proceduralVanFallbackMesh.visible = !active && !this.glbServiceVanNode;
+    }
+    if (this.vanDoorMesh) {
+      this.vanDoorMesh.visible = !active;
+    }
   }
 
   public getGlbPropLoadedCount(): number {
