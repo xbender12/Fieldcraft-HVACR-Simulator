@@ -48,6 +48,7 @@ export class ManifoldActor {
   private staticBodyMesh: THREE.Mesh | null = null;
   private digitalBodyMesh!: THREE.Mesh;
   private glbAnalogWrap: THREE.Group | null = null;
+  private glbDigitalWrap: THREE.Group | null = null;
   private isDigitalActive = false;
   private readonly wheelsInst: THREE.InstancedMesh;
   private readonly rigBtnInst: THREE.InstancedMesh;
@@ -61,6 +62,7 @@ export class ManifoldActor {
   private readonly dialCanvas: HTMLCanvasElement;
   private readonly dialCtx: CanvasRenderingContext2D;
   private readonly dialTex: THREE.CanvasTexture;
+  private faceMesh!: THREE.Mesh;
   private faceMat!: THREE.MeshStandardMaterial;
 
   private geometries: THREE.BufferGeometry[] = [];
@@ -77,6 +79,7 @@ export class ManifoldActor {
   private lastHosesKey = '';
   private lastRigBtnKey = '';
   private glbManifoldAsset: LoadedGlbAsset | null = null;
+  private glbDigitalAsset: LoadedGlbAsset | null = null;
   private glbRigAsset: LoadedGlbAsset | null = null;
   private padRigMergedMesh: THREE.Mesh | null = null;
   private padRigCylRange: { start: number; count: number } | null = null;
@@ -167,13 +170,30 @@ export class ManifoldActor {
   private syncManifoldHousingVisibility(isProDigital: boolean): void {
     const modeChanged = this.isDigitalActive !== isProDigital;
     this.isDigitalActive = isProDigital;
-    this.digitalBodyMesh.visible = isProDigital;
+    if (this.glbDigitalWrap) {
+      this.glbDigitalWrap.visible = isProDigital;
+    }
+    this.digitalBodyMesh.visible = isProDigital && !this.glbDigitalWrap;
     if (this.glbAnalogWrap) {
       this.glbAnalogWrap.visible = !isProDigital;
     }
     if (this.staticBodyMesh) {
       // Hide combined procedural fallback when GLBs load OR when digital housing replaces analog cans
       this.staticBodyMesh.visible = !isProDigital && !(this.glbManifoldAsset && this.glbRigAsset);
+    }
+    // Fit live LCD cleanly inside the SM482V GLB recessed bezel (above the 5 tactile buttons)
+    if (this.faceMesh) {
+      const useGlbDigital = isProDigital && Boolean(this.glbDigitalWrap);
+      const localM = new THREE.Matrix4().compose(
+        useGlbDigital
+          ? new THREE.Vector3(0, 0.008, 0.019)
+          : new THREE.Vector3(0, -0.008, 0.027),
+        new THREE.Quaternion(),
+        useGlbDigital ? new THREE.Vector3(0.86, 0.72, 1.0) : new THREE.Vector3(1, 1, 1)
+      );
+      this.faceMesh.matrixAutoUpdate = false;
+      this.faceMesh.matrix.multiplyMatrices(this.mTransform, localM);
+      this.faceMesh.matrixWorldNeedsUpdate = true;
     }
     if (modeChanged && this.wheelsInst) {
       this.updateWheelMatrices(
@@ -192,10 +212,11 @@ export class ManifoldActor {
       this.glbAnalogWrap?.visible ||
       (!this.glbManifoldAsset && this.staticBodyMesh?.visible)
     );
+    const digitalVis = Boolean(this.glbDigitalWrap?.visible || this.digitalBodyMesh?.visible);
     return {
       isProDigital: this.isDigitalActive,
       analogBodyVisible: analogVis,
-      digitalBodyVisible: Boolean(this.digitalBodyMesh?.visible)
+      digitalBodyVisible: digitalVis
     };
   }
 
@@ -328,6 +349,7 @@ export class ManifoldActor {
     });
     this.faceMat = faceMat;
     const face = new THREE.Mesh(faceGeo, faceMat);
+    this.faceMesh = face;
     face.applyMatrix4(
       new THREE.Matrix4().multiplyMatrices(
         this.mTransform,
@@ -382,17 +404,21 @@ export class ManifoldActor {
   }
 
   private updateWheelMatrices(lowSpin: number, highSpin: number, target = this.wheelsInst): void {
-    const wheelY = this.isDigitalActive ? -0.088 : -0.056;
+    const useGlbDigital = this.isDigitalActive && Boolean(this.glbDigitalWrap);
+    const wheelY = useGlbDigital ? -0.114 : this.isDigitalActive ? -0.088 : -0.056;
+    const wheelX = useGlbDigital ? 0.134 : 0.112;
+    const wheelZ = useGlbDigital ? -0.010 : 0;
+    const wheelScale = useGlbDigital ? 1.25 : 1.0;
     const compose = (x: number, spin: number) => {
       const localM = new THREE.Matrix4().compose(
-        new THREE.Vector3(x, wheelY, 0),
+        new THREE.Vector3(x, wheelY, wheelZ),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(spin, 0, 0)),
-        new THREE.Vector3(1, 1, 1)
+        new THREE.Vector3(wheelScale, wheelScale, wheelScale)
       );
       return new THREE.Matrix4().multiplyMatrices(this.mTransform, localM);
     };
-    target.setMatrixAt(0, compose(-0.112, lowSpin));
-    target.setMatrixAt(1, compose(0.112, highSpin));
+    target.setMatrixAt(0, compose(-wheelX, lowSpin));
+    target.setMatrixAt(1, compose(wheelX, highSpin));
     target.instanceMatrix.needsUpdate = true;
   }
 
@@ -841,10 +867,46 @@ export class ManifoldActor {
 
   public async loadGlbAssets(registry: ModelRegistry): Promise<THREE.Object3D[]> {
     const added: THREE.Object3D[] = [];
-    const [manAsset, rigAsset] = await Promise.all([
+    const [manAsset, rigAsset, digAsset] = await Promise.all([
       registry.getSharedGlb('manifold_gauges'),
-      registry.getSharedGlb('pad_service_rig')
+      registry.getSharedGlb('pad_service_rig'),
+      registry.getSharedGlb('/models/tools/manifold_smart_4port.glb')
     ]);
+
+    if (digAsset) {
+      this.glbDigitalAsset = digAsset;
+      const dWrap = new THREE.Group();
+      dWrap.name = 'GLB_DIGITAL_MANIFOLD_WRAP';
+      const localAlign = new THREE.Matrix4().compose(
+        new THREE.Vector3(0, -0.008, -0.010),
+        new THREE.Quaternion(),
+        new THREE.Vector3(1.52, 1.52, 1.0)
+      );
+      dWrap.applyMatrix4(new THREE.Matrix4().multiplyMatrices(this.mTransform, localAlign));
+      const dRes = collapseGlbNodeToTwoBucketMeshes(digAsset.scene, {
+        namePrefix: 'ManifoldDigital',
+        // Keep single draw call matching manifold_gauges so unit+meter+manifold stays <= 45 DC
+        metalThreshold: 1.01,
+        matteRoughness: 0.38,
+        matteMetalness: 0.34,
+        envMapIntensity: this.envMapIntensity,
+        castShadow: false
+      });
+      for (const m of dRes.meshes) {
+        m.userData = {
+          kind: 'manifold_body',
+          label: 'Fieldpiece SM482V Digital Manifold (Click to zoom onto LCD)'
+        };
+        this.interactiveMeshes.push(m);
+        added.push(m);
+      }
+      if (dRes.matteMat) this.materials.push(dRes.matteMat);
+      if (dRes.metalMat) this.materials.push(dRes.metalMat);
+      dWrap.add(digAsset.scene);
+      dWrap.visible = this.isDigitalActive;
+      this.glbDigitalWrap = dWrap;
+      this.root.add(dWrap);
+    }
 
     if (manAsset) {
       this.glbManifoldAsset = manAsset;
@@ -960,6 +1022,12 @@ export class ManifoldActor {
     }
 
     this.syncManifoldHousingVisibility(this.isDigitalActive);
+    if (this.wheelsInst) {
+      this.updateWheelMatrices(
+        Math.max(0, this.lastLowSpinDrawn),
+        Math.max(0, this.lastHighSpinDrawn)
+      );
+    }
 
     return added;
   }
@@ -1033,9 +1101,12 @@ export class ManifoldActor {
     if (this.padRigMergedMesh) this.padRigMergedMesh.geometry.dispose();
     if (this.hosesMesh) this.hosesMesh.geometry.dispose();
     this.glbManifoldAsset?.dispose();
+    this.glbDigitalAsset?.dispose();
     this.glbRigAsset?.dispose();
     this.glbManifoldAsset = null;
+    this.glbDigitalAsset = null;
     this.glbRigAsset = null;
+    this.glbDigitalWrap = null;
     this.padRigMergedMesh = null;
     this.padRigCylRange = null;
     this.padRigCylBaseColors = null;

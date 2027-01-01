@@ -4,7 +4,19 @@ import * as THREE from 'three';
  * Drop-in override map so future Blender Meshopt .glb studio models can replace
  * procedural composite meshes with zero Tool Shop UI or stage rewrites.
  */
-export const SHOP_TOOL_GLB_OVERRIDES: Partial<Record<string, string>> = {};
+export const SHOP_TOOL_GLB_OVERRIDES: Partial<Record<string, string>> = {
+  driver_manual_5_16: '/models/tools/driver_manual_516.glb',
+  driver_ratchet_flip_bit: '/models/tools/driver_ratchet.glb',
+  driver_milwaukee_m12: '/models/tools/driver_brushless_12v.glb',
+  meter_klein_mm325: '/models/tools/meter_starter.glb',
+  meter_compact_clamp: '/models/tools/meter_compact_clamp.glb',
+  meter_pro_inrush_clamp: '/models/tools/meter_pro_inrush.glb',
+  meter_fieldpiece_sc680: '/models/tools/meter_wireless_swivel.glb',
+  manifold_yj_42004: '/models/tools/manifold_analog_2v.glb',
+  manometer_dual_port_digital: '/models/tools/manometer_dual_port.glb',
+  manifold_fieldpiece_sm482v: '/models/tools/manifold_smart_4port.glb',
+  thermal_flir_edge_pro: '/models/tools/thermal_camera.glb'
+};
 
 interface BuiltToolResources {
   group: THREE.Group;

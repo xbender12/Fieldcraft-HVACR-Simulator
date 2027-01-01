@@ -96,6 +96,9 @@ export class MeterActor {
   private proceduralShellMesh!: THREE.Mesh;
   private proceduralDialMesh!: THREE.Mesh;
   private glbAsset: LoadedGlbAsset | null = null;
+  private glbBodyMesh: THREE.Mesh | null = null;
+  private glbBodyBaseColors: Float32Array | null = null;
+  private lastTintKey = '';
   private glbDialMats: THREE.MeshStandardMaterial[] = [];
   private envMapIntensity = 1.0;
 
@@ -746,6 +749,7 @@ export class MeterActor {
       this.lastLcdKey = lcdKey;
       this.lastBrandKey = equippedMeterId;
       this.drawLcd(snap, equippedMeterId);
+      this.tintGlbBodyForMeter(equippedMeterId);
     }
 
     // Rebuild draped 3D red/black test leads on probe/appliance change + subtle damped sway recoil
@@ -801,6 +805,11 @@ export class MeterActor {
         this.interactiveMeshes.push(m);
         added.push(m);
       }
+      if (res.matteMesh) {
+        this.glbBodyMesh = res.matteMesh;
+        this.cacheGlbBodyBaseColors();
+        this.tintGlbBodyForMeter(this.lastBrandKey || 'meter_klein_mm325');
+      }
       this.proceduralShellMesh.visible = false;
       this.root.add(bodyNode);
     }
@@ -846,11 +855,55 @@ export class MeterActor {
         : 0.20;
   }
 
+  private cacheGlbBodyBaseColors(): void {
+    const col = this.glbBodyMesh?.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (!col) return;
+    this.glbBodyBaseColors = new Float32Array(col.count * 3);
+    for (let i = 0; i < col.count; i++) {
+      this.glbBodyBaseColors[i * 3] = col.getX(i);
+      this.glbBodyBaseColors[i * 3 + 1] = col.getY(i);
+      this.glbBodyBaseColors[i * 3 + 2] = col.getZ(i);
+    }
+  }
+
+  private tintGlbBodyForMeter(meterId: string): void {
+    if (!this.glbBodyMesh || !this.glbBodyBaseColors || this.lastTintKey === meterId) return;
+    const col = this.glbBodyMesh.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (!col) return;
+    this.lastTintKey = meterId;
+
+    // Tint warm yellow body shell vertices to match equipped meter tier (0 extra draw calls)
+    let targetHex: number | null = null;
+    if (meterId === 'meter_klein_mm325') targetHex = 0xf97316;
+    else if (meterId === 'meter_pro_inrush_clamp') targetHex = 0x0284c7;
+    else if (meterId === 'meter_fieldpiece_sc680') targetHex = 0xfacc15;
+    else if (meterId === 'meter_compact_clamp') targetHex = 0xeab308;
+
+    const target = targetHex !== null ? new THREE.Color(targetHex) : null;
+    const base = this.glbBodyBaseColors;
+    for (let i = 0; i < col.count; i++) {
+      const br = base[i * 3];
+      const bg = base[i * 3 + 1];
+      const bb = base[i * 3 + 2];
+      // Detect warm yellow faceplate/shell vertices while preserving dark holster & red trigger
+      if (target && br > 0.35 && bg > 0.25 && bb < 0.20) {
+        const lum = Math.min(1.25, Math.max(0.55, (br * 0.299 + bg * 0.587 + bb * 0.114) / 0.52));
+        col.setXYZ(i, Math.min(1, target.r * lum), Math.min(1, target.g * lum), Math.min(1, target.b * lum));
+      } else {
+        col.setXYZ(i, br, bg, bb);
+      }
+    }
+    col.needsUpdate = true;
+  }
+
   public dispose(): void {
     if (this.leadsMesh) this.leadsMesh.geometry.dispose();
     this.faceTex.dispose();
     this.glbAsset?.dispose();
     this.glbAsset = null;
+    this.glbBodyMesh = null;
+    this.glbBodyBaseColors = null;
+    this.lastTintKey = '';
     this.glbDialMats = [];
     this.geometries.forEach((g) => g.dispose());
     this.materials.forEach((m) => m.dispose());

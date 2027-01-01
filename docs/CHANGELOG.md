@@ -36,12 +36,18 @@ All notable changes to FieldCraft 3D are recorded here in reverse chronological 
   - **#4 (`PropertyMapPanel.tsx`)**: Stored the `1600 ms` `Copied!` timer in a clearable `useRef` with safe clipboard error handling so `Copy Seed` always displays `"Copied!"` feedback reliably.
   - **#5 (`sceneManager.ts`, `App.tsx`)**: Spawned indoor Pitco kitchen jobs (`isPitcoInterior === true`) at the kitchen walk pose with `arrivalReached = true` and `isEntryObstacleLocked() === false` so `PITCO-01` never spawns locked behind an invisible exterior keypad door.
 
+- **Blender 3D Tool Pack — Shop & Equipped Visual Upgrade (`assets/blender/tools/`, `apps/web/public/models/tools/`, `toolShopMeshes.ts`, `toolShopStage.ts`, `manifoldActor.ts`, `meterActor.ts`)**:
+  - Authored, thumbnail-verified in Blender, Meshopt-optimized, and validated **11 low-poly scalar-PBR `.glb` tool models** (`60/60` GLBs total, `0` embedded images, `< 1,500` tris each, centered origin `(0, 0, 0)`): `driver_manual_516` (`944`), `driver_ratchet` (`1,076`), `driver_brushless_12v` (`896`), `meter_starter` (`1,200`), `meter_compact_clamp` (`1,020`), `meter_pro_inrush` (`1,124`), `meter_wireless_swivel` (`1,212`), `manifold_analog_2v` (`1,464`), `manometer_dual_port` (`736`), `manifold_smart_4port` (`1,200`), and `thermal_camera` (`808`).
+  - Wired all 11 overrides into `SHOP_TOOL_GLB_OVERRIDES` (`leak_big_blu` stays procedural) with cached `GLTFLoader` + `MeshoptDecoder` loading, `Box3` pedestal normalization, fallback disposal, and `glbLoadedCount`/`glbLoadedToolIds` telemetry in `ToolShopStudioStage` (keeping `contextCreateCount === 1`, `12` studio DC).
+  - Upgraded equipped in-scene visuals: `manifoldActor.ts` loads `manifold_smart_4port.glb` (single vertex-colored mesh matching `manifold_gauges` to stay `<= 45` DC) with the live SM482V LCD aligned cleanly inside the recessed bezel and clickable handwheels on the brass block axis; `meterActor.ts` tints vertex colors per equipped meter tier (`0` extra DC); `ModelRegistry.SHARED_MODEL_URLS` stays at `33` entries (`totalExpected: 33`).
+  - Extended `Test 28` in `tests/e2e/vertical-slice.spec.ts` to assert real Blender `.glb` loads in the 3D Inspect Room Shop alongside the 6× open/close context-leak check. Kept `v0.15.0` consolidated in `apps/web/src/data/patchNotes.ts`.
+
 ### Verified
 - `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
 - `npm test`: **15/15** Vitest files (**`141/141`** tests) PASS.
 - `npm run build`: clean Vite production build.
-- `npm run validate:assets`: **49/49** Meshopt GLBs PASS (`33` existing + `16` modular, `0` errors, `0` embedded images).
-- `npm run test:e2e`: **31/31** Playwright E2E tests verified green (`30/31` in batch + `Test 13` green on rerun; `Test 30` & `Test 31` re-verified green after visual QA fixes), strictly `<= 45` DC, `0` console/deprecation/page/network errors.
+- `npm run validate:assets`: **60/60** Meshopt GLBs PASS (`33` shared + `16` modular + `11` tool shop models, `0` errors, `0` embedded images).
+- `npm run test:e2e`: **31/31** Playwright E2E tests PASS (`30/31` initial pass + `Test 8` & `Test 28` green after collapsing `manifold_smart_4port.glb` to single draw call), strictly `<= 45` DC, `0` console/deprecation/page/network errors.
 - Live Playwright Chromium visual QA (`1280×800` & `390×844` across all 4 required scenes): Residential `PHX-8492` (`20` DC), Commercial alley + `KeypadModal` PIN unlock w/ red→green LED & full-height opening steel door (`22` DC), clutter bin mid-toss & settled (`y: 0.193 → 0.560 → 0.193`, `sleeping: true`, `22` DC), and 2D Property Map (`deskOverflow: false`, `mobOverflow: false`, zero fence-overlapping dots, `0` errors/warnings).
 
 ## [0.14.0] - 2027-01-01

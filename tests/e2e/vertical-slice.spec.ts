@@ -69,6 +69,8 @@ interface SimDebugBridge {
     drawCalls: number;
     triangles: number;
     contextLost: boolean;
+    glbLoadedCount: number;
+    glbLoadedToolIds: string[];
   };
   grantDebugCashAndXp?: (cashUsd: number, xp: number) => void;
   getAppVersion: () => string;
@@ -5589,9 +5591,30 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
       await expect(page.locator('.tablet-shell')).toBeHidden();
     }
 
+    await page.waitForFunction(
+      () => {
+        const ids = window.__SIM_DEBUG__?.getShopStudioStats?.()?.glbLoadedToolIds ?? [];
+        return (
+          ids.includes('driver_ratchet_flip_bit') &&
+          ids.includes('manometer_dual_port_digital') &&
+          ids.includes('meter_fieldpiece_sc680') &&
+          ids.includes('thermal_flir_edge_pro')
+        );
+      },
+      { timeout: 10_000 }
+    );
     const studioStats = await page.evaluate(() => window.__SIM_DEBUG__?.getShopStudioStats?.());
     expect(studioStats?.contextCreateCount).toBe(1);
     expect(studioStats?.contextLost).toBe(false);
+    expect(studioStats?.glbLoadedCount ?? 0).toBeGreaterThanOrEqual(4);
+    expect(studioStats?.glbLoadedToolIds).toEqual(
+      expect.arrayContaining([
+        'driver_ratchet_flip_bit',
+        'manometer_dual_port_digital',
+        'meter_fieldpiece_sc680',
+        'thermal_flir_edge_pro'
+      ])
+    );
 
     const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
     expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);

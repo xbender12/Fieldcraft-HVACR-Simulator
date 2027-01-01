@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ToolRarity } from '@hvac/schema';
-import { buildShopToolMesh } from './toolShopMeshes.js';
+import { buildShopToolMesh, SHOP_TOOL_GLB_OVERRIDES } from './toolShopMeshes.js';
+import { disposeObjectSubtree } from './disposal.js';
 
 export const RARITY_STUDIO_HEX: Record<ToolRarity, number> = {
   common: 0x94a3b8,
@@ -19,6 +22,8 @@ export interface ShopStudioStats {
   drawCalls: number;
   triangles: number;
   contextLost: boolean;
+  glbLoadedCount: number;
+  glbLoadedToolIds: string[];
 }
 
 /**
@@ -35,7 +40,11 @@ class ToolShopStudioStage {
   private backdropTex: THREE.CanvasTexture | null = null;
   private turntable = new THREE.Group();
   private toolGroups = new Map<string, THREE.Group>();
-  private toolTextures: THREE.Texture[] = [];
+  private toolTextures = new Map<string, THREE.Texture[]>();
+  private gltfLoader: GLTFLoader | null = null;
+  private glbLoadedIds = new Set<string>();
+  private glbLoadingIds = new Set<string>();
+  private disposed = false;
 
   private rimLeftLight: THREE.DirectionalLight | null = null;
   private rimRightLight: THREE.PointLight | null = null;
@@ -354,12 +363,95 @@ class ToolShopStudioStage {
     if (!this.toolGroups.has(toolId)) {
       const built = buildShopToolMesh(toolId);
       this.toolGroups.set(toolId, built.group);
-      this.toolTextures.push(...built.textures);
+      this.toolTextures.set(toolId, built.textures);
       this.turntable.add(built.group);
+    }
+
+    const glbUrl = SHOP_TOOL_GLB_OVERRIDES[toolId];
+    if (glbUrl && !this.glbLoadedIds.has(toolId) && !this.glbLoadingIds.has(toolId)) {
+      void this.loadShopGlb(toolId, glbUrl);
     }
 
     for (const [id, grp] of this.toolGroups.entries()) {
       grp.visible = id === toolId;
+    }
+  }
+
+  private ensureGltfLoader(): GLTFLoader {
+    if (!this.gltfLoader) {
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      this.gltfLoader = loader;
+    }
+    return this.gltfLoader;
+  }
+
+  private async loadShopGlb(toolId: string, url: string): Promise<void> {
+    this.glbLoadingIds.add(toolId);
+    try {
+      const gltf = await this.ensureGltfLoader().loadAsync(url);
+      if (this.disposed || !this.scene) {
+        disposeObjectSubtree(gltf.scene);
+        return;
+      }
+
+      const raw = gltf.scene;
+      // Showcase 3/4 pistol-grip silhouettes immediately on load
+      if (toolId === 'driver_milwaukee_m12' || toolId === 'thermal_flir_edge_pro') {
+        raw.rotation.y = 0.72;
+      }
+
+      raw.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.envMapIntensity = m.metalness > 0.5 ? 1.35 : 0.78;
+            }
+          }
+        }
+      });
+
+      const wrapper = new THREE.Group();
+      wrapper.name = `SHOP_GLB_${toolId}`;
+      wrapper.add(raw);
+      wrapper.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(raw);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+      const scale = 0.50 / maxDim;
+      raw.scale.setScalar(scale);
+      raw.position.set(
+        -center.x * scale,
+        -box.min.y * scale + 0.045,
+        -center.z * scale
+      );
+      wrapper.visible = this.selectedToolId === toolId;
+
+      // Cleanly replace & dispose procedural fallback group + its CanvasTextures
+      const prev = this.toolGroups.get(toolId);
+      if (prev) {
+        this.turntable.remove(prev);
+        disposeObjectSubtree(prev);
+      }
+      const prevTex = this.toolTextures.get(toolId);
+      if (prevTex) {
+        for (const t of prevTex) t.dispose();
+        this.toolTextures.delete(toolId);
+      }
+
+      this.toolGroups.set(toolId, wrapper);
+      this.turntable.add(wrapper);
+      this.glbLoadedIds.add(toolId);
+    } catch {
+      // Keep procedural fallback intact if offline or asset fails to load
+    } finally {
+      this.glbLoadingIds.delete(toolId);
     }
   }
 
@@ -438,11 +530,14 @@ class ToolShopStudioStage {
       rarity: this.currentRarity,
       drawCalls: info?.calls ?? 0,
       triangles: info?.triangles ?? 0,
-      contextLost: this.contextLost
+      contextLost: this.contextLost,
+      glbLoadedCount: this.glbLoadedIds.size,
+      glbLoadedToolIds: Array.from(this.glbLoadedIds).sort()
     };
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.detach();
     if (this.scene) {
       this.scene.traverse((obj) => {
@@ -457,9 +552,14 @@ class ToolShopStudioStage {
         }
       });
     }
-    this.toolTextures.forEach((t) => t.dispose());
-    this.toolTextures = [];
+    for (const texList of this.toolTextures.values()) {
+      for (const t of texList) t.dispose();
+    }
+    this.toolTextures.clear();
     this.toolGroups.clear();
+    this.glbLoadedIds.clear();
+    this.glbLoadingIds.clear();
+    this.gltfLoader = null;
     this.floorTex?.dispose();
     this.floorTex = null;
     this.backdropTex?.dispose();
@@ -496,7 +596,9 @@ export function getShopStudioStats(): ShopStudioStats {
       rarity: 'common',
       drawCalls: 0,
       triangles: 0,
-      contextLost: false
+      contextLost: false,
+      glbLoadedCount: 0,
+      glbLoadedToolIds: []
     };
   }
   return singletonStage.getStats();
