@@ -480,11 +480,12 @@ export class AtmosphereController {
       fogFar = 32;
     } else if (weather === 'heatwave') {
       if (timeOfDay !== 'dusk_night') {
-        this.tmpTint.setHex(0xffe1b0);
-        this.tmpSky.lerp(this.tmpTint, 0.22);
+        this.tmpTint.setHex(0xffd79c);
+        this.tmpSky.lerp(this.tmpTint, 0.24);
         this.tmpFog.lerp(this.tmpTint, 0.30);
       }
-      sunScale = 1.08;
+      sunScale = 0.88;
+      hemiScale = 0.92;
       fogNear = 11;
       fogFar = 38;
     } else if (weather === 'chilly') {
@@ -574,7 +575,12 @@ export class AtmosphereController {
       refs.scene.environmentIntensity =
         timeOfDay === 'dusk_night' ? 0.14 : timeOfDay === 'golden_hour' ? 0.65 : 1.0;
       // Extra gentle glare trim strictly on summer midday outdoor scenes without darkening dusk/night or Pitco
-      const summerMiddayTrim = season === 'summer' && timeOfDay === 'midday' ? 0.94 : 1.0;
+      const summerMiddayTrim =
+        season === 'summer' && timeOfDay === 'midday'
+          ? weather === 'heatwave'
+            ? 0.82
+            : 0.90
+          : 1.0;
       refs.renderer.toneMappingExposure = baseExposure * tod.exposureMult * summerMiddayTrim;
     }
 

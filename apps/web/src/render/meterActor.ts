@@ -371,6 +371,8 @@ export class MeterActor {
     return tex;
   }
 
+  private lastBacklit = false;
+
   private drawLcd(snap: SimSnapshot, meterId: string): void {
     const m = snap.electrical.meterReading;
     const e = snap.electrical;
@@ -380,21 +382,22 @@ export class MeterActor {
       meterId === 'meter_compact_clamp' ||
       meterId === 'meter_pro_inrush_clamp' ||
       meterId === 'meter_fieldpiece_sc680';
+    this.lastBacklit = isBacklit;
     const hasInrush =
       meterId === 'meter_pro_inrush_clamp' || meterId === 'meter_fieldpiece_sc680';
 
     if (this.faceMat) {
-      this.faceMat.emissive.setHex(isBacklit ? 0x8ecce8 : 0xdce8d5);
-      this.faceMat.emissiveIntensity = isBacklit ? 0.28 : 0.36;
-      this.faceMat.roughness = isBacklit ? 0.95 : 0.88;
-      this.faceMat.envMapIntensity = isBacklit ? 0.04 : 0.08;
+      this.faceMat.emissive.setHex(isBacklit ? 0x6eaec9 : 0xcfdcc6);
+      this.faceMat.emissiveIntensity = isBacklit ? 0.14 : 0.22;
+      this.faceMat.roughness = isBacklit ? 0.96 : 0.92;
+      this.faceMat.envMapIntensity = isBacklit ? 0.02 : 0.04;
     }
 
     // Paint directly into faceplate LCD bay (x=36, y=76, w=440, h=222)
     ctx.save();
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(28, 68, 456, 238);
-    ctx.fillStyle = alert ? '#f29b9b' : isBacklit ? '#8ecce8' : '#8fa382';
+    ctx.fillStyle = alert ? '#f29b9b' : isBacklit ? '#72b4d0' : '#8fa382';
     ctx.fillRect(36, 76, 440, 222);
     ctx.strokeStyle = isBacklit ? '#082f49' : '#1c2618';
     ctx.lineWidth = 6;
@@ -834,7 +837,11 @@ export class MeterActor {
         m.envMapIntensity = m === this.faceMat ? 0.08 : config.envMapIntensity;
       }
     }
-    this.faceMat.emissiveIntensity = config.useEmissiveGlow ? 0.48 : 0.36;
+    this.faceMat.emissiveIntensity = this.lastBacklit
+      ? 0.14
+      : config.useEmissiveGlow
+        ? 0.26
+        : 0.20;
   }
 
   public dispose(): void {

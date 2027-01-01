@@ -21,6 +21,9 @@ All notable changes to FieldCraft 3D are recorded here in reverse chronological 
 - Kept `fallbackLawnMesh` independent from `YardFoliage_Matte` so biome ground colors (desert gravel, snowpack, wet marine lawn) tint independently from shrubs while preserving `<= 45` DC.
 - Included `env.cityId` & `env.districtId` in `SceneManager.lastEnvKey` so switching Sandbox cities immediately updates the 3D yard biome and lighting.
 - Fixed SVG kebab-case text-anchoring on `UsTerritoryMap` labels and removed stray `0` rendered on non-surge Dispatch cards.
+- **Playtest Bugfixes (`UsTerritoryMap.tsx`, `atmosphereController.ts`, `meterActor.ts`)**:
+  - **#1 City Label Click-Through**: Removed `pointer-events="none"` from zoomed city pill labels and added a generous transparent hit circle (`r >= 14`) so clicking either the pin dot or the city name label reliably selects the city instead of passing through to the district polygon underneath.
+  - **#2 Heatwave Decal & 3D LCD Anti-Blowout**: Lowered `heatwave` sun/exposure (`sunScale: 0.88`, `summerMiddayTrim: 0.82`) and prevented `MeterActor.applyGraphicsTier()` from clobbering the backlit LCD's calibrated `emissiveIntensity` (`0.48 → 0.14`, `#72b4d0` tint, `roughness: 0.96`) so the `WARNING` sticker, `A2L` diamond, and 3D multimeter digits stay razor-sharp in blistering Phoenix sun.
 
 ### Verified
 - `npm run typecheck`: **6/6** workspaces PASS (`0` errors).

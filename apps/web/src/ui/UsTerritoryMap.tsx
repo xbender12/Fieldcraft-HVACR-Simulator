@@ -321,6 +321,11 @@ export function UsTerritoryMap({
                     handlePickCity(city);
                   }}
                 >
+                  <circle
+                    r={Math.max(14, r * 2.2)}
+                    fill="transparent"
+                    pointer-events="all"
+                  />
                   {isSelected && (
                     <circle
                       r={r * 1.9}
@@ -328,6 +333,7 @@ export function UsTerritoryMap({
                       stroke="#fde68a"
                       stroke-width={2 * zoomScaleFactor}
                       class="city-pin-pulse"
+                      pointer-events="none"
                     />
                   )}
                   <circle
@@ -335,9 +341,14 @@ export function UsTerritoryMap({
                     fill={isBase ? '#10b981' : isSelected ? '#fde68a' : '#f8fafc'}
                     stroke="#0f172a"
                     stroke-width={2.2 * zoomScaleFactor}
+                    pointer-events="none"
                   />
                   {showLabel && (
-                    <g pointer-events="none" transform={`translate(0, ${labelOffsetY * zoomScaleFactor}) scale(${zoomScaleFactor})`}>
+                    <g
+                      pointer-events="all"
+                      style={{ cursor: 'pointer' }}
+                      transform={`translate(0, ${labelOffsetY * zoomScaleFactor}) scale(${zoomScaleFactor})`}
+                    >
                       <rect
                         x={-cityPillW / 2}
                         y="-13"

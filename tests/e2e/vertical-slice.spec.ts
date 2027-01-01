@@ -5604,10 +5604,10 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await expect(page.getByTestId('us-territory-map')).toBeVisible();
     await expect(page.getByTestId('city-stats-drawer')).toBeVisible();
 
-    // 2. Zoom into High-Altitude Rockies district and select Denver, CO
+    // 2. Zoom into High-Altitude Rockies and click Denver, CO directly (no force — label & dot must be clickable!)
     await page.getByTestId('district-chip-high_altitude_rockies').click();
     await expect(page.getByTestId('territory-back-btn')).toBeVisible();
-    await page.getByTestId('city-pin-denver_co').click({ force: true });
+    await page.getByTestId('city-pin-denver_co').locator('text').click();
     await expect(page.getByTestId('city-stats-drawer')).toContainText('Denver, CO');
     await expect(page.getByTestId('city-stats-drawer')).toContainText('IECC 5B');
     await expect(page.getByTestId('city-stats-drawer')).toContainText('5,280 ft');
