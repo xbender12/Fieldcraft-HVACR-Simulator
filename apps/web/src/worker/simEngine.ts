@@ -2340,6 +2340,13 @@ function createSimEngineImpl(
         season: nextSeason,
         calendarDateLabel: nextDateLabel
       };
+      const lotChanged =
+        nextLotKind !== state.environment.lotKind ||
+        nextPropertySeed !== (state.environment.propertySeed ?? state.environment.seed);
+      if (lotChanged) {
+        state.bagPlaced = false;
+        state.bagOpen = false;
+      }
       applyEnvironmentUpdate(state, merged);
       if (p.applySeedFault) {
         const pool = isPitco ? PITCO_SG14_FAULTS : SPLIT_AC_FAULTS;

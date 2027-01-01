@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { GeneratedPropertyLot } from '@hvac/sim-career';
 
 interface Props {
@@ -25,12 +25,32 @@ export function PropertyMapPanel({
   onClose
 }: Props) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopySeed = () => {
     if (!lot) return;
-    void navigator.clipboard?.writeText(lot.propertySeed);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    const text = lot.propertySeed;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {
+        // Clipboard permission denied fallback still shows feedback cleanly
+      });
+    }
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1600);
   };
 
   if (!lot) {

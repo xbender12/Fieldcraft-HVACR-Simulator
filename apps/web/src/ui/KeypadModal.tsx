@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 interface Props {
   expectedCode: string;
@@ -24,60 +24,112 @@ export function KeypadModal({
   const [entry, setEntry] = useState('');
   const [status, setStatus] = useState<'locked' | 'granted' | 'denied'>('locked');
 
+  const entryRef = useRef('');
+  const statusRef = useRef<'locked' | 'granted' | 'denied'>('locked');
+  const expectedRef = useRef(expectedCode);
+  const onUnlockRef = useRef(onUnlock);
+  const onCloseRef = useRef(onClose);
+  const onAudioRef = useRef(onAudioCue);
+  const statusTimerRef = useRef<number | null>(null);
+
+  expectedRef.current = expectedCode;
+  onUnlockRef.current = onUnlock;
+  onCloseRef.current = onClose;
+  onAudioRef.current = onAudioCue;
+
+  const clearStatusTimer = () => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+  };
+
   const submit = (codeToCheck: string) => {
+    if (statusRef.current === 'granted') return;
+    clearStatusTimer();
     const clean = codeToCheck.replace(/\D/g, '').slice(0, 4);
-    if (clean === expectedCode) {
+    const target = expectedRef.current.replace(/\D/g, '').slice(0, 4);
+    if (clean === target) {
+      statusRef.current = 'granted';
       setStatus('granted');
-      onAudioCue('keypad_unlock');
-      window.setTimeout(() => {
-        onUnlock();
+      onAudioRef.current('keypad_unlock');
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        onUnlockRef.current();
       }, 360);
     } else {
+      statusRef.current = 'denied';
       setStatus('denied');
-      onAudioCue('keypad_deny');
+      onAudioRef.current('keypad_deny');
+      entryRef.current = '';
       setEntry('');
-      window.setTimeout(() => setStatus('locked'), 750);
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        if (statusRef.current === 'denied') {
+          statusRef.current = 'locked';
+          setStatus('locked');
+        }
+      }, 750);
     }
   };
 
   const pressKey = (k: (typeof KEYS)[number]) => {
-    if (status === 'granted') return;
+    if (statusRef.current === 'granted') return;
     if (k === 'CLR') {
-      onAudioCue('keypad_beep');
+      clearStatusTimer();
+      onAudioRef.current('keypad_beep');
+      entryRef.current = '';
+      statusRef.current = 'locked';
       setEntry('');
       setStatus('locked');
       return;
     }
     if (k === '#') {
-      submit(entry);
+      submit(entryRef.current);
       return;
     }
-    onAudioCue('keypad_beep');
-    const next = (entry + k).slice(0, 4);
+    clearStatusTimer();
+    onAudioRef.current('keypad_beep');
+    const next = (entryRef.current + k).slice(0, 4);
+    entryRef.current = next;
     setEntry(next);
-    if (status === 'denied') setStatus('locked');
+    if (statusRef.current === 'denied') {
+      statusRef.current = 'locked';
+      setStatus('locked');
+    }
   };
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key >= '0' && ev.key <= '9') {
         ev.preventDefault();
+        ev.stopPropagation();
         pressKey(ev.key as (typeof KEYS)[number]);
       } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
         ev.preventDefault();
-        onAudioCue('keypad_beep');
-        setEntry((prev) => prev.slice(0, -1));
+        ev.stopPropagation();
+        if (statusRef.current === 'granted') return;
+        clearStatusTimer();
+        onAudioRef.current('keypad_beep');
+        const next = entryRef.current.slice(0, -1);
+        entryRef.current = next;
+        setEntry(next);
       } else if (ev.key === 'Enter' || ev.key === '#') {
         ev.preventDefault();
-        submit(entry);
+        ev.stopPropagation();
+        submit(entryRef.current);
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
-        onClose();
+        ev.stopPropagation();
+        onCloseRef.current();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [entry, status, expectedCode]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      clearStatusTimer();
+    };
+  }, []);
 
   const maskedDisplay = entry.padEnd(4, '•').split('').join(' ');
 
@@ -119,7 +171,10 @@ export function KeypadModal({
               type="button"
               data-testid={`keypad-key-${k}`}
               class={`keypad-btn ${k === '#' ? 'enter' : k === 'CLR' ? 'clear' : ''}`}
-              onClick={() => pressKey(k)}
+              onClick={(ev) => {
+                (ev.currentTarget as HTMLButtonElement).blur();
+                pressKey(k);
+              }}
             >
               {k}
             </button>

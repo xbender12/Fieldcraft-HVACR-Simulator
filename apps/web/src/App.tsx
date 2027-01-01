@@ -1540,11 +1540,7 @@ export function App() {
         },
         onLotChanged: (lot) => {
           setActiveLot(lot);
-          if (lot) {
-            setArrivalUnlocked(false);
-          } else {
-            setArrivalUnlocked(true);
-          }
+          setArrivalUnlocked(!lot || lot.isPitcoInterior);
         }
       });
       manager.setStepSimHook((dtMs) => sim.send({ type: 'STEP_SIM', dtMs }));
@@ -1820,6 +1816,13 @@ export function App() {
         if (!overlayModalOpen && controlStateRef.current.mode === 'walk') {
           ev.preventDefault();
           const entered = sceneRef.current?.interactAimedOrEnterWork();
+          if (entered === 'blocked_entry') {
+            flashToast(
+              activeLot?.entryObstacle.kind === 'commercial_door_keypad'
+                ? 'Unlock the service door keypad first to enter.'
+                : 'Unlatch the side-yard gate first to reach the unit.'
+            );
+          }
           if (entered === 'meter') setMeterDeployed(true);
           if (entered === 'gauges') setManifoldDeployed(true);
         }
@@ -2340,28 +2343,28 @@ export function App() {
                         {arrivalUnlocked && activeLot && (
                           <button class={camBtnClass('van')} onClick={() => focusCam('van')}>Van</button>
                         )}
-                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('exterior')}>Unit</button>
-                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('bag')}>Bag</button>
-                        <button class={camBtnClass('vat')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('vat')}>Vat</button>
-                        <button class={camBtnClass('control_bay')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('control_bay')}>Control Bay</button>
-                        <button class={camBtnClass('gas_valve')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('gas_valve')}>Gas Valve</button>
-                        <button class={camBtnClass('burners')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('burners')}>Burners</button>
-                        <button class={camBtnClass('meter')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
+                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked} onClick={() => focusCam('exterior')}>Unit</button>
+                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked} onClick={() => focusCam('bag')}>Bag</button>
+                        <button class={camBtnClass('vat')} disabled={!arrivalUnlocked} onClick={() => focusCam('vat')}>Vat</button>
+                        <button class={camBtnClass('control_bay')} disabled={!arrivalUnlocked} onClick={() => focusCam('control_bay')}>Control Bay</button>
+                        <button class={camBtnClass('gas_valve')} disabled={!arrivalUnlocked} onClick={() => focusCam('gas_valve')}>Gas Valve</button>
+                        <button class={camBtnClass('burners')} disabled={!arrivalUnlocked} onClick={() => focusCam('burners')}>Burners</button>
+                        <button class={camBtnClass('meter')} disabled={!arrivalUnlocked} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
                       </>
                     ) : (
                       <>
                         {arrivalUnlocked && activeLot && (
                           <button class={camBtnClass('van')} data-testid="cam-btn-van" onClick={() => focusCam('van')}>Van</button>
                         )}
-                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('exterior')}>Unit</button>
-                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('bag')}>Bag</button>
-                        <button class={camBtnClass('disconnect')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('disconnect')}>Disc</button>
-                        <button class={camBtnClass('electrical')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('electrical')}>Elec Bay</button>
-                        <button class={camBtnClass('meter')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
-                        <button class={camBtnClass('valves')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('valves')}>Valves</button>
-                        <button class={camBtnClass('gauges')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
-                        <button class={camBtnClass('compressor')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('compressor')}>Comp</button>
-                        <button class={camBtnClass('top_fan')} disabled={!arrivalUnlocked && !snapshot?.workspace.bagPlaced} onClick={() => focusCam('top_fan')}>Top Fan</button>
+                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked} onClick={() => focusCam('exterior')}>Unit</button>
+                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked} onClick={() => focusCam('bag')}>Bag</button>
+                        <button class={camBtnClass('disconnect')} disabled={!arrivalUnlocked} onClick={() => focusCam('disconnect')}>Disc</button>
+                        <button class={camBtnClass('electrical')} disabled={!arrivalUnlocked} onClick={() => focusCam('electrical')}>Elec Bay</button>
+                        <button class={camBtnClass('meter')} disabled={!arrivalUnlocked} onClick={() => { setMeterDeployed(true); focusCam('meter'); }}>Meter</button>
+                        <button class={camBtnClass('valves')} disabled={!arrivalUnlocked} onClick={() => focusCam('valves')}>Valves</button>
+                        <button class={camBtnClass('gauges')} disabled={!arrivalUnlocked} onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}>Gauges</button>
+                        <button class={camBtnClass('compressor')} disabled={!arrivalUnlocked} onClick={() => focusCam('compressor')}>Comp</button>
+                        <button class={camBtnClass('top_fan')} disabled={!arrivalUnlocked} onClick={() => focusCam('top_fan')}>Top Fan</button>
                       </>
                     )}
                     <button

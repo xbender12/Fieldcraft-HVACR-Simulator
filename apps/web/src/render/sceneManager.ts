@@ -587,21 +587,41 @@ export class SceneManager {
             }
           });
         }
-        this.arrivalReached = false;
-        const wb = this.proceduralLot.getLot()?.walkBounds ?? null;
-        if (!this.isTouchOrMobile() && this.sceneMode === 'play') {
-          this.controlMode = 'walk';
-          this.controls.enabled = false;
-          this.fpsCtrl.setSpawnPose(
-            generated.spawnPose.x,
-            generated.spawnPose.z,
-            generated.spawnPose.yaw,
-            generated.spawnPose.pitch,
-            wb
-          );
-          this.fpsCtrl.applyToCamera(this.camera, 0);
-          this.renderer.domElement.style.cursor = 'crosshair';
-          this.emitControlState();
+        if (generated.isPitcoInterior) {
+          this.arrivalReached = true;
+          const kSpawn = this.getActiveAdapter()?.getWalkSpawnPose() ?? null;
+          const kBounds = this.getActiveAdapter()?.getWalkBounds() ?? null;
+          if (!this.isTouchOrMobile() && this.sceneMode === 'play' && kSpawn) {
+            this.controlMode = 'walk';
+            this.controls.enabled = false;
+            this.fpsCtrl.setSpawnPose(
+              kSpawn.position[0],
+              kSpawn.position[2],
+              kSpawn.yaw,
+              kSpawn.pitch,
+              kBounds
+            );
+            this.fpsCtrl.applyToCamera(this.camera, 0);
+            this.renderer.domElement.style.cursor = 'crosshair';
+            this.emitControlState();
+          }
+        } else {
+          this.arrivalReached = false;
+          const wb = this.proceduralLot.getLot()?.walkBounds ?? null;
+          if (!this.isTouchOrMobile() && this.sceneMode === 'play') {
+            this.controlMode = 'walk';
+            this.controls.enabled = false;
+            this.fpsCtrl.setSpawnPose(
+              generated.spawnPose.x,
+              generated.spawnPose.z,
+              generated.spawnPose.yaw,
+              generated.spawnPose.pitch,
+              wb
+            );
+            this.fpsCtrl.applyToCamera(this.camera, 0);
+            this.renderer.domElement.style.cursor = 'crosshair';
+            this.emitControlState();
+          }
         }
         lotRebuilt = true;
       } else {
@@ -2392,7 +2412,9 @@ export class SceneManager {
 
   public enterWorkMode(preset?: CameraPresetKey): void {
     this.clearHoverState();
-    this.markArrivalReached();
+    if (!this.isEntryObstacleLocked()) {
+      this.markArrivalReached();
+    }
     this.controlMode = 'work';
     this.fpsCtrl.clearKeys();
     this.clearWorkPanKeys();
@@ -2467,13 +2489,22 @@ export class SceneManager {
     return open;
   }
 
+  public isEntryObstacleLocked(): boolean {
+    if (!this.proceduralLot?.isActive()) return false;
+    const lot = this.proceduralLot.getLot();
+    if (!lot || lot.isPitcoInterior) return false;
+    return lot.entryObstacle.kind === 'yard_gate'
+      ? !this.proceduralLot.isGateOpen()
+      : !this.proceduralLot.isDoorUnlocked();
+  }
+
   public markArrivalReached(): void {
     if (this.arrivalReached) return;
     this.arrivalReached = true;
     this.callbacks.onArrivalReached?.();
   }
 
-  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | null {
+  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | 'blocked_entry' | null {
     if (this.controlMode !== 'walk') return null;
     this.updateCenterAim();
     if (this.currentAim?.kind === 'yard_gate' && this.proceduralLot) {
@@ -2506,6 +2537,9 @@ export class SceneManager {
       this.emitControlState();
       this.callbacks.onOpenVanParts?.();
       return 'service_van';
+    }
+    if (!this.arrivalReached && this.isEntryObstacleLocked()) {
+      return 'blocked_entry';
     }
     this.enterWorkMode(zone);
     return zone;

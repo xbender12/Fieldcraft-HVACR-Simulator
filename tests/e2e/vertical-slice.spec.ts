@@ -2911,15 +2911,8 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     const kitchenWalkStats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
     expect(kitchenWalkStats?.drawCalls ?? 999, 'Pitco Kitchen Walk drawCalls <= 45').toBeLessThanOrEqual(45);
 
-    // Walk through commercial alley keypad door to reach the fryer so quick-jumps unlock (v0.15.0 arrival rule)
-    await page.evaluate(() => {
-      const dbg = window.__SIM_DEBUG__ as unknown as {
-        unlockEntryObstacle?: () => boolean;
-        teleportToUnit?: () => void;
-      };
-      dbg.unlockEntryObstacle?.();
-      dbg.teleportToUnit?.();
-    });
+    // Regression #5: Indoor Pitco kitchen jobs spawn unlocked directly inside the kitchen (no invisible exterior keypad lock)
+    await expect(page.getByTestId('arrival-lock-hint')).toBeHidden();
     await expect(page.locator('.cam-rail').getByRole('button', { name: 'Control Bay', exact: true })).toBeEnabled();
 
     // 2. Closed FRYER_DOOR raycast occlusion check: switch to Control Bay view while door is CLOSED -> must hit fryer_door, NEVER interior terminal/gas_knob!
@@ -3864,12 +3857,13 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await waitForPlayReady(page);
     await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
 
-    // 2. Warmup Cycle: Carrier Yard (midday) -> Pitco Kitchen (dusk_night)
+    // 2. Warmup Cycle: Carrier Yard (golden_hour) -> Pitco Kitchen (dusk_night) -> Yard (golden_hour)
+    // so both Yard+Sconce and Pitco Kitchen GPU buffers are uploaded before recording B_geom/B_tex.
     const warmupYard = await waitForStopReady({
       ticketId: 'OB-01',
       applianceId: 'carrier_24sca536_3ton',
       layoutPreset: 'open_patio',
-      timeOfDay: 'midday',
+      timeOfDay: 'golden_hour',
       ambientTempF: 90,
       minLoadedGlbs: 26
     });
@@ -3883,14 +3877,22 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
       ambientTempF: 88,
       minLoadedGlbs: 33
     });
+    const warmupSettled = await waitForStopReady({
+      ticketId: 'OB-01',
+      applianceId: 'carrier_24sca536_3ton',
+      layoutPreset: 'open_patio',
+      timeOfDay: 'golden_hour',
+      ambientTempF: 88,
+      minLoadedGlbs: 33
+    });
     expect(warmupPitco.totalLoaded).toBe(33);
     expect(warmupPitco.totalExpected).toBe(33);
     expect(warmupPitco.glbFallbackCount, `Warmup Pitco GLB fallbacks: ${warmupPitco.glbFallbackReasons.join(', ')}`).toBe(0);
     expect(warmupPitco.drawCalls).toBeLessThanOrEqual(45);
     expect(warmupPitco.activeAmbientLoops).toBeLessThanOrEqual(3);
 
-    const B_geom = warmupPitco.geometries;
-    const B_tex = warmupPitco.textures;
+    const B_geom = warmupSettled.geometries;
+    const B_tex = warmupSettled.textures;
 
     // 3. Leak Stress Loop: 5 consecutive switches alternating Carrier Yard & Pitco Kitchen
     const stops = [
@@ -5824,10 +5826,17 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(resState.lotState?.drawCalls ?? 999).toBeLessThanOrEqual(45);
     await expect(page.getByTestId('arrival-lock-hint')).toBeVisible();
 
-    // 2. Open 2D Property Map at 1280x800 & 390x844 (zero horizontal overflow)
+    // Regression #2: Pressing E while gate is latched cannot bypass arrival lock into Work Mode
+    await page.keyboard.press('e');
+    await expect(page.getByTestId('arrival-lock-hint')).toBeVisible();
+    await expect(page.locator('.cam-rail').getByRole('button', { name: 'Unit', exact: true })).toBeDisabled();
+
+    // 2. Open 2D Property Map at 1280x800 & 390x844 (zero horizontal overflow) + Regression #4 Copy Seed feedback
     await page.getByTestId('open-property-map-btn').click();
     await expect(page.getByTestId('property-map-panel')).toBeVisible();
     await expect(page.getByTestId('propmap-seed')).toHaveText('PHX-8492');
+    await page.getByTestId('propmap-copy-seed').click();
+    await expect(page.getByTestId('propmap-copy-seed')).toHaveText('Copied!');
     const mapOverflowDesk = await page.evaluate(() => {
       const el = document.querySelector('.propmap-panel') as HTMLElement | null;
       return el ? el.scrollWidth > el.clientWidth + 2 : false;
@@ -5871,12 +5880,13 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(Math.hypot(binAfter.x - binBefore.x, binAfter.z - binBefore.z)).toBeGreaterThan(0.05);
     expect(afterToss?.drawCalls ?? 999).toBeLessThanOrEqual(45);
 
-    // 4. Reach unit -> quick-jumps unlock & Van quick-jump appears
+    // 4. Reach unit & place bag -> quick-jumps unlock & Van quick-jump appears
     await page.evaluate(() => (window.__SIM_DEBUG__ as unknown as { teleportToUnit?: () => void })?.teleportToUnit?.());
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 10);
     await expect(page.getByTestId('cam-btn-van')).toBeVisible();
     await expect(page.getByTestId('arrival-lock-hint')).toBeHidden();
 
-    // 5. Switch to Commercial lot & verify deterministic 4-digit Keypad Door unlock
+    // 5. Switch to Commercial lot -> Regression #3: bagPlaced/arrival resets cleanly & quick-jumps relock
     await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
     await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
     await page.getByTestId('sandbox-lot-commercial').click();
@@ -5887,6 +5897,8 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
       })?.getPropertyLotState?.();
       return lotState?.lot?.lotKind === 'commercial' && Boolean(lotState?.lot?.entryObstacle.accessCode);
     }, { timeout: 10_000 });
+    await expect(page.getByTestId('arrival-lock-hint')).toBeVisible();
+    await expect(page.locator('.cam-rail').getByRole('button', { name: 'Unit', exact: true })).toBeDisabled();
     const pin = await page.evaluate(() =>
       (window.__SIM_DEBUG__ as unknown as {
         getPropertyLotState?: () => { lot?: { entryObstacle: { accessCode?: string } } };
@@ -5894,14 +5906,21 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     );
     expect(pin).toMatch(/^\d{4}$/);
 
+    // Regression #1: Wrong PIN -> INVALID CODE -> CLR -> mixed mouse (2 digits) + keyboard (2 digits + Enter) unlocks cleanly!
     await page.evaluate(() =>
       (window.__SIM_DEBUG__ as unknown as { openKeypadForActiveLot?: () => boolean })?.openKeypadForActiveLot?.()
     );
     await expect(page.getByTestId('keypad-modal')).toBeVisible();
-    for (const digit of pin) {
-      await page.getByTestId(`keypad-key-${digit}`).click();
-    }
+    const wrongPin = pin === '9999' ? '0000' : '9999';
+    for (const d of wrongPin) await page.getByTestId(`keypad-key-${d}`).click();
     await page.getByTestId('keypad-key-#').click();
+    await expect(page.getByTestId('keypad-status')).toContainText('INVALID CODE');
+    await page.getByTestId('keypad-key-CLR').click();
+    await page.getByTestId(`keypad-key-${pin[0]}`).click();
+    await page.getByTestId(`keypad-key-${pin[1]}`).click();
+    await page.keyboard.press(pin[2]);
+    await page.keyboard.press(pin[3]);
+    await page.keyboard.press('Enter');
     await expect(page.getByTestId('keypad-modal')).toBeHidden();
 
     const commUnlocked = await page.evaluate(() =>
