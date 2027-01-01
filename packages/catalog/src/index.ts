@@ -12,6 +12,7 @@ export * from './tickets/fryerOnboardingTickets.js';
 export * from './tickets/pitcoTickets.js';
 export * from './tools/toolCatalog.js';
 export * from './quizzes/quizBank.js';
+export * from './propRegistry.js';
 
 export const APPLIANCE_CATALOG: ApplianceDef[] = [
   CARRIER_24SCA536_DEF,

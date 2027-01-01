@@ -101,6 +101,31 @@ All 5 Modular Outdoor Residential Yard Blender Meshopt `.glb` assets (**`78.0 KB
     - Exposed front-left brass `gas_valve_union` (`[-0.098, 0.440, -0.114]`) hosts 14 instanced iridescent sky-blue soap bubbles (`PITCO_SOAP_BUBBLES_INST`, `0` DC idle / `+1` DC active) when Tool `[4] Soap` (`APPLY_SOAP_BUBBLES`) clears the NFPA 54 leak-check gate.
     - Quick-pop **`Hot Card`** bottom-toolbar modal (`HotSidePocketCardModal.tsx`) and Tablet Pocket Card #6 render shared `PITCO_DIAGNOSTIC_THRESHOLDS` with zero horizontal overflow at `1280×800` and `390×844` (`25–44 DC`, `0` GLB fallbacks).
 
+## 2D. Modular Kitbashing Prop Pack (`v0.15.0` Pass 1)
+
+16 reusable Blender-authored Meshopt `.glb` assets (`assets/blender/modular/*.blend` → `apps/web/public/models/modular/*.glb`, **`146.9 KB` total**, **`0` embedded images**, **`49/49` total project GLBs passing Khronos `gltf-validator` with `0` errors**) cataloged in the headless registry **`packages/catalog/src/propRegistry.ts`** (`MODULAR_PROP_REGISTRY`). Existing `apps/web/public/models/props/service_van.glb` and `ModelRegistry.SHARED_MODEL_URLS` (`totalExpected: 33`) remain untouched until Pass 2 wires procedural seeding.
+
+- **Conventions**: `1 unit = 1 meter`, linear-RGB scalar PBR materials (`prune({ keepLeaves: true })` strips unused `TEXCOORD_0` accessors just like existing repo GLBs), outward normals, bottom-centered pivot (`minY = 0.000 m`) except swinging obstacles (`hinge_x0`: `minX` within `7 mm` of `0`), props `< 800` tris (`44–530` tris), vehicle `< 2,500` tris (`1,668` tris).
+
+| File | Category | Size / Tris | Verified glTF `W × H × D` (m) | Pivot | Materials / Named Nodes & `SOCK_*` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `fern_a.glb` | `foliage` | `9.5 KB` / `390` | `0.579 × 0.472 × 0.579` | `bottom_center` | `Mat_Fern_Foliage` (`garden_fern` slot) |
+| `fern_b.glb` | `foliage` | `9.6 KB` / `390` | `0.451 × 0.563 × 0.520` | `bottom_center` | `Mat_Fern_Foliage` (`garden_fern` slot) |
+| `fern_c.glb` | `foliage` | `9.4 KB` / `390` | `0.640 × 0.434 × 0.640` | `bottom_center` | `Mat_Fern_Foliage` (`garden_fern` slot) |
+| `shrub_desert.glb` | `foliage` | `9.4 KB` / `374` | `0.758 × 0.693 × 0.758` | `bottom_center` | `Mat_Shrub_Desert` (`yard_shrub` slot) |
+| `shrub_lush.glb` | `foliage` | `13.6 KB` / `400` | `0.977 × 0.707 × 0.797` | `bottom_center` | `Mat_Shrub_Lush` (`yard_shrub` slot) |
+| `tree_canopy.glb` | `foliage` | `17.2 KB` / `530` | `3.139 × 4.377 × 2.574` | `bottom_center` | `Mat_TreeTrunk`, tintable `Mat_TreeCanopy` |
+| `stepping_stone_a.glb` | `hardscape` | `2.6 KB` / `44` | `0.560 × 0.060 × 0.450` | `bottom_center` | `Mat_Stone_Paver` (`stepping_stone` slot) |
+| `stepping_stone_b.glb` | `hardscape` | `2.8 KB` / `50` | `0.540 × 0.061 × 0.440` | `bottom_center` | `Mat_Stone_Paver_Warm` (`stepping_stone` slot) |
+| `landscape_brick.glb` | `hardscape` | `2.7 KB` / `44` | `0.350 × 0.120 × 0.140` | `bottom_center` | `Mat_Landscape_Brick` |
+| `wood_plank.glb` | `hardscape` | `2.6 KB` / `44` | `1.800 × 0.040 × 0.180` | `bottom_center` | `Mat_Wood_Plank` |
+| `boulder_small.glb` | `hardscape` | `4.2 KB` / `80` | `0.577 × 0.431 × 0.526` | `bottom_center` | `Mat_Boulder_Rock` |
+| `yard_gate.glb` | `obstacle` | `10.4 KB` / `508` | `1.064 × 1.850 × 0.095` | `hinge_x0` (`-0.004`) | `Mat_Gate_Wood`, `Mat_Gate_Metal`; `GATE_LEAF`, `SOCK_HINGE_AXIS`, `SOCK_GATE_LATCH` |
+| `commercial_door_keypad.glb` | `obstacle` | `12.6 KB` / `488` | `1.204 × 2.100 × 0.121` | `hinge_x0` (`-0.007`) | `Mat_Door_Steel`, `Mat_Hardware_Metal`, `Mat_Keypad_Dark`; `DOOR_LEAF`, sibling `KEYPAD_BOX` at `ROOT`, `SOCK_HINGE_AXIS`, `SOCK_DOOR_HANDLE`, `SOCK_KEYPAD_MOUNT` |
+| `clutter_bin_a.glb` | `obstacle` | `6.1 KB` / `220` | `0.620 × 0.386 × 0.420` | `bottom_center` | `Mat_Tote_Body`, `Mat_Tote_Lid` (dynamic `14 kg`) |
+| `clutter_bin_b.glb` | `obstacle` | `8.0 KB` / `352` | `0.530 × 0.923 × 0.587` | `bottom_center` | `Mat_Bin_Body`, `Mat_Bin_Trim` (dynamic `22 kg`) |
+| `service_van.glb` | `vehicle` | `26.5 KB` / `1,668` | `2.236 × 2.196 × 5.300` | `bottom_center` | `Mat_Van_Body`, `Mat_Van_DarkTrim`, `Mat_Van_MetalRack` (roof ladder rack + ladder + beacon) |
+
 ## 3. Named Socket & Raycast Interaction Contract
 
 Both procedural Three.js assemblies and future Blender `.glb` exports share the same naming scheme:

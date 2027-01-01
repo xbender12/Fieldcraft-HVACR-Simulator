@@ -2,6 +2,24 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [Unreleased — v0.15.0 Pass 1] - 2027-01-01
+
+### Added
+- **Modular Kitbashing Prop Pack via Blender MCP (`assets/blender/modular/`, `apps/web/public/models/modular/`)**:
+  - Built, visually rendered/verified in Blender, Meshopt-optimized, and validated **16 lightweight reusable `.glb` assets** (**`146.9 KB` total**, **`0` embedded images**, exact `minY = 0` grounding):
+    - **Foliage & Slotted Garden Kit (6)**: `fern_a.glb`, `fern_b.glb`, `fern_c.glb` (3 distinct `garden_fern` variants, `390` tris each), `shrub_desert.glb` (`374` tris), `shrub_lush.glb` (`400` tris), and `tree_canopy.glb` (`530` tris, separate `Mat_TreeTrunk` + tintable `Mat_TreeCanopy`).
+    - **Atomic Hardscape (5)**: `stepping_stone_a.glb` (`44` tris), `stepping_stone_b.glb` (`50` tris), `landscape_brick.glb` (`44` tris), `wood_plank.glb` (`44` tris), and `boulder_small.glb` (`80` tris).
+    - **Arrival Obstacles & Bins (4)**: `yard_gate.glb` (`508` tris, `hinge_x0`, `SOCK_HINGE_AXIS`, `SOCK_GATE_LATCH`), `commercial_door_keypad.glb` (`488` tris, `hinge_x0`, independent root-level sibling `KEYPAD_BOX`, `SOCK_HINGE_AXIS`, `SOCK_DOOR_HANDLE`, `SOCK_KEYPAD_MOUNT`), `clutter_bin_a.glb` (`220` tris, dynamic `14 kg`), and `clutter_bin_b.glb` (`352` tris, dynamic `22 kg`).
+    - **Vehicle (1)**: `service_van.glb` (`1,668` tris, `26.5 KB`, white HVAC cargo van w/ roof ladder rack, ladder, alloy rims & beacon; kept separate from `apps/web/public/models/props/service_van.glb`).
+- **Typed Modular Prop & Kit Registry (`packages/catalog/src/propRegistry.ts`, `packages/catalog/test/propRegistry.test.ts`)**:
+  - Pure headless catalog (zero DOM/Three.js imports) defining all 16 assets with verified bounding footprints, pivot rules, `allowedZones`, `biomeTags`, `instanced` flags, `tintableMaterial`, `interactiveNodes`, and `physics` defaults, plus zone/biome filter helpers and a top-of-file guide for adding future `.glb` props.
+  - Re-exported from `packages/catalog/src/index.ts`; left `apps/web/src/data/patchNotes.ts`, `apps/web/src/render/modelRegistry.ts` (`totalExpected: 33`), and git tags untouched per Pass-1 rules.
+
+### Verified
+- `npm run validate:assets`: **49/49** GLBs PASS (`33` existing + `16` modular, `0` Khronos errors, `0` non-KTX2 images).
+- Post-quantization Node GLB audit confirmed exact `minY = 0` on all 16 modular assets, hinge `minX = -0.004 / -0.007`, props `44–530` tris (`< 800`), `service_van` `1,668` tris (`< 2,500`), dual trunk/canopy materials on `tree_canopy.glb`, and root-sibling `KEYPAD_BOX` on `commercial_door_keypad.glb`.
+- `npm run typecheck`, `npm test`, and `npm run build` verified green (details logged in commit `feat(v0.15.0-p1): blender modular prop kit and typed asset registry`).
+
 ## [0.14.0] - 2027-01-01
 
 ### Added
