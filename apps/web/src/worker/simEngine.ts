@@ -426,6 +426,8 @@ interface FryerRuntimeState {
   gasLeakSoapBubbles: boolean;
   gasFittingsDisturbed: boolean;
   gasLeakSoapChecked: boolean;
+  manometerChecked: boolean;
+  measuredManifoldWc: number;
   wireStates: Record<string, PitcoWireState>;
   oilVat: OilVatState;
   lastCircuit: PitcoMillivoltCircuitResult;
@@ -550,6 +552,8 @@ function createInitialFryerState(
     gasLeakSoapBubbles: false,
     gasFittingsDisturbed: false,
     gasLeakSoapChecked: false,
+    manometerChecked: false,
+    measuredManifoldWc: 0,
     wireStates: createDefaultPitcoWireStates(),
     oilVat,
     lastCircuit: null as unknown as PitcoMillivoltCircuitResult,
@@ -759,6 +763,8 @@ function buildFryerSnapshot(s: WorkerState, f: FryerRuntimeState): FryerSnapshot
     gasLeakSoapBubbles: f.gasLeakSoapBubbles,
     gasFittingsDisturbed: f.gasFittingsDisturbed,
     gasLeakSoapChecked: f.gasLeakSoapChecked,
+    manometerChecked: f.manometerChecked,
+    measuredManifoldWc: f.measuredManifoldWc,
     surfaceTemps: { ...f.lastVatStep.surfaceTemps }
   };
 }
@@ -812,6 +818,7 @@ interface WorkerState {
   tightenedSpades: boolean;
   beforePhotoTaken: boolean;
   diagnosisInspected: boolean;
+  thermalInspected: boolean;
   lotoUsedProperly: boolean;
   installedPartIds: string[];
   heldWireId: string | null;
@@ -1270,6 +1277,7 @@ function createWorkerState(
     tightenedSpades: false,
     beforePhotoTaken: false,
     diagnosisInspected: false,
+    thermalInspected: false,
     lotoUsedProperly: false,
     installedPartIds: [],
     heldWireId: null,
@@ -1706,15 +1714,27 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
   }
 
   // Specialty tool gate (does NOT affect standard calls or guided tutorials)
-  if (
-    s.ticket.requiredSpecialtyToolId &&
-    !s.ownedToolIds.includes(s.ticket.requiredSpecialtyToolId)
-  ) {
-    items.push({
-      id: 'specialty_tool_required',
-      label: `Specialty Tool Required: ${s.ticket.requiredSpecialtyToolName ?? s.ticket.requiredSpecialtyToolId} (or Log Diagnosis & Schedule Return Visit)`,
-      passed: false
-    });
+  if (s.ticket.requiredSpecialtyToolId) {
+    const reqId = s.ticket.requiredSpecialtyToolId;
+    if (!s.ownedToolIds.includes(reqId)) {
+      items.push({
+        id: 'specialty_tool_required',
+        label: `Specialty Tool Required: ${s.ticket.requiredSpecialtyToolName ?? reqId} (or Log Diagnosis & Schedule Return Visit)`,
+        passed: false
+      });
+    } else if (reqId === 'manometer_dual_port_digital' && isPitco) {
+      items.push({
+        id: 'specialty_manometer_wc',
+        label: 'Verify 4.0" W.C. Gas Manifold Pressure (Digital Manometer)',
+        passed: Boolean(s.fryer?.manometerChecked)
+      });
+    } else if (reqId === 'thermal_flir_edge_pro') {
+      items.push({
+        id: 'specialty_thermal_scan',
+        label: 'Verify Load/Lug Thermal Signature (FLIR Camera)',
+        passed: s.thermalInspected
+      });
+    }
   }
 
   // Appliance-specific closeout checks
@@ -1989,7 +2009,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
         physicalParts: clonePhysicalParts(s.physicalParts),
         miswiredWireIds: computePitcoMiswiredIds(f),
         requireManualDoorOpen,
-        diagnosisInspected: s.diagnosisInspected
+        diagnosisInspected: s.diagnosisInspected,
+        thermalInspected: s.thermalInspected
       },
       pendingBlackBox: s.pendingBlackBox,
       safetyStrikes: s.safetyStrikes,
@@ -2095,11 +2116,21 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
       capSmokeActive: s.capSmokeActive,
       compPhaseShiftDeg: mna.compPhaseShiftDeg,
       compCurrentAmps: mna.compCurrentAmps,
+      compInrushAmps:
+        mna.contactorClosed && s.elec.disconnectClosed
+          ? (!mna.compRunning && mna.compCurrentAmps > 35
+              ? Math.round(mna.compCurrentAmps * 10) / 10
+              : Math.round(mna.compCurrentAmps * 4.6 * 10) / 10)
+          : 0,
       compRunning: mna.compRunning,
       compLockedRotor: !mna.compRunning && mna.contactorClosed && s.elec.disconnectClosed && mna.compCurrentAmps > 35,
       compOverloadTripped: s.elec.compOverloadTripped,
       compGrounded: s.elec.compGrounded,
       fanCurrentAmps: mna.fanCurrentAmps,
+      fanInrushAmps:
+        mna.fanRunning && mna.contactorClosed && s.elec.disconnectClosed
+          ? Math.round(mna.fanCurrentAmps * 3.1 * 10) / 10
+          : 0,
       fanRunning: mna.fanRunning,
       fanRpm: s.fanRpm,
       fanWobble: mna.contactorClosed && s.elec.disconnectClosed && !mna.fanRunning && s.elec.capFanUf < 1.5,
@@ -2143,7 +2174,8 @@ function buildSnapshot(s: WorkerState): SimSnapshot {
       physicalParts: clonePhysicalParts(s.physicalParts),
       miswiredWireIds: computeMiswiredWireIds(s),
       requireManualDoorOpen,
-      diagnosisInspected: s.diagnosisInspected
+      diagnosisInspected: s.diagnosisInspected,
+      thermalInspected: s.thermalInspected
     },
     pendingBlackBox: s.pendingBlackBox,
     safetyStrikes: s.safetyStrikes,
@@ -3390,6 +3422,65 @@ function createSimEngineImpl(
       state.beforePhotoTaken = true;
       state.completedSteps.add('wiring_photo_snapped');
       break;
+
+    case 'SYNC_TOOLS': {
+      state.ownedToolIds = [...cmd.ownedToolIds];
+      state.equippedByCat = { ...cmd.equippedByCat };
+      if (state.activeToolId) {
+        const activeDef = TOOL_MAP.get(state.activeToolId);
+        if (activeDef) {
+          const nextInCat = state.equippedByCat[activeDef.category];
+          if (nextInCat && nextInCat !== state.activeToolId) {
+            state.activeToolId = nextInCat;
+          }
+        }
+      }
+      break;
+    }
+
+    case 'TEST_GAS_MANIFOLD_WC': {
+      if (!isPitcoState(state)) {
+        pushMsg(state, 'Digital gas manometer manifold check is for the Pitco SG14 gas fryer.');
+        break;
+      }
+      if (!state.ownedToolIds.includes('manometer_dual_port_digital') && state.mode !== 'sandbox') {
+        pushMsg(state, 'Unlock the Dual-Port Digital Manometer in Tablet → Tool Shop to measure W.C. pressure.');
+        break;
+      }
+      const f = state.fryer!;
+      if (!f.doorOpen) {
+        pushMsg(state, 'Open the fryer front control door to hook the manometer hose onto the gas valve pressure tap.');
+        break;
+      }
+      state.diagnosisInspected = true;
+      const liveFiring =
+        f.gasSupplyOpen && f.pilotLit && f.gasKnob === 'ON' && f.lastCircuit.mainValvePullsIn;
+      if (liveFiring) {
+        f.measuredManifoldWc = PITCO_DIAGNOSTIC_THRESHOLDS.ngManifoldInWc;
+        f.manometerChecked = true;
+        pushMsg(
+          state,
+          `Dual-Port Manometer: ${f.measuredManifoldWc.toFixed(2)}" W.C. NG manifold pressure verified (spec ${PITCO_DIAGNOSTIC_THRESHOLDS.ngManifoldInWc.toFixed(1)}" W.C. ✓)`
+        );
+      } else {
+        f.measuredManifoldWc = 0.0;
+        pushMsg(
+          state,
+          'Dual-Port Manometer: 0.00" W.C. — ignite standing pilot and turn Gas Valve ON (calling) to verify 4.0" W.C. firing pressure.'
+        );
+      }
+      break;
+    }
+
+    case 'MARK_THERMAL_INSPECTED': {
+      if (!state.ownedToolIds.includes('thermal_flir_edge_pro') && state.mode !== 'sandbox') {
+        pushMsg(state, 'Unlock the Handheld Thermal Imaging Camera in Tablet → Tool Shop.');
+        break;
+      }
+      state.thermalInspected = true;
+      state.diagnosisInspected = true;
+      break;
+    }
 
     case 'TOGGLE_FRYER_DOOR':
       if (isPitcoState(state)) {

@@ -13,9 +13,23 @@ export interface PatchNoteRelease {
  * Single source of truth for the in-game version badge & Steam-style Patch Notes modal.
  * Keep in sync with `docs/CHANGELOG.md` on every notable release (enforced by AGENTS.md).
  */
-export const APP_VERSION = '0.13.0';
+export const APP_VERSION = '0.13.1';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.13.1',
+    date: '2026-12-31',
+    badge: 'CAREER LOOP PASS 2',
+    title: '3D Studio Inspect Room Tool Shop, Live Tool Perks & Follow-Up Unlocks',
+    summary:
+      'Replaces the Pass-1 Tool Shop teaser with a dark studio 3D Inspect Room turntable viewer (rarity rim lighting, drag-to-rotate, scroll zoom, zero WebGL context leaks), validated buy/equip slot logic persisted in IndexedDB, instant Specialty Follow-Up unlocking on purchase, and tangible live in-game perks across every upgraded driver, meter, manifold, manometer, and the Legendary FLIR thermal camera.',
+    highlights: [
+      { tag: '3D', text: '3D Studio Inspect Room Shop: Dark brushed-metal studio stage with rarity-colored rim lighting & pedestal underglow (Common Slate, Uncommon Emerald, Rare Cobalt, Epic Violet, Legendary Gold), pooled single-context WebGLRenderer, smooth drag-to-rotate / scroll zoom / idle spin, and category filter tabs (All, Drivers, Meters, Manifolds & Gas, Specialty).' },
+      { tag: 'NEW', text: 'Validated Buy, Slot Equip & Follow-Up Unlocks: Enforces cash balance, XP Rank gates, duplicate guards, and 1-active-tool-per-slot equip switching (starter gear stays owned & swappable anytime). Buying a specialty tool immediately flips matching saved Follow-Up calls to Ready to Complete.' },
+      { tag: 'NEW', text: 'Live In-Game Tool Perks: Ratcheting Flip-Bit (0.75s screw speed + rapid ratchet SFX) & 12V M12 Hex Driver (0.35s + impact SFX); Backlit Clamp LCD, Pro Inrush Amps HUD, and Wireless SC680 floating readout chip; Digital Manometer 4.0" W.C. Pitco testing (`3: Manometer`); Smart 4-Port Auto SH/SC HUD strip; and Legendary FLIR thermal unlock with live peak hotspot readout.' },
+      { tag: 'PERF', text: 'Zero WebGL Context Leaks: Reuses a single pooled studio WebGLRenderer across unlimited Shop open/close cycles while pausing on hidden tabs and keeping main-scene draw calls ≤ 45.' }
+    ]
+  },
   {
     version: '0.13.0',
     date: '2026-12-31',

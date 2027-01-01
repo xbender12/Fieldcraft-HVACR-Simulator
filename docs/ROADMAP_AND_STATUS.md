@@ -1,6 +1,10 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.13.0`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.13.1`) from what is **planned next**.
+
+## Implemented & Verified (`v0.13.1` — Career Loop Pass 2: 3D Studio Inspect Room Tool Shop & Live Tool Perks)
+
+- [x] **Career Loop Pass 2 (`v0.13.1`)**: Replaced the Pass-1 Tool Shop teaser with a dark brushed-metal **3D Studio Inspect Room** turntable (`toolShopStage.ts` + `toolShopMeshes.ts` + `ToolShopPanel.tsx`) featuring 12 composite procedural tools (w/ `SHOP_TOOL_GLB_OVERRIDES` hook), rarity rim lighting & pedestal underglow (`Common`–`Legendary`), drag-to-rotate/scroll zoom/idle spin, category filter tabs, Inspector Bio Card, and a strictly pooled single `WebGLRenderer` (`contextCreateCount === 1`, zero context leaks). Added validated `buyTool`/`equipTool` slot switching (`toolPerks.ts`), instant Follow-Up unlocking (`✓ Ready to Complete`), `SYNC_TOOLS` / `TEST_GAS_MANIFOLD_WC` / `MARK_THERMAL_INSPECTED`, `ratchet_fast`/`shop_buy`/`shop_equip` audio cues, and live gameplay perks across drivers (`0.75s` / `0.35s`), backlit/inrush/wireless meters, Pitco `3: Manometer` (`4.00" W.C.`), SM482V auto SH/SC HUD strip, and Career FLIR thermal unlock w/ peak hotspot readout. Verified: **6/6 typecheck, 127/127 Vitest, 33/33 validated GLBs, clean Vite build, 28/28 Playwright E2E, and 6 desktop/mobile screenshots (`studio 20 DC`, `in-game 31 DC`, `0` overflow, `0` errors)**.
 
 ## Implemented & Verified (`v0.13.0` — Career Loop Pass 1: Economy, Grading, Ranks, Catalog & Dispatch)
 

@@ -5150,6 +5150,375 @@ button.danger {
   }
 }
 
+/* v0.13.1 — 3D Studio Inspect Room Tool Shop & Live Tool Perk HUD Chips */
+.shop-subtabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.shop-studio-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shop-cat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shop-cat-tab {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.shop-cat-tab.active {
+  background: rgba(37, 99, 235, 0.25);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.shop-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, 0.95fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.shop-viewport-frame {
+  position: relative;
+  min-height: 258px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #111827 0%, #070a12 100%);
+  border: 1px solid #334155;
+  box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.72);
+}
+
+.shop-viewport-frame.rarity-common { border-color: rgba(148, 163, 184, 0.55); box-shadow: 0 0 18px rgba(148, 163, 184, 0.14), inset 0 0 32px rgba(0, 0, 0, 0.7); }
+.shop-viewport-frame.rarity-uncommon { border-color: rgba(16, 185, 129, 0.65); box-shadow: 0 0 22px rgba(16, 185, 129, 0.22), inset 0 0 32px rgba(0, 0, 0, 0.7); }
+.shop-viewport-frame.rarity-rare { border-color: rgba(59, 130, 246, 0.72); box-shadow: 0 0 24px rgba(59, 130, 246, 0.26), inset 0 0 32px rgba(0, 0, 0, 0.7); }
+.shop-viewport-frame.rarity-epic { border-color: rgba(168, 85, 247, 0.78); box-shadow: 0 0 26px rgba(168, 85, 247, 0.30), inset 0 0 32px rgba(0, 0, 0, 0.7); }
+.shop-viewport-frame.rarity-legendary { border-color: rgba(245, 158, 11, 0.85); box-shadow: 0 0 30px rgba(245, 158, 11, 0.34), inset 0 0 32px rgba(0, 0, 0, 0.7); }
+
+.shop-turntable-viewport {
+  width: 100%;
+  height: 100%;
+  min-height: 258px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.shop-turntable-viewport:active {
+  cursor: grabbing;
+}
+
+.shop-studio-canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.shop-viewport-overlay-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+
+.shop-reset-view-btn {
+  pointer-events: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.shop-viewport-overlay-bottom {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  color: #cbd5e1;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.shop-inspector-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(165deg, rgba(15, 23, 42, 0.96), rgba(9, 14, 24, 0.98));
+  border: 1px solid #334155;
+  min-width: 0;
+}
+
+.shop-inspector-card.rarity-uncommon { border-color: rgba(16, 185, 129, 0.52); }
+.shop-inspector-card.rarity-rare { border-color: rgba(59, 130, 246, 0.56); }
+.shop-inspector-card.rarity-epic { border-color: rgba(168, 85, 247, 0.62); }
+.shop-inspector-card.rarity-legendary { border-color: rgba(245, 158, 11, 0.7); }
+
+.shop-inspector-price {
+  font-family: monospace;
+  font-size: 13px;
+  font-weight: 800;
+  color: #6ee7b7;
+}
+
+.shop-inspector-title {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.25;
+  color: #f8fafc;
+}
+
+.shop-inspector-sub {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.shop-rank-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+}
+
+.shop-rank-pill.ok {
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #86efac;
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.shop-rank-pill.locked {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.shop-perk-callout {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+.shop-perk-label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+  margin-bottom: 2px;
+}
+
+.shop-perk-callout p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.38;
+  color: #e0f2fe;
+}
+
+.shop-inspector-bio {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #cbd5e1;
+  flex: 1;
+}
+
+.shop-followup-alert {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  color: #fef08a;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.shop-cta-btn {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.shop-cta-btn.buy {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #ffffff;
+  border-color: rgba(125, 211, 252, 0.6);
+}
+
+.shop-cta-btn.buy.rarity-uncommon { background: linear-gradient(135deg, #10b981, #059669); border-color: rgba(110, 231, 183, 0.6); }
+.shop-cta-btn.buy.rarity-epic { background: linear-gradient(135deg, #a855f7, #7c3aed); border-color: rgba(216, 180, 254, 0.6); }
+.shop-cta-btn.buy.rarity-legendary { background: linear-gradient(135deg, #f59e0b, #d97706); color: #0b1120; border-color: rgba(254, 240, 138, 0.8); }
+
+.shop-cta-btn.equip {
+  background: rgba(16, 185, 129, 0.22);
+  color: #d1fae5;
+  border-color: #10b981;
+}
+
+.shop-cta-btn.equipped {
+  background: rgba(30, 41, 59, 0.85);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.55);
+  cursor: default;
+}
+
+.shop-cta-btn.locked {
+  background: rgba(30, 41, 59, 0.85);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.45);
+  cursor: not-allowed;
+}
+
+.shop-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.shop-shelf-card {
+  text-align: left;
+  padding: 8px 9px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: normal;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.shop-shelf-card.selected {
+  outline: 2px solid #38bdf8;
+  outline-offset: -1px;
+  transform: translateY(-1px);
+  background: rgba(30, 41, 59, 0.96);
+}
+
+.shop-shelf-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.25;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.shop-shelf-meta {
+  font-size: 9.5px;
+  color: #94a3b8;
+}
+
+/* Floating Live Tool Perk Readout Chips */
+.perk-hud-stack {
+  position: fixed;
+  top: 86px;
+  right: 12px;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+  pointer-events: none;
+  max-width: min(290px, calc(100vw - 24px));
+}
+
+.perk-hud-chip {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: monospace;
+  color: #e0f2fe;
+  background: rgba(9, 14, 24, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+}
+
+.perk-hud-chip.wireless { border-color: rgba(168, 85, 247, 0.72); color: #f3e8ff; }
+.perk-hud-chip.inrush { border-color: rgba(56, 189, 248, 0.72); color: #bae6fd; }
+.perk-hud-chip.auto-shsc { border-color: rgba(16, 185, 129, 0.72); color: #a7f3d0; }
+.perk-hud-chip.manometer { border-color: rgba(52, 211, 153, 0.78); color: #d1fae5; }
+.perk-hud-chip.flir { border-color: rgba(245, 158, 11, 0.82); color: #fef08a; }
+
+.dock-btn-upgraded {
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.25);
+}
+
+@media (max-width: 780px) {
+  .shop-studio-grid {
+    grid-template-columns: 1fr;
+  }
+  .shop-viewport-frame,
+  .shop-turntable-viewport {
+    min-height: 215px;
+    height: 215px;
+  }
+  .shop-shelf-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .perk-hud-stack {
+    top: auto;
+    bottom: 92px;
+    right: 8px;
+  }
+  .perk-hud-chip {
+    font-size: 9.5px;
+    padding: 4px 8px;
+  }
+}
+
 
 
 

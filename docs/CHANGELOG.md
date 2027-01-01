@@ -2,6 +2,36 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.13.1] - 2026-12-31
+
+### Added
+- **3D Studio "Inspect Room" Tool Shop (`toolShopMeshes.ts`, `toolShopStage.ts`, `ToolShopPanel.tsx`, `ServiceTabletModal.tsx`, `styles.css`, `synthEngine.ts`)**:
+  - Replaced the Pass-1 preview teaser inside `Tablet → Tool Shop` with a dedicated dark brushed-metal 3D turntable stage (`ToolShopStudioStage`), reflective machined floor sheen, stepped pedestal, and smooth rarity-colored rim lighting + underglow (`Common` Slate `#94a3b8`, `Uncommon` Emerald `#10b981`, `Rare` Cobalt `#3b82f6`, `Epic` Violet `#a855f7`, `Legendary` Gold `#f59e0b`).
+  - Reuses strictly **one pooled `WebGLRenderer`** across unlimited Shop open/close cycles (`contextCreateCount === 1`, `RoomEnvironment` PMREM disposed immediately, `performance.now()` clamped `dt <= 0.05`, pauses on `document.hidden`, `webglcontextlost` guarded, zero WebGL context leaks).
+  - Authored 12 crisp multi-material procedural composite tool meshes (`SHOP_TOOL_GLB_OVERRIDES` hook map ready for drop-in Blender `.glb` swaps), smooth drag-to-rotate + wheel zoom + idle spin, category filter tabs (`All`, `Drivers`, `Meters`, `Manifolds & Gas`, `Specialty`), Inspector Bio Card (rarity badge, street price, XP Rank lock, stat bars, active perk callout, trade bio, Follow-Up unlock hint, dynamic Buy/Equip/Equipped/Locked CTA), `3D Inspect Room Shop` / `EPA 608 / A2L Quiz` sub-tabs, and new `ratchet_fast`, `shop_buy`, and `shop_equip` audio cues.
+- **Validated Buy/Equip Slot Logic & Instant Follow-Up Unlocks (`packages/sim-career/src/careerEngine.ts`, `toolPerks.ts`, `simEngine.ts`)**:
+  - Added `buyTool()` (enforcing cash balance, XP Rank gate, duplicate guard, auto-equip, and `unlockedFollowUpIds`), `equipTool()` (strict 1-active-tool-per-category slot switching while starter gear stays owned & swappable anytime), `isFollowUpReady()`, `getReadyFollowUpCount()`, and `resolveActiveToolPerks()`.
+  - Wired `SYNC_TOOLS` into `simEngine.ts` and `App.tsx` with immediate IndexedDB persistence and clean reset on `Reset All Progress`. Buying a specialty tool immediately flips matching `Dispatch → Follow-Ups` cards to **`✓ Ready to Complete`**.
+- **Live In-Game Tool Perks (`fastenerMount.ts`, `carrierSplitAc.ts`, `meterActor.ts`, `simEngine.ts`, `App.tsx`)**:
+  - **Drivers (`[1]`):** Ratcheting Flip-Bit (`0.75s` screw speed + `ratchet_fast` SFX + `1: Ratchet`) and 12V Brushless M12 Hex (`0.35s` + `impact` SFX + `1: M12 Hex`).
+  - **Meters (`[2]`):** High-contrast cyan-white backlit 3D LCD (`emissiveIntensity: 0.72`) for `meter_compact_clamp`, `meter_pro_inrush_clamp`, & `meter_fieldpiece_sc680`; live `INRUSH XX.X A` HUD chip; faster auto-range dial snap; floating **Wireless Readout Chip** (`wireless-meter-hud`) when leads/clamp are attached.
+  - **Manifolds & Gas (`[3]`):** Digital Manometer unlocks Pitco `4.0" W.C.` manifold pressure testing (`3: Manometer`, `TEST_GAS_MANIFOLD_WC`, `manometer-wc-hud`); Smart 4-Port Digital Manifold (`SM482V`) adds live **Auto SH/SC + target delta HUD strip** (`manifold-auto-shsc-hud`).
+  - **Specialty (`Legendary`):** Handheld Thermal Imaging Camera unlocks Career **FLIR** mode (`MARK_THERMAL_INSPECTED`) with a live peak hotspot pill (`flir-hotspot-hud`).
+
+### Fixed
+- **Shop Shelf Wrapping & Perk Stack Positioning (`styles.css`, `toolShopMeshes.ts`)**:
+  - Wrapped & line-clamped `.shop-shelf-name` with `overflow: hidden` so long titles never bleed into adjacent cards on desktop and `legendary390` reports zero horizontal overflow (`doc: false, tablet: false`).
+  - Shifted `.perk-hud-stack` to `top: 86px` so the `WIRELESS` readout chip stays cleanly visible below the `DEV` bar, and angled the M12 Hex Driver `0.85 rad` to show its 3/4 silhouette immediately on selection.
+- **Test 28 Real-Physics Thermopile Swap**: Updated `Test 28` to perform the full physical Pitco thermopile swap (detach leads → pull → install → re-land `TP`/`TH_TP`) before firing burners and verifying `4.00" W.C.` manifold pressure.
+
+### Verified
+- `npm run typecheck`: **6/6** workspaces PASS (`0` errors).
+- `npm test`: **12/12** Vitest files, **127/127** tests PASS (`0` failed, `0` skipped).
+- `npm run build`: clean Vite production build (`dist/assets/index-C4HW7Zlj.js`).
+- `npm run validate:assets`: **33/33** Meshopt GLBs PASS (`0` errors).
+- `npm run test:e2e`: **28/28** Playwright E2E tests PASS (`4.7m`, incl. `Test 28` verifying 3D Studio turntable, buy/equip, Follow-Up unlock, `4.00" W.C.` manometer test, Wireless/FLIR HUD, and 6× Shop open/close with `contextCreateCount === 1`, `contextLost === false`, `drawCalls <= 45`).
+- Live Chromium visual inspection (`verify_v0131.mjs`, `6` screenshots across `Common`, `Rare`, `Epic`, `Legendary` at `1280×800` & `390×844` + in-game perks HUD): zero overflow everywhere (`common1280`, `legendary1280`, `legendary390` all `false`), studio `20 DC` / `2,366 tris`, in-game `31 DC`, `0` console/warning/page/network errors.
+
 ## [0.13.0] - 2026-12-31
 
 ### Added

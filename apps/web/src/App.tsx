@@ -27,15 +27,19 @@ import {
 } from '@hvac/catalog';
 import {
   applyInvoiceToProfile,
+  buyTool,
   createInitialCareerProfile,
   createNewFsrsCard,
   ensureActiveDayCalls,
+  equipTool,
   generateDailyChallengeTicket,
   generateSeededTicket,
-  purchaseTool,
+  rankFromXp,
+  resolveActiveToolPerks,
   reviewFsrsCard,
   selectPostJobQuizItems
 } from '@hvac/sim-career';
+import { disposeToolShopStage, getShopStudioStats } from './render/toolShopStage.js';
 import { SimClient } from './worker/simClient.js';
 import {
   ControlStateInfo,
@@ -320,8 +324,12 @@ export function App() {
     if (cmd.type === 'PLACE_BAG') audio?.playCue('bag_place');
     if (cmd.type === 'TOGGLE_BAG_OPEN') audio?.playCue('zipper');
     if (cmd.type === 'REMOVE_SCREW' || cmd.type === 'INSTALL_SCREW') {
-      const isM12 = profileRef.current.equippedToolsByCategory.driver === 'driver_milwaukee_m12';
-      audio?.playCue(isM12 ? 'impact' : 'ratchet');
+      const driverPerks = resolveActiveToolPerks(
+        profileRef.current.ownedToolIds,
+        profileRef.current.equippedToolsByCategory,
+        simRef.current?.getSnapshot()?.mode ?? 'career'
+      );
+      audio?.playCue(driverPerks.driverAudioCue);
     }
     if (cmd.type === 'SET_METER_MODE') {
       audio?.playCue('dial_click');
@@ -693,7 +701,17 @@ export function App() {
   const equipAndFocusManifold = () => {
     const cur = simRef.current?.getSnapshot() ?? null;
     if (cur && getApplianceKind(cur.applianceId) === 'pitco_sg14') {
-      flashToast('Manifold gauges are not used on the Pitco SG14 gas fryer.');
+      const manPerks = resolveActiveToolPerks(
+        profileRef.current.ownedToolIds,
+        profileRef.current.equippedToolsByCategory,
+        cur.mode
+      );
+      if (manPerks.manometerUnlocked) {
+        if (!cur.workspace.bagPlaced) send({ type: 'PLACE_BAG' });
+        send({ type: 'TEST_GAS_MANIFOLD_WC' });
+        return;
+      }
+      flashToast('Manifold gauges are not used on the Pitco SG14 — unlock Digital Manometer in Tool Shop for W.C. testing.');
       return;
     }
     const { manifoldId } = getEquippedIds(cur, profileRef.current);
@@ -1510,6 +1528,22 @@ export function App() {
       mergedDebug.getAudioDiagnostics = () => audioRef.current?.getDiagnostics() ?? null;
       mergedDebug.snapSessionPhoto = () => handleSnapPhoto();
       mergedDebug.getSessionPhotos = () => sessionPhotosRef.current;
+      mergedDebug.getShopStudioStats = () => getShopStudioStats();
+      mergedDebug.grantDebugCashAndXp = (cashUsd: number, xp: number) => {
+        setProfile((prev) => {
+          const nextXp = Math.max(0, prev.xp + xp);
+          const next = {
+            ...prev,
+            cashUsd: Math.max(0, prev.cashUsd + cashUsd),
+            xp: nextXp,
+            level: Math.max(1, 1 + Math.floor(nextXp / 250)),
+            rank: rankFromXp(nextXp)
+          };
+          profileRef.current = next;
+          void saveCareerProfile(next);
+          return next;
+        });
+      };
       win.__SIM_DEBUG__ = mergedDebug;
     }
 
@@ -1521,6 +1555,7 @@ export function App() {
 
   return () => {
       unsub();
+      disposeToolShopStage();
       sceneRef.current?.dispose();
       sim.dispose();
       audio.dispose();
@@ -1890,10 +1925,43 @@ export function App() {
   const handlePurchaseTool = (toolId: string) => {
     const tool = TOOL_CATALOG.find((t) => t.id === toolId);
     if (!tool) return;
-    const updated = purchaseTool(profile, tool);
-    if (!updated) return;
+    const res = buyTool(profileRef.current, tool);
+    if (!res.ok) {
+      if (res.reason === 'rank_locked') flashToast(`Requires ${tool.requiredRank ?? 'higher rank'} to buy ${tool.name}.`);
+      else if (res.reason === 'insufficient_funds') flashToast(`Need $${tool.priceUsd - profileRef.current.cashUsd} more cash.`);
+      return;
+    }
+    const updated = res.profile;
+    profileRef.current = updated;
     setProfile(updated);
     void saveCareerProfile(updated);
+    simRef.current?.send({
+      type: 'SYNC_TOOLS',
+      ownedToolIds: updated.ownedToolIds,
+      equippedByCat: updated.equippedToolsByCategory
+    });
+    if (res.unlockedFollowUpIds.length > 0) {
+      flashToast(`Purchased ${tool.name}! ${res.unlockedFollowUpIds.length} Follow-Up call(s) now Ready to Complete!`);
+    } else {
+      flashToast(`Purchased & equipped ${tool.name}!`);
+    }
+  };
+
+  const handleEquipTool = (toolId: string) => {
+    const tool = TOOL_CATALOG.find((t) => t.id === toolId);
+    if (!tool) return;
+    const res = equipTool(profileRef.current, tool);
+    if (!res.ok) return;
+    const updated = res.profile;
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveCareerProfile(updated);
+    simRef.current?.send({
+      type: 'SYNC_TOOLS',
+      ownedToolIds: updated.ownedToolIds,
+      equippedByCat: updated.equippedToolsByCategory
+    });
+    flashToast(`Equipped ${tool.name}.`);
   };
 
   const handleAnswerQuiz = (quizId: string, correct: boolean) => {
@@ -1983,7 +2051,12 @@ export function App() {
   };
 
   const isPitco = snapshot ? getApplianceKind(snapshot.applianceId) === 'pitco_sg14' : false;
-  const hasFlir = profile.ownedToolIds.includes('thermal_flir_edge_pro') || snapshot?.mode === 'sandbox';
+  const activePerks = resolveActiveToolPerks(
+    profile.ownedToolIds,
+    profile.equippedToolsByCategory,
+    snapshot?.mode ?? 'career'
+  );
+  const hasFlir = activePerks.thermalCameraUnlocked;
   const latestMsg = localToast ?? snapshot?.statusMessages[0] ?? 'Initializing physics kernel...';
   const meterActive = meterDeployed || !!snapshot?.workspace.activeToolId?.startsWith('meter_');
   const manifoldActive = manifoldDeployed || !!snapshot?.workspace.activeToolId?.startsWith('manifold_');
@@ -2185,8 +2258,14 @@ export function App() {
                     <button
                       class={flir ? 'active' : ''}
                       disabled={!hasFlir}
-                      title={hasFlir ? 'FLIR Ironbow Thermal Camera' : 'Unlock in Tool Shop or Sandbox'}
-                      onClick={() => setFlir(!flir)}
+                      title={hasFlir ? 'FLIR Ironbow Thermal Camera' : 'Unlock in Tool Shop (Legendary) or Sandbox'}
+                      onClick={() => {
+                        const next = !flir;
+                        setFlir(next);
+                        if (next && hasFlir) {
+                          send({ type: 'MARK_THERMAL_INSPECTED' });
+                        }
+                      }}
                     >
                       FLIR
                     </button>
@@ -2322,23 +2401,35 @@ export function App() {
                         {!snapshot.workspace.bagPlaced ? 'SET BAG [B]' : snapshot.workspace.bagOpen ? '[UNIT]' : '[BAG]'}
                       </button>
                       <button
-                        class={`${snapshot.workspace.activeToolId?.startsWith('driver_') ? 'active' : ''} ${requiredDockTool === 'driver' ? 'dock-btn-pulse' : ''}`.trim()}
+                        class={`${snapshot.workspace.activeToolId?.startsWith('driver_') ? 'active' : ''} ${activePerks.driverId !== 'driver_manual_5_16' ? 'dock-btn-upgraded' : ''} ${requiredDockTool === 'driver' ? 'dock-btn-pulse' : ''}`.trim()}
                         onClick={equipDriverTool}
+                        title={`Active driver: ${activePerks.driverId} (${activePerks.screwExtractDurationSec}s/screw)`}
                       >
-                        1: Driver
+                        {activePerks.driverDockLabel}
                       </button>
                       <button
-                        class={`${snapshot.workspace.activeToolId?.startsWith('meter_') || (meterDeployed && !snapshot.workspace.activeToolId) ? 'active' : ''} ${requiredDockTool === 'meter' ? 'dock-btn-pulse' : ''}`.trim()}
+                        class={`${snapshot.workspace.activeToolId?.startsWith('meter_') || (meterDeployed && !snapshot.workspace.activeToolId) ? 'active' : ''} ${activePerks.meterId !== 'meter_klein_mm325' ? 'dock-btn-upgraded' : ''} ${requiredDockTool === 'meter' ? 'dock-btn-pulse' : ''}`.trim()}
                         onClick={equipAndFocusMeter}
                       >
                         2: Meter
                       </button>
                       {!isPitco && (
                         <button
-                          class={`${snapshot.workspace.activeToolId?.startsWith('manifold_') || (manifoldDeployed && !snapshot.workspace.activeToolId) ? 'active' : ''} ${requiredDockTool === 'manifold' ? 'dock-btn-pulse' : ''}`.trim()}
+                          class={`${snapshot.workspace.activeToolId?.startsWith('manifold_') || (manifoldDeployed && !snapshot.workspace.activeToolId) ? 'active' : ''} ${activePerks.manifoldId !== 'manifold_yj_42004' ? 'dock-btn-upgraded' : ''} ${requiredDockTool === 'manifold' ? 'dock-btn-pulse' : ''}`.trim()}
                           onClick={equipAndFocusManifold}
                         >
                           3: Gauges
+                        </button>
+                      )}
+                      {isPitco && activePerks.manometerUnlocked && (
+                        <button
+                          type="button"
+                          data-testid="pitco-manometer-dock-btn"
+                          class={`dock-btn-upgraded ${snapshot.fryer?.manometerChecked ? 'active' : ''}`.trim()}
+                          onClick={equipAndFocusManifold}
+                          title="Measure Pitco gas valve manifold pressure in inches of water column (W.C.)"
+                        >
+                          3: Manometer
                         </button>
                       )}
                       <button
@@ -2432,6 +2523,74 @@ export function App() {
                   <div class="status-toast">{latestMsg}</div>
                 </div>
               </div>
+
+              {/* Floating Live Tool Perk Readouts (Wireless Meter, Inrush Amps, Auto SH/SC, Manometer, FLIR Peak) */}
+              {snapshot && !showTablet && !showSchematic && !showSettings && !invoice && (() => {
+                const m = snapshot.electrical.meterReading;
+                const probesAttached = Boolean(m.redNode || m.blackNode || m.clampedWireId);
+                const showWireless = activePerks.meterWirelessHud && probesAttached;
+                const showInrush =
+                  !isPitco &&
+                  activePerks.meterInrushEnabled &&
+                  meterActive &&
+                  (snapshot.electrical.compInrushAmps ?? 0) > 0;
+                const showAutoShSc =
+                  !isPitco &&
+                  activePerks.manifoldAutoShSc &&
+                  (snapshot.thermo.manifoldConnected.suction || snapshot.thermo.manifoldConnected.liquid);
+                const showManometerChip =
+                  isPitco && activePerks.manometerUnlocked && Boolean(snapshot.fryer?.manometerChecked);
+                const showFlirPeak = flir && hasFlir;
+
+                if (!showWireless && !showInrush && !showAutoShSc && !showManometerChip && !showFlirPeak) {
+                  return null;
+                }
+
+                const sh = snapshot.thermo.superheatF;
+                const sc = snapshot.thermo.subcoolingF;
+                const shDelta = sh - 10;
+                const scDelta = sc - 10;
+                const peakTempF = isPitco && snapshot.fryer
+                  ? Math.max(...Object.values(snapshot.fryer.surfaceTemps))
+                  : Math.max(...Object.values(snapshot.thermo.surfaceTemps));
+
+                return (
+                  <div class="perk-hud-stack" data-testid="perk-hud-stack">
+                    {showWireless && (
+                      <div class="perk-hud-chip wireless" data-testid="wireless-meter-hud">
+                        <span>WIRELESS</span>
+                        <b>{m.mode === 'VDC_2000MV' ? 'mV DC' : m.mode}: {m.displayText}</b>
+                      </div>
+                    )}
+                    {showInrush && (
+                      <div class="perk-hud-chip inrush" data-testid="meter-inrush-hud">
+                        <span>INRUSH</span>
+                        <b>{(snapshot.electrical.compInrushAmps ?? 0).toFixed(1)} A</b>
+                      </div>
+                    )}
+                    {showAutoShSc && (
+                      <div class="perk-hud-chip auto-shsc" data-testid="manifold-auto-shsc-hud">
+                        <span>AUTO</span>
+                        <b>
+                          SH {sh.toFixed(1)}°F ({shDelta >= 0 ? '+' : ''}{shDelta.toFixed(1)}) • SC {sc.toFixed(1)}°F ({scDelta >= 0 ? '+' : ''}{scDelta.toFixed(1)})
+                        </b>
+                      </div>
+                    )}
+                    {showManometerChip && snapshot.fryer && (
+                      <div class="perk-hud-chip manometer" data-testid="manometer-wc-hud">
+                        <span>MANOMETER</span>
+                        <b>{(snapshot.fryer.measuredManifoldWc ?? 4.0).toFixed(2)}" W.C. ✓</b>
+                      </div>
+                    )}
+                    {showFlirPeak && (
+                      <div class="perk-hud-chip flir" data-testid="flir-hotspot-hud">
+                        <span>FLIR IR</span>
+                        <b>MAX {Math.round(peakTempF)}°F</b>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </>
           )}
         </section>
@@ -2902,6 +3061,8 @@ export function App() {
           onSend={send}
           onLoadTicket={handleLoadTicket}
           onPurchaseTool={handlePurchaseTool}
+          onEquipTool={handleEquipTool}
+          onShopAudioCue={(cue) => audioRef.current?.playCue(cue)}
           onAnswerQuiz={handleAnswerQuiz}
           onQuizAudioCue={(cue) => audioRef.current?.playCue(cue)}
           onExportCareer={handleExportCareer}
@@ -3076,7 +3237,13 @@ export function App() {
             setProfile((prev) => {
               const ownedToolIds = TOOL_CATALOG.map((t) => t.id);
               const next = { ...prev, ownedToolIds };
+              profileRef.current = next;
               void saveCareerProfile(next);
+              simRef.current?.send({
+                type: 'SYNC_TOOLS',
+                ownedToolIds: next.ownedToolIds,
+                equippedByCat: next.equippedToolsByCategory
+              });
               return next;
             });
             pushDevLog('event', 'QA: Unlocked all catalog tools');

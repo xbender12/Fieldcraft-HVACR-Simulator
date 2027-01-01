@@ -778,21 +778,108 @@ export function applyInvoiceToProfile(
   };
 }
 
-export function purchaseTool(profile: CareerProfile, tool: ToolDef): CareerProfile | null {
-  if (profile.ownedToolIds.includes(tool.id)) return profile;
-  if (!meetsRankRequirement(profile.xp, tool.requiredRank)) return null;
-  if (profile.cashUsd < tool.priceUsd) return null;
+export interface BuyToolResult {
+  ok: boolean;
+  reason?: 'already_owned' | 'rank_locked' | 'insufficient_funds';
+  profile: CareerProfile;
+  unlockedFollowUpIds: string[];
+}
+
+export interface EquipToolResult {
+  ok: boolean;
+  reason?: 'not_owned';
+  profile: CareerProfile;
+}
+
+export function isFollowUpReady(
+  followUp: Pick<FollowUpTicketRecord, 'requiredSpecialtyToolId'>,
+  ownedToolIds: readonly string[]
+): boolean {
+  return ownedToolIds.includes(followUp.requiredSpecialtyToolId);
+}
+
+export function getReadyFollowUpCount(profile: CareerProfile): number {
+  return profile.followUpTickets.filter((fu) => isFollowUpReady(fu, profile.ownedToolIds)).length;
+}
+
+function normalizeEquippedToolIds(equippedByCat: Partial<Record<ToolCategory, string>>): string[] {
+  return Array.from(new Set(Object.values(equippedByCat).filter((x): x is string => Boolean(x))));
+}
+
+export function buyTool(profile: CareerProfile, tool: ToolDef): BuyToolResult {
+  if (profile.ownedToolIds.includes(tool.id)) {
+    return {
+      ok: false,
+      reason: 'already_owned',
+      profile,
+      unlockedFollowUpIds: []
+    };
+  }
+  if (!meetsRankRequirement(profile.xp, tool.requiredRank)) {
+    return {
+      ok: false,
+      reason: 'rank_locked',
+      profile,
+      unlockedFollowUpIds: []
+    };
+  }
+  if (profile.cashUsd < tool.priceUsd) {
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      profile,
+      unlockedFollowUpIds: []
+    };
+  }
+
+  const nextByCat = {
+    ...profile.equippedToolsByCategory,
+    [tool.category]: tool.id
+  };
+  const nextOwned = [...profile.ownedToolIds, tool.id];
+  const unlockedFollowUpIds = profile.followUpTickets
+    .filter((fu) => fu.requiredSpecialtyToolId === tool.id)
+    .map((fu) => fu.id);
+
+  const nextProfile: CareerProfile = {
+    ...profile,
+    cashUsd: profile.cashUsd - tool.priceUsd,
+    ownedToolIds: nextOwned,
+    equippedToolsByCategory: nextByCat,
+    equippedToolIds: normalizeEquippedToolIds(nextByCat)
+  };
+
+  return {
+    ok: true,
+    profile: nextProfile,
+    unlockedFollowUpIds
+  };
+}
+
+export function equipTool(profile: CareerProfile, tool: ToolDef): EquipToolResult {
+  if (!profile.ownedToolIds.includes(tool.id)) {
+    return {
+      ok: false,
+      reason: 'not_owned',
+      profile
+    };
+  }
   const nextByCat = {
     ...profile.equippedToolsByCategory,
     [tool.category]: tool.id
   };
   return {
-    ...profile,
-    cashUsd: profile.cashUsd - tool.priceUsd,
-    ownedToolIds: [...profile.ownedToolIds, tool.id],
-    equippedToolsByCategory: nextByCat,
-    equippedToolIds: Array.from(
-      new Set([...profile.equippedToolIds, tool.id, ...Object.values(nextByCat).filter((x): x is string => Boolean(x))])
-    )
+    ok: true,
+    profile: {
+      ...profile,
+      equippedToolsByCategory: nextByCat,
+      equippedToolIds: normalizeEquippedToolIds(nextByCat)
+    }
   };
+}
+
+export function purchaseTool(profile: CareerProfile, tool: ToolDef): CareerProfile | null {
+  if (profile.ownedToolIds.includes(tool.id)) return profile;
+  const res = buyTool(profile, tool);
+  return res.ok ? res.profile : null;
 }

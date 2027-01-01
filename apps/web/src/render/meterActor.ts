@@ -376,23 +376,41 @@ export class MeterActor {
     const e = snap.electrical;
     const ctx = this.faceCtx;
     const alert = m.fuseBlown || m.isGhostVoltageWarning;
+    const isBacklit =
+      meterId === 'meter_compact_clamp' ||
+      meterId === 'meter_pro_inrush_clamp' ||
+      meterId === 'meter_fieldpiece_sc680';
+    const hasInrush =
+      meterId === 'meter_pro_inrush_clamp' || meterId === 'meter_fieldpiece_sc680';
+
+    if (this.faceMat) {
+      this.faceMat.emissive.setHex(isBacklit ? 0xe0f7ff : 0xdce8d5);
+      this.faceMat.emissiveIntensity = isBacklit ? 0.72 : 0.36;
+    }
 
     // Paint directly into faceplate LCD bay (x=36, y=76, w=440, h=222)
-    // Classic muted olive-green LCD + dark high-contrast digit ink for razor-sharp Elec Bay legibility
     ctx.save();
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(28, 68, 456, 238);
-    ctx.fillStyle = alert ? '#f29b9b' : '#8fa382';
+    ctx.fillStyle = alert ? '#f29b9b' : isBacklit ? '#dff4ff' : '#8fa382';
     ctx.fillRect(36, 76, 440, 222);
-    ctx.strokeStyle = '#1c2618';
+    ctx.strokeStyle = isBacklit ? '#0c4a6e' : '#1c2618';
     ctx.lineWidth = 6;
     ctx.strokeRect(39, 79, 434, 216);
 
     // Top status strip
-    ctx.fillStyle = '#111820';
+    ctx.fillStyle = isBacklit ? '#091522' : '#111820';
     ctx.font = 'bold 22px monospace';
     ctx.textAlign = 'left';
-    const shortModel = meterId.includes('sc680') ? 'SC680' : meterId.includes('117') ? 'F117' : 'MM325';
+    const shortModel = meterId.includes('sc680')
+      ? 'SC680'
+      : meterId.includes('inrush')
+        ? 'INRUSH'
+        : meterId.includes('compact')
+          ? 'CLAMP+'
+          : meterId.includes('117')
+            ? 'F117'
+            : 'MM325';
     const modeLabel = m.mode === 'VDC_2000MV' ? 'mV DC' : m.mode;
     ctx.fillText(`${shortModel}  ${modeLabel}`, 54, 110);
 
@@ -401,22 +419,24 @@ export class MeterActor {
       ? 'FUSE!'
       : m.isGhostVoltageWarning
         ? 'GHOST!'
-        : snap.fryer
-          ? snap.fryer.pilotLit ? 'PILOT ON' : 'PILOT OFF'
-          : e.liveDeadLive.verified
-            ? 'LDL ✓'
-            : `${Math.round(e.capStoredVolts)}V CAP`;
+        : hasInrush && (e.compInrushAmps ?? 0) > 0 && !snap.fryer
+          ? `INR ${Math.round(e.compInrushAmps ?? 0)}A`
+          : snap.fryer
+            ? snap.fryer.pilotLit ? 'PILOT ON' : 'PILOT OFF'
+            : e.liveDeadLive.verified
+              ? 'LDL ✓'
+              : `${Math.round(e.capStoredVolts)}V CAP`;
     ctx.fillText(badge, 458, 110);
 
     // Main digital readout
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#111820';
+    ctx.fillStyle = isBacklit ? '#091522' : '#111820';
     ctx.font = 'bold 78px monospace';
     ctx.fillText(m.displayText.slice(0, 10), 454, 208);
 
     // Bottom probe / clamp line
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#111820';
+    ctx.fillStyle = isBacklit ? '#091522' : '#111820';
     ctx.font = 'bold 22px monospace';
     if (m.mode === 'AMPS_CLAMP') {
       ctx.fillText(`CLAMP: ${m.clampedWireId ?? 'NONE'}`, 54, 272);
@@ -703,16 +723,20 @@ export class MeterActor {
       }
     }
 
-    // Smooth rotary dial rotation to active mode detent
+    // Smooth rotary dial rotation to active mode detent (faster auto-range settle on upgraded meters)
+    const fastDial =
+      equippedMeterId === 'meter_compact_clamp' ||
+      equippedMeterId === 'meter_pro_inrush_clamp' ||
+      equippedMeterId === 'meter_fieldpiece_sc680';
     const targetAng = modeToAngleRad(m.mode);
     let diff = targetAng - this.dialAngle;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.dialAngle += diff * Math.min(1, dt * 14);
+    this.dialAngle += diff * Math.min(1, dt * (fastDial ? 26 : 14));
     this.dialPivot.rotation.z = this.dialAngle;
 
     // Redraw dynamic LCD only when reading or state changes
-    const lcdKey = `${equippedMeterId}|${m.displayText}|${m.mode}|${m.redNode}|${m.blackNode}|${m.fuseBlown}|${m.isGhostVoltageWarning}|${m.clampedWireId}|${Math.round(e.capStoredVolts)}|${e.liveDeadLive.verified}`;
+    const lcdKey = `${equippedMeterId}|${m.displayText}|${m.mode}|${m.redNode}|${m.blackNode}|${m.fuseBlown}|${m.isGhostVoltageWarning}|${m.clampedWireId}|${Math.round(e.capStoredVolts)}|${e.liveDeadLive.verified}|${Math.round(e.compInrushAmps ?? 0)}`;
     if (lcdKey !== this.lastLcdKey || equippedMeterId !== this.lastBrandKey) {
       this.lastLcdKey = lcdKey;
       this.lastBrandKey = equippedMeterId;

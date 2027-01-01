@@ -2884,7 +2884,13 @@ export class CarrierSplitAcRig {
     lodScale = 1.0
   ): void {
     // 1. Reusable data-driven FastenerMountManager (helical spin + tray arc + empty-hole hitboxes!)
-    const isImpact = snap.workspace.activeToolId === 'driver_milwaukee_m12';
+    const activeToolId = snap.workspace.activeToolId;
+    const driverExtractDurSec =
+      activeToolId === 'driver_milwaukee_m12'
+        ? 0.35
+        : activeToolId === 'driver_ratchet_flip_bit'
+          ? 0.75
+          : 1.2;
     const bayOpen = snap.workspace.elecPanelRemoved;
     this.removedScrewScratch.clear();
     for (const id of snap.workspace.elecScrewsRemoved) this.removedScrewScratch.add(id);
@@ -2896,7 +2902,7 @@ export class CarrierSplitAcRig {
       snap.ticket.ticketId,
       this.removedScrewScratch,
       this.panelSeatedScratch,
-      isImpact,
+      driverExtractDurSec,
       cameraPos,
       lodScale,
       bayOpen

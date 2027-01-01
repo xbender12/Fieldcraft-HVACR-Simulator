@@ -8,6 +8,7 @@ import {
 import {
   advanceCareerCalendar,
   applyInvoiceToProfile,
+  buyTool,
   calculateJobInvoice,
   CLIMATE_REGION_PROFILES,
   createFollowUpResumeTicket,
@@ -17,6 +18,7 @@ import {
   createNewFsrsCard,
   DEFAULT_CLIMATE_REGION_ID,
   ensureActiveDayCalls,
+  equipTool,
   formatCalendarDate,
   formatDateIsoLabel,
   fsrsRetrievability,
@@ -27,12 +29,15 @@ import {
   getClimateRegionProfile,
   getDailySeedForDate,
   getRankProgress,
+  getReadyFollowUpCount,
   hydrateLegacyCareerProfile,
   isDateLabelConsistentWithSeason,
+  isFollowUpReady,
   KITCHEN_LAYOUT_PRESETS,
   meetsRankRequirement,
   purchaseTool,
   rankFromXp,
+  resolveActiveToolPerks,
   reviewFsrsCard,
   runWorkspaceIntegrityCheck,
   scheduleCallbacksFromManifest,
@@ -1257,5 +1262,156 @@ describe('v0.13.0 Career Economy, XP Ranks, S/A/B/C Grading & Daily Dispatch + F
     expect(afterFinish.followUpTickets).toHaveLength(0);
     expect(afterFinish.cashUsd).toBeGreaterThan(afterTrip.cashUsd + 100);
     expect(afterFinish.inGameDay).toBe(afterTrip.inGameDay + 1);
+  });
+});
+
+describe('v0.13.1 Career Loop Pass 2 — buyTool, equipTool, Tool Perks & Follow-Up Unlocks', () => {
+  const mkTool = (overrides: Partial<Parameters<typeof buyTool>[1]> & { id: string; category: Parameters<typeof buyTool>[1]['category'] }) => ({
+    name: overrides.id,
+    brand: 'FieldCraft',
+    tier: 'mid' as const,
+    priceUsd: 0,
+    zeroLockoutBaselineId: overrides.id,
+    speedMultiplier: 1,
+    summary: 'test tool',
+    capabilities: {},
+    ...overrides
+  });
+
+  const baseDriver = mkTool({ id: 'driver_manual_5_16', category: 'driver', tier: 'baseline', priceUsd: 0, requiredRank: 'Apprentice' });
+  const ratchetDriver = mkTool({ id: 'driver_ratchet_flip_bit', category: 'driver', priceUsd: 40, requiredRank: 'Apprentice' });
+  const m12Driver = mkTool({ id: 'driver_milwaukee_m12', category: 'driver', tier: 'pro', priceUsd: 199, requiredRank: 'Journeyman' });
+  const baseMeter = mkTool({ id: 'meter_klein_mm325', category: 'meter', tier: 'baseline', priceUsd: 0, requiredRank: 'Apprentice' });
+  const sc680Meter = mkTool({ id: 'meter_fieldpiece_sc680', category: 'meter', tier: 'pro', priceUsd: 445, requiredRank: 'Lead Tech' });
+  const manometer = mkTool({ id: 'manometer_dual_port_digital', category: 'manometer', priceUsd: 195, requiredRank: 'Journeyman' });
+  const flir = mkTool({ id: 'thermal_flir_edge_pro', category: 'thermal', tier: 'pro', priceUsd: 799, requiredRank: 'Master Tech' });
+
+  it('enforces cash, XP rank, duplicate guards, slot-exclusive equip, and starter swaps', () => {
+    const profile = {
+      ...createInitialCareerProfile([baseDriver, baseMeter]),
+      cashUsd: 220,
+      xp: 0
+    };
+
+    // Rank lock rejected cleanly
+    const locked = buyTool(profile, m12Driver);
+    expect(locked.ok).toBe(false);
+    expect(locked.reason).toBe('rank_locked');
+    expect(locked.profile.cashUsd).toBe(220);
+
+    // Insufficient funds rejected cleanly
+    const poor = buyTool({ ...profile, cashUsd: 20 }, ratchetDriver);
+    expect(poor.ok).toBe(false);
+    expect(poor.reason).toBe('insufficient_funds');
+
+    // Valid purchase deducts cash & auto-equips slot
+    const bought = buyTool(profile, ratchetDriver);
+    expect(bought.ok).toBe(true);
+    expect(bought.profile.cashUsd).toBe(180);
+    expect(bought.profile.ownedToolIds).toContain('driver_ratchet_flip_bit');
+    expect(bought.profile.equippedToolsByCategory.driver).toBe('driver_ratchet_flip_bit');
+
+    // Duplicate purchase rejected
+    const dup = buyTool(bought.profile, ratchetDriver);
+    expect(dup.ok).toBe(false);
+    expect(dup.reason).toBe('already_owned');
+    expect(dup.profile.cashUsd).toBe(180);
+
+    // Unowned equip rejected
+    const badEquip = equipTool(bought.profile, m12Driver);
+    expect(badEquip.ok).toBe(false);
+    expect(badEquip.reason).toBe('not_owned');
+
+    // Starter gear stays owned & swappable back anytime (1 active tool per slot)
+    const swappedBack = equipTool(bought.profile, baseDriver);
+    expect(swappedBack.ok).toBe(true);
+    expect(swappedBack.profile.equippedToolsByCategory.driver).toBe('driver_manual_5_16');
+    expect(swappedBack.profile.ownedToolIds).toContain('driver_ratchet_flip_bit');
+    expect(swappedBack.profile.equippedToolIds.filter((id) => id.startsWith('driver_'))).toEqual(['driver_manual_5_16']);
+  });
+
+  it('unlocks saved specialty Follow-Ups immediately on buying required tool', () => {
+    const base = {
+      ...createInitialCareerProfile([baseDriver, baseMeter]),
+      cashUsd: 500,
+      xp: 700,
+      followUpTickets: [
+        createFollowUpTicketRecord(
+          {
+            ticketId: 'DAY1-SPEC',
+            title: 'Manometer Calibration',
+            careerTier: 2,
+            customerName: 'Blue Oak Steakhouse',
+            siteType: 'commercial_kitchen',
+            ambientTempF: 84,
+            elevationFt: 0,
+            applianceId: PITCO_SG14_APPLIANCE_ID,
+            activeFaultIds: ['pitco_weak_thermopile'],
+            customerComplaint: 'Need 4.0" W.C. verification.',
+            basePayoutUsd: 195,
+            epaLeakLogRequired: false,
+            requiredSpecialtyToolId: 'manometer_dual_port_digital',
+            requiredSpecialtyToolName: 'Dual-Port Digital Manometer'
+          },
+          createInitialCareerCalendar(),
+          'Weak thermopile verified.'
+        )
+      ]
+    };
+
+    expect(isFollowUpReady(base.followUpTickets[0], base.ownedToolIds)).toBe(false);
+    expect(getReadyFollowUpCount(base)).toBe(0);
+
+    const bought = buyTool(base, manometer);
+    expect(bought.ok).toBe(true);
+    expect(bought.unlockedFollowUpIds).toEqual(['FU-DAY1-SPEC']);
+    expect(isFollowUpReady(bought.profile.followUpTickets[0], bought.profile.ownedToolIds)).toBe(true);
+    expect(getReadyFollowUpCount(bought.profile)).toBe(1);
+  });
+
+  it('resolves exact live gameplay perk modifiers across all tool tiers', () => {
+    const starter = resolveActiveToolPerks(['driver_manual_5_16', 'meter_klein_mm325', 'manifold_yj_42004'], {});
+    expect(starter.screwExtractDurationSec).toBe(1.2);
+    expect(starter.driverAudioCue).toBe('ratchet');
+    expect(starter.meterBacklitLcd).toBe(false);
+    expect(starter.meterInrushEnabled).toBe(false);
+    expect(starter.meterWirelessHud).toBe(false);
+    expect(starter.manifoldAutoShSc).toBe(false);
+    expect(starter.manometerUnlocked).toBe(false);
+    expect(starter.thermalCameraUnlocked).toBe(false);
+
+    const ratchet = resolveActiveToolPerks(
+      ['driver_ratchet_flip_bit'],
+      { driver: 'driver_ratchet_flip_bit' }
+    );
+    expect(ratchet.screwExtractDurationSec).toBe(0.75);
+    expect(ratchet.driverAudioCue).toBe('ratchet_fast');
+    expect(ratchet.driverDockLabel).toBe('1: Ratchet');
+
+    const pro = resolveActiveToolPerks(
+      [
+        m12Driver.id,
+        sc680Meter.id,
+        'manifold_fieldpiece_sm482v',
+        manometer.id,
+        flir.id
+      ],
+      {
+        driver: m12Driver.id,
+        meter: sc680Meter.id,
+        manifold: 'manifold_fieldpiece_sm482v',
+        manometer: manometer.id,
+        thermal: flir.id
+      }
+    );
+    expect(pro.screwExtractDurationSec).toBe(0.35);
+    expect(pro.driverAudioCue).toBe('impact');
+    expect(pro.driverDockLabel).toBe('1: M12 Hex');
+    expect(pro.meterBacklitLcd).toBe(true);
+    expect(pro.meterInrushEnabled).toBe(true);
+    expect(pro.meterWirelessHud).toBe(true);
+    expect(pro.manifoldAutoShSc).toBe(true);
+    expect(pro.manometerUnlocked).toBe(true);
+    expect(pro.thermalCameraUnlocked).toBe(true);
   });
 });

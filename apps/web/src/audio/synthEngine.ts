@@ -26,7 +26,10 @@ export type AudioCue =
   | 'zipper'
   | 'bag_place'
   | 'ratchet'
+  | 'ratchet_fast'
   | 'impact'
+  | 'shop_buy'
+  | 'shop_equip'
   | 'contactor_clunk'
   | 'arc_flash'
   | 'beep'
@@ -1332,6 +1335,43 @@ export class ProceduralAudioEngine {
       case 'ratchet':
         this.playSprite('metallic', 'down', 0.48, 1.05);
         this.playOneShot('metalClick', 0.38, 1.0);
+        return;
+
+      case 'ratchet_fast':
+        // Crisp 3-tooth rapid ratcheting flip-bit click burst
+        this.playSprite('metallic', 'down', 0.5, 1.28);
+        this.playOneShot('metalClick', 0.34, 1.32);
+        this.playSynthClick(620, 0.1, 0.018, t + 0.032);
+        this.playSynthClick(780, 0.08, 0.016, t + 0.064);
+        return;
+
+      case 'shop_buy': {
+        this.playOneShot('metalLatch', 0.36, 1.15);
+        [
+          { freq: 587.33, delay: 0.0, peak: 0.085, dur: 0.16, type: 'triangle' as OscillatorType },
+          { freq: 880.0, delay: 0.065, peak: 0.095, dur: 0.2, type: 'triangle' as OscillatorType },
+          { freq: 1174.66, delay: 0.13, peak: 0.09, dur: 0.28, type: 'sine' as OscillatorType },
+          { freq: 1760.0, delay: 0.16, peak: 0.055, dur: 0.32, type: 'sine' as OscillatorType }
+        ].forEach((n) => {
+          const osc = this.ctx!.createOscillator();
+          const g = this.ctx!.createGain();
+          const st = t + n.delay;
+          osc.type = n.type;
+          osc.frequency.setValueAtTime(n.freq, st);
+          g.gain.setValueAtTime(0.0001, st);
+          g.gain.linearRampToValueAtTime(n.peak, st + 0.005);
+          g.gain.exponentialRampToValueAtTime(0.0001, st + n.dur);
+          osc.connect(g).connect(this.sfxGain!);
+          osc.start(st);
+          osc.stop(st + n.dur + 0.02);
+        });
+        return;
+      }
+
+      case 'shop_equip':
+        this.playSprite('metallic', 'down', 0.52, 1.18);
+        this.playOneShot('metalClick', 0.42, 1.12);
+        this.playSynthClick(310, 0.11, 0.025, t + 0.03);
         return;
 
       case 'impact': {

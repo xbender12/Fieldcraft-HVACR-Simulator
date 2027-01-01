@@ -19,7 +19,6 @@ import {
 } from '@hvac/schema';
 import {
   FRYER_ONBOARDING_TICKETS,
-  getShopCatalogTools,
   MISTAKE_LAB_TICKETS,
   ONBOARDING_TICKETS,
   PITCO_DISPATCH_TICKETS,
@@ -34,8 +33,9 @@ import {
   generateSeededPitcoTicket,
   generateSeededTicket,
   getRankProgress,
-  meetsRankRequirement
+  isFollowUpReady
 } from '@hvac/sim-career';
+import { ToolShopPanel } from './ToolShopPanel.js';
 import {
   atmosphericPsia,
   REFRIGERANT_PT_SPECS,
@@ -107,6 +107,8 @@ interface Props {
   onSend: (cmd: SimCommand) => void;
   onLoadTicket: (ticket: JobTicket, mode: 'career' | 'sandbox', ref?: RefrigerantId) => void;
   onPurchaseTool: (toolId: string) => void;
+  onEquipTool: (toolId: string) => void;
+  onShopAudioCue?: (cue: 'shop_buy' | 'shop_equip') => void;
   onAnswerQuiz: (quizId: string, correct: boolean) => void;
   onQuizAudioCue?: (cue: 'quiz_correct' | 'quiz_wrong') => void;
   onExportCareer: () => void;
@@ -133,6 +135,8 @@ export function ServiceTabletModal({
   onSend,
   onLoadTicket,
   onPurchaseTool,
+  onEquipTool,
+  onShopAudioCue,
   onAnswerQuiz,
   onQuizAudioCue,
   onExportCareer,
@@ -172,11 +176,13 @@ export function ServiceTabletModal({
   const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
   const [trainingTrack, setTrainingTrack] = useState<'cold' | 'hot'>(isPitco ? 'hot' : 'cold');
   const [dispatchSubTab, setDispatchSubTab] = useState<'today' | 'followups'>('today');
+  const [shopSubTab, setShopSubTab] = useState<'studio' | 'quiz'>('studio');
   useEffect(() => {
     setTrainingTrack(isPitco ? 'hot' : 'cold');
   }, [isPitco]);
   const rankProgress = getRankProgress(profile.xp);
-  const shopShowcaseTools = getShopCatalogTools();
+  const manometerUnlocked =
+    snapshot.mode === 'sandbox' || profile.ownedToolIds.includes('manometer_dual_port_digital');
   const reqSpecId = snapshot.ticket.requiredSpecialtyToolId;
   const missingSpecialtyTool = Boolean(reqSpecId && !profile.ownedToolIds.includes(reqSpecId));
   const ptSpec = REFRIGERANT_PT_SPECS[ptRef];
@@ -549,7 +555,7 @@ export function ServiceTabletModal({
             data-tut-target={isTabTarget('shop') ? 'true' : undefined}
             onClick={() => setTab('shop')}
           >
-            Shop & Quiz{isTabTarget('shop') && clickHereBadge}
+            Tool Shop{isTabTarget('shop') && clickHereBadge}
           </button>
         </div>
 
@@ -625,6 +631,18 @@ export function ServiceTabletModal({
                       <button onClick={() => onSend({ type: 'SET_FRYER_TSTAT_TEMP', tempF: f.operatingDialTempF >= 400 ? 250 : f.operatingDialTempF + 25 })}>
                         Tstat Dial: {Math.round(f.operatingDialTempF)}°F (+25)
                       </button>
+                      {manometerUnlocked && (
+                        <button
+                          type="button"
+                          class={f.manometerChecked ? 'success' : 'primary'}
+                          data-testid="pitco-manometer-test-btn"
+                          onClick={() => onSend({ type: 'TEST_GAS_MANIFOLD_WC' })}
+                        >
+                          {f.manometerChecked
+                            ? `Manometer: ${(f.measuredManifoldWc ?? 4.0).toFixed(2)}" W.C. ✓`
+                            : 'Test 4.0" W.C. (Manometer)'}
+                        </button>
+                      )}
                     </div>
                     <div style={{ marginTop: '8px', fontSize: '11px', fontFamily: 'monospace', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                       <span>Oil: <b>{Math.round(f.oilTempF)}°F</b></span>
@@ -827,6 +845,17 @@ export function ServiceTabletModal({
                         <span class="pitco-part-status installed">Leak-Tight ✓</span>
                       )}
                     </button>
+                    {manometerUnlocked && (
+                      <button
+                        type="button"
+                        class={f?.manometerChecked ? 'success' : 'primary'}
+                        onClick={() => onSend({ type: 'TEST_GAS_MANIFOLD_WC' })}
+                      >
+                        {f?.manometerChecked
+                          ? `Manifold: ${(f.measuredManifoldWc ?? 4.0).toFixed(2)}" W.C. ✓`
+                          : 'Test 4.0" W.C. (Digital Manometer)'}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div class="card">
@@ -1450,7 +1479,7 @@ export function ServiceTabletModal({
                       </div>
                     ) : (
                       profile.followUpTickets.map((fu) => {
-                        const ownsReq = profile.ownedToolIds.includes(fu.requiredSpecialtyToolId);
+                        const ownsReq = isFollowUpReady(fu, profile.ownedToolIds);
                         return (
                           <div key={fu.id} class="dispatch-call-card specialty" data-testid={`followup-card-${fu.id}`}>
                             <div style={{ flex: 1, minWidth: '185px' }}>
@@ -1458,7 +1487,7 @@ export function ServiceTabletModal({
                                 <span class="ticket-id-badge hot">FOLLOW-UP</span>
                                 <span class="dispatch-call-title">{fu.title}</span>
                                 <span class={`chip ${ownsReq ? 'green' : 'amber'}`} style={{ fontSize: '9.5px' }}>
-                                  {ownsReq ? `✓ Ready (${fu.requiredSpecialtyToolName})` : `Requires ${fu.requiredSpecialtyToolName}`}
+                                  {ownsReq ? `✓ Ready to Complete` : `Requires ${fu.requiredSpecialtyToolName}`}
                                 </span>
                               </div>
                               <div class="dispatch-call-meta">
@@ -1827,65 +1856,39 @@ export function ServiceTabletModal({
                 </div>
               </div>
 
-              <div class="shop-pass2-banner" data-testid="tool-shop-preview-banner">
-                <b>3D Studio Inspect Room Shop — Opening in Pass 2</b>
-                <span>
-                  Read-only preview of our 12 real-world priced FieldCraft tools (Common → Legendary). All starter gear &amp; tutorials remain 100% playable.
-                </span>
+              <div class="shop-subtabs" role="tablist" aria-label="Tool Shop and Quiz">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={shopSubTab === 'studio'}
+                  data-testid="shop-subtab-studio"
+                  class={`dispatch-subtab ${shopSubTab === 'studio' ? 'active' : ''}`}
+                  onClick={() => setShopSubTab('studio')}
+                >
+                  3D Inspect Room Shop
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={shopSubTab === 'quiz'}
+                  data-testid="shop-subtab-quiz"
+                  class={`dispatch-subtab ${shopSubTab === 'quiz' ? 'active' : ''}`}
+                  onClick={() => setShopSubTab('quiz')}
+                >
+                  EPA 608 / A2L Quiz ({QUIZ_BANK.length})
+                </button>
               </div>
 
-              <div class="shop-catalog-grid" data-testid="shop-catalog-grid">
-                {shopShowcaseTools.map((tool) => {
-                  const owned = profile.ownedToolIds.includes(tool.id);
-                  const rarity = tool.rarity ?? 'common';
-                  const rankMet = meetsRankRequirement(profile.xp, tool.requiredRank);
-                  const stats = tool.stats ?? { speed: 50, precision: 50, capability: 50 };
-                  return (
-                    <div class={`card shop-tool-card rarity-${rarity}`} key={tool.id}>
-                      <div class="row-between" style={{ gap: '6px' }}>
-                        <span class={`rarity-badge rarity-${rarity}`}>{rarity.toUpperCase()}</span>
-                        <span class="shop-tool-price">
-                          {tool.priceUsd === 0 ? 'STARTER' : `$${tool.priceUsd}`}
-                        </span>
-                      </div>
-                      <h4 style={{ marginTop: '6px', marginBottom: '2px' }}>{tool.name}</h4>
-                      <div class="shop-tool-brand">
-                        {tool.brand} • {tool.requiredRank ?? 'Apprentice'}
-                        {!rankMet && !owned && <span class="shop-rank-lock"> 🔒</span>}
-                      </div>
-                      <p class="shop-tool-bio">{tool.tradeBio ?? tool.summary}</p>
-                      <div class="shop-stat-rows">
-                        <div class="shop-stat-row">
-                          <span>Speed</span>
-                          <div class="shop-stat-track"><div class="shop-stat-fill speed" style={{ width: `${stats.speed}%` }} /></div>
-                          <b>{stats.speed}</b>
-                        </div>
-                        <div class="shop-stat-row">
-                          <span>Prec.</span>
-                          <div class="shop-stat-track"><div class="shop-stat-fill precision" style={{ width: `${stats.precision}%` }} /></div>
-                          <b>{stats.precision}</b>
-                        </div>
-                        <div class="shop-stat-row">
-                          <span>Cap.</span>
-                          <div class="shop-stat-track"><div class="shop-stat-fill capability" style={{ width: `${stats.capability}%` }} /></div>
-                          <b>{stats.capability}</b>
-                        </div>
-                      </div>
-                      <div class="shop-tool-footer-pill">
-                        {owned ? (
-                          <span class="chip green">Owned ✓</span>
-                        ) : !rankMet ? (
-                          <span class="chip amber">Unlocks at {tool.requiredRank}</span>
-                        ) : (
-                          <span class="chip">Preview Only • Pass 2 Shop</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              {shopSubTab === 'studio' && (
+                <ToolShopPanel
+                  profile={profile}
+                  onBuyTool={onPurchaseTool}
+                  onEquipTool={onEquipTool}
+                  onAudioCue={onShopAudioCue}
+                />
+              )}
 
-              {q && (
+              {shopSubTab === 'quiz' && q && (
                 <div class="card quiz-hero-card">
                   <div class="row-between">
                     <span class="chip amber">{q.track.toUpperCase()}</span>

@@ -261,13 +261,18 @@ export class FastenerMountManager {
     ticketId: string,
     removedScrewIds: Set<string>,
     panelSeatedByKey: Record<string, boolean>,
-    isImpactDriver: boolean,
+    driverExtractDurSecOrImpact: number | boolean,
     cameraPos: THREE.Vector3 | undefined,
     lodScale: number,
     anyBayOpen: boolean
   ): boolean {
     const ticketChanged = ticketId !== this.lastTicketId;
-    const extractDurForTool = isImpactDriver ? 0.35 : 1.2;
+    const extractDurForTool =
+      typeof driverExtractDurSecOrImpact === 'number'
+        ? Math.max(0.18, driverExtractDurSecOrImpact)
+        : driverExtractDurSecOrImpact
+          ? 0.35
+          : 1.2;
     const removedKey = Array.from(removedScrewIds).sort().join(',');
     let screwMatricesDirty = false;
     let anyAnimating = false;

@@ -908,11 +908,13 @@ export interface ElectricalSnapshot {
   capSmokeActive: boolean;
   compPhaseShiftDeg: number;
   compCurrentAmps: number;
+  compInrushAmps?: number;
   compRunning: boolean;
   compLockedRotor: boolean;
   compOverloadTripped: boolean;
   compGrounded: boolean;
   fanCurrentAmps: number;
+  fanInrushAmps?: number;
   fanRunning: boolean;
   fanRpm: number;
   fanWobble: boolean;
@@ -973,6 +975,7 @@ export interface WorkspaceSnapshot {
   miswiredWireIds: string[];
   requireManualDoorOpen: boolean;
   diagnosisInspected?: boolean;
+  thermalInspected?: boolean;
 }
 
 export interface FryerSurfaceTemps {
@@ -1012,6 +1015,8 @@ export interface FryerSnapshot {
   gasLeakSoapBubbles: boolean;
   gasFittingsDisturbed: boolean;
   gasLeakSoapChecked: boolean;
+  manometerChecked?: boolean;
+  measuredManifoldWc?: number;
   surfaceTemps: FryerSurfaceTemps;
 }
 
@@ -1104,6 +1109,9 @@ export type SimCommand =
   | { type: 'DISMISS_BLACK_BOX' }
   | { type: 'MARK_SCHEMATIC_OPENED' }
   | { type: 'MARK_PHOTO_TAKEN' }
+  | { type: 'SYNC_TOOLS'; ownedToolIds: string[]; equippedByCat: Partial<Record<ToolCategory, string>> }
+  | { type: 'TEST_GAS_MANIFOLD_WC' }
+  | { type: 'MARK_THERMAL_INSPECTED' }
   | { type: 'SUBMIT_DIAGNOSIS'; epaLog?: EpaLeakLogRecord; difficulty?: 'apprentice' | 'journeyman' | 'master' }
   | { type: 'COMPLETE_TICKET'; epaLog?: EpaLeakLogRecord; difficulty?: 'apprentice' | 'journeyman' | 'master' }
   | { type: 'LOG_RETURN_VISIT'; notes?: string }

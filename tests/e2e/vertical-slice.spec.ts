@@ -59,7 +59,18 @@ interface SimDebugBridge {
     bagOpen: boolean;
     tools: Array<{ id: string; visible: boolean; clickable: boolean }>;
   };
+  snapSessionPhoto?: () => unknown;
   getSessionPhotos?: () => Array<{ id: string; dataUrl: string; timestamp: string; zoneLabel: string }>;
+  getShopStudioStats?: () => {
+    contextCreateCount: number;
+    attached: boolean;
+    selectedToolId: string | null;
+    rarity: string;
+    drawCalls: number;
+    triangles: number;
+    contextLost: boolean;
+  };
+  grantDebugCashAndXp?: (cashUsd: number, xp: number) => void;
   getAppVersion: () => string;
   getAudioDiagnostics: () => Record<string, unknown> | null;
   getHighlightState?: () => {
@@ -260,17 +271,17 @@ async function assertFullHudInsideViewport(
   }
 }
 
-test.describe('FieldCraft 3D v0.13.0 — Career Loop Pass 1', () => {
+test.describe('FieldCraft 3D v0.13.1 — Career Loop Pass 2', () => {
   test('Test 1 — Full End-to-End Service Call (Weak Cap + Pitted Contactor)', async ({ page }) => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
 
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.13.0 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.0');
+    // Assert v0.13.1 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.1');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.13.0');
+    expect(appVersion).toBe('0.13.1');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2209,7 +2220,7 @@ test.describe('FieldCraft 3D v0.13.0 — Career Loop Pass 1', () => {
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.0');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.13.1');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -5366,9 +5377,10 @@ test.describe('FieldCraft 3D v0.13.0 — Career Loop Pass 1', () => {
     expect(dispMobOverflow).toBe(false);
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // 2. Open Shop & Quiz tab -> verify Pass-2 banner + 12 curated rarity tools + Rank bar
-    await page.locator('.tablet-tabs button', { hasText: /Shop/i }).click();
-    await expect(page.getByTestId('tool-shop-preview-banner')).toContainText(/Opening in Pass 2/i);
+    // 2. Open Tool Shop tab -> verify live 3D Studio Inspect Room Shop + 12 curated rarity tools + Rank bar
+    await page.locator('.tablet-tabs button', { hasText: /Tool Shop|Shop/i }).click();
+    await expect(page.getByTestId('tool-shop-studio')).toBeVisible();
+    await expect(page.getByTestId('shop-turntable-viewport').locator('canvas')).toBeVisible();
     await expect(page.locator('[data-testid="shop-catalog-grid"] .shop-tool-card')).toHaveCount(12);
     await expect(page.getByTestId('shop-catalog-grid')).toContainText('COMMON');
     await expect(page.getByTestId('shop-catalog-grid')).toContainText('LEGENDARY');
@@ -5418,6 +5430,148 @@ test.describe('FieldCraft 3D v0.13.0 — Career Loop Pass 1', () => {
     await page.getByTestId('follow-ups-tab-btn').click();
     await expect(page.getByTestId('follow-ups-list')).toContainText('Blue Oak Steakhouse');
     await expect(page.getByTestId('follow-ups-list')).toContainText(/Requires Dual-Port Digital Manometer/i);
+
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
+    expect(failedRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Test 28 — v0.13.1 3D Studio Inspect Room Tool Shop, Buy/Equip Perks, Follow-Up Unlock & Zero WebGL Context Leak', async ({ page }) => {
+    test.setTimeout(90_000);
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    const failedRequests: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('response', (res) => {
+      if (res.status() >= 400 && !res.url().includes('nonexistent_fallback_test')) {
+        failedRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // 1. Open Tablet -> Tool Shop & check categories + inspector bio + rank lock
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Tool Shop/i }).click();
+    await expect(page.getByTestId('tool-shop-studio')).toBeVisible();
+    await expect(page.getByTestId('shop-turntable-viewport').locator('canvas')).toBeVisible();
+    await expect(page.locator('[data-testid="shop-catalog-grid"] .shop-tool-card')).toHaveCount(12);
+
+    await page.getByTestId('shop-cat-drivers').click();
+    await expect(page.locator('[data-testid="shop-catalog-grid"] .shop-tool-card')).toHaveCount(3);
+    await page.getByTestId('shop-tool-card-driver_milwaukee_m12').click();
+    await expect(page.getByTestId('shop-primary-cta')).toBeDisabled();
+    await expect(page.getByTestId('shop-primary-cta')).toContainText(/Requires Journeyman/i);
+
+    // Check zero horizontal overflow at mobile 390x844
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobOverflow = await page.evaluate(() => {
+      const b = document.querySelector('.tablet-body') as HTMLElement | null;
+      return b ? b.scrollWidth > b.clientWidth + 2 : false;
+    });
+    expect(mobOverflow).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 2. Grant enough cash & buy Ratcheting Flip-Bit Driver ($40, Apprentice) -> verify dock perk & reload persistence
+    await page.evaluate(() => window.__SIM_DEBUG__?.grantDebugCashAndXp?.(200, 0));
+    await page.getByTestId('shop-tool-card-driver_ratchet_flip_bit').click();
+    await expect(page.getByTestId('shop-primary-cta')).toBeEnabled();
+    await page.getByTestId('shop-primary-cta').click();
+    await expect(page.getByTestId('shop-primary-cta')).toContainText('Equipped ✓');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.bag-controls')).toContainText('1: Ratchet');
+
+    // 3. Log a Pitco Specialty Return Visit, then buy Dual-Port Digital Manometer to unlock Follow-Up -> test 4.0" W.C.
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await page.locator('.dispatch-call-card.specialty button').click();
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 15);
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: true }, 15);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VDC_2000MV' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'TP', blackNode: 'TH_TP' }, 15);
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Work Order' }).click();
+    await page.getByTestId('log-return-visit-btn').click();
+    await expect(page.getByTestId('job-paystub')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'Back to Dispatch', exact: true }).click();
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.grantDebugCashAndXp?.(2500, 4200));
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Tool Shop/i }).click();
+    await page.getByTestId('shop-cat-manifolds').click();
+    await page.getByTestId('shop-tool-card-manometer_dual_port_digital').click();
+    await expect(page.getByTestId('shop-followup-unlock-hint')).toContainText(/Unlocks/i);
+    await page.getByTestId('shop-primary-cta').click();
+    await expect(page.getByTestId('shop-primary-cta')).toContainText('Equipped ✓');
+
+    // Verify Follow-Up flipped immediately to Ready to Complete & resume it!
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await page.getByTestId('follow-ups-tab-btn').click();
+    await expect(page.getByTestId('follow-ups-list')).toContainText(/Ready to Complete/i);
+    await page.getByTestId('follow-ups-list').getByRole('button', { name: /Resume Follow-Up/i }).click();
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await expect(page.getByTestId('pitco-manometer-dock-btn')).toBeVisible();
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 10);
+    await sendAndStep(page, { type: 'TOGGLE_FRYER_DOOR', open: true }, 10);
+    // Repair the weak thermopile physically so the main gas valve can pull in and fire at 4.0" W.C.
+    await sendAndStep(page, { type: 'TOGGLE_GAS_SUPPLY', open: false }, 5);
+    await sendAndStep(page, { type: 'STAGE_PART', part: 'thermopile' }, 5);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_POS', hold: false }, 5);
+    await sendAndStep(page, { type: 'DETACH_WIRE', wireId: 'W_TP_VALVE_NEG', hold: false }, 5);
+    await sendAndStep(page, { type: 'REMOVE_MOUNTED_PART', part: 'thermopile' }, 8);
+    await sendAndStep(page, { type: 'INSTALL_STAGED_PART', part: 'thermopile' }, 8);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_POS', targetNodeId: 'TP' }, 5);
+    await sendAndStep(page, { type: 'LAND_WIRE', wireId: 'W_TP_VALVE_NEG', targetNodeId: 'TH_TP' }, 5);
+    await sendAndStep(page, { type: 'TOGGLE_GAS_SUPPLY', open: true }, 5);
+    await sendAndStep(page, { type: 'HOLD_PILOT_IGNITE', holdSec: 30 }, 15);
+    await sendAndStep(page, { type: 'SET_GAS_KNOB', position: 'ON' }, 15);
+    await sendAndStep(page, { type: 'SET_FRYER_TSTAT_TEMP', tempF: 350 }, 10);
+    await page.getByTestId('pitco-manometer-dock-btn').click();
+    await expect(page.getByTestId('manometer-wc-hud')).toContainText('4.00" W.C.');
+
+    // 4. Buy & test Wireless SC680 Meter + Legendary FLIR Camera perks on Carrier AC
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Tool Shop/i }).click();
+    await page.getByTestId('shop-cat-all').click();
+    await page.getByTestId('shop-tool-card-meter_fieldpiece_sc680').click();
+    await page.getByTestId('shop-primary-cta').click();
+    await page.getByTestId('shop-tool-card-thermal_flir_edge_pro').click();
+    await page.getByTestId('shop-primary-cta').click();
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.loadTicketById?.('OB-01', 'career'));
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.ticket?.ticketId === 'OB-01', { timeout: 15_000 });
+    await page.locator('.loading-overlay').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
+    await sendAndStep(page, { type: 'PLACE_BAG' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_MODE', mode: 'VAC_600' }, 10);
+    await sendAndStep(page, { type: 'SET_METER_PROBES', redNode: 'L1', blackNode: 'L2' }, 15);
+    await expect(page.getByTestId('wireless-meter-hud')).toBeVisible();
+    await page.locator('.hud-top-right').getByRole('button', { name: 'FLIR', exact: true }).click();
+    await expect(page.getByTestId('flir-hotspot-hud')).toContainText('MAX');
+
+    // 5. Open & close Tool Shop 6 times consecutively -> assert strictly ONE pooled WebGL context (0 leaks)
+    for (let i = 0; i < 6; i++) {
+      await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+      await page.locator('.tablet-tabs button', { hasText: /Tool Shop/i }).click();
+      await expect(page.getByTestId('shop-turntable-viewport').locator('canvas')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.tablet-shell')).toBeHidden();
+    }
+
+    const studioStats = await page.evaluate(() => window.__SIM_DEBUG__?.getShopStudioStats?.());
+    expect(studioStats?.contextCreateCount).toBe(1);
+    expect(studioStats?.contextLost).toBe(false);
 
     const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
     expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
