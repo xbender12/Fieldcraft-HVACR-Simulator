@@ -90,7 +90,87 @@ export type Season = 'spring' | 'summer' | 'fall' | 'winter';
 
 export type TimeOfDay = 'morning' | 'midday' | 'golden_hour' | 'dusk_night';
 
-export type WeatherMood = 'clear' | 'overcast' | 'breezy' | 'heatwave' | 'chilly';
+export type WeatherMood =
+  | 'clear'
+  | 'overcast'
+  | 'breezy'
+  | 'heatwave'
+  | 'chilly'
+  | 'rain'
+  | 'cold_snap'
+  | 'snow'
+  | 'dust_haze';
+
+export type UsDistrictId =
+  | 'desert_southwest'
+  | 'humid_gulf_south'
+  | 'southeast_piedmont'
+  | 'cold_northeast_midwest'
+  | 'high_altitude_rockies'
+  | 'pacific_marine';
+
+export type CityDifficultyRating = 1 | 2 | 3 | 4 | 5;
+
+export type CityDifficultyLabel = 'Easy' | 'Moderate' | 'Challenging' | 'Hard' | 'Extreme';
+
+export interface CitySeasonClimate {
+  avgF: number;
+  minF: number;
+  maxF: number;
+  humidityPct: number;
+}
+
+export type CityWeatherProbabilities = Partial<Record<WeatherMood, number>>;
+
+export interface UsDistrictDef {
+  id: UsDistrictId;
+  name: string;
+  shortName: string;
+  colorHex: string;
+  accentHex: string;
+  ieccZones: string;
+  summary: string;
+  zoomViewBox: [number, number, number, number];
+  labelPos: [number, number];
+}
+
+export interface UsCityProfile {
+  id: string;
+  name: string;
+  stateCode: string;
+  districtId: UsDistrictId;
+  ieccZone: string;
+  elevationFt: number;
+  avgHumidityPct: number;
+  payMultiplier: number;
+  difficulty: CityDifficultyRating;
+  difficultyLabel: CityDifficultyLabel;
+  difficultyReason: string;
+  commonWeatherSummary: string;
+  seasons: Record<Season, CitySeasonClimate>;
+  weatherBySeason: Record<Season, CityWeatherProbabilities>;
+  faultWeights: Record<string, number>;
+  dominantFaultLabels: string[];
+  mapPin: [number, number];
+}
+
+export interface DailyWeatherRoll {
+  inGameDay: number;
+  cityId: string;
+  season: Season;
+  weather: WeatherMood;
+  ambientTempF: number;
+  humidityPct: number;
+  surgePct: number;
+  surgeLabel?: string;
+}
+
+export interface RelocationCheckResult {
+  allowed: boolean;
+  isCurrentCity: boolean;
+  requiredRank?: CareerRank;
+  reason: string;
+}
 
 export type EnvironmentSeedSource =
   | 'tutorial_fixed'
@@ -148,6 +228,13 @@ export interface ScenarioEnvironmentConfig {
   weather: WeatherMood;
   ambientTempF: number;
   calendarDateLabel?: string;
+  cityId?: string;
+  districtId?: UsDistrictId;
+  cityName?: string;
+  elevationFt?: number;
+  humidityPct?: number;
+  weatherSurgePct?: number;
+  weatherSurgeLabel?: string;
 }
 
 export type RefrigerantId =
@@ -538,6 +625,12 @@ export interface JobTicket {
   isFollowUpReturn?: boolean;
   followUpId?: string;
   estimatedXp?: number;
+  cityId?: string;
+  districtId?: UsDistrictId;
+  humidityPct?: number;
+  regionalPayMultiplier?: number;
+  weatherSurgePct?: number;
+  weatherSurgeLabel?: string;
 }
 
 export interface DailyDispatchCall {
@@ -550,6 +643,11 @@ export interface DailyDispatchCall {
   specialtyToolId?: string;
   specialtyToolName?: string;
   status: 'available' | 'completed' | 'follow_up_scheduled';
+  cityId?: string;
+  weather?: WeatherMood;
+  weatherSurgePct?: number;
+  weatherSurgeLabel?: string;
+  regionalPayMultiplier?: number;
 }
 
 export interface FollowUpTicketRecord {
@@ -793,6 +891,9 @@ export interface CareerProfile {
   trustScore: number; // 0..100
   inGameDay: number;
   calendar?: CareerCalendarState;
+  selectedCityId?: string;
+  startingCityId?: string;
+  activeWeather?: DailyWeatherRoll;
   completedTicketIds: string[];
   onboardingComplete: boolean;
   ownedToolIds: string[];
@@ -1163,4 +1264,8 @@ export interface InvoiceBreakdown {
   wastedPartItems?: WastedPartLineItem[];
   isReturnVisitDiagnostic?: boolean;
   followUpRecord?: FollowUpTicketRecord | null;
+  regionalPayMultiplier?: number;
+  weatherSurgePct?: number;
+  weatherSurgeBonusUsd?: number;
+  weatherSurgeLabel?: string;
 }

@@ -29,13 +29,17 @@ import {
 } from '@hvac/catalog';
 import {
   createFollowUpResumeTicket,
+  DEFAULT_CAREER_CITY_ID,
+  formatWeatherMoodLabel,
   generateDailyChallengeTicket,
   generateSeededPitcoTicket,
   generateSeededTicket,
   getRankProgress,
+  getUsCityById,
   isFollowUpReady
 } from '@hvac/sim-career';
 import { ToolShopPanel } from './ToolShopPanel.js';
+import { UsTerritoryMap } from './UsTerritoryMap.js';
 import {
   atmosphericPsia,
   REFRIGERANT_PT_SPECS,
@@ -49,7 +53,15 @@ import {
 } from './tutorialGuidance.js';
 import { HotSidePocketCardContent } from './HotSidePocketCardModal.js';
 
-export type TabletTab = 'workorder' | 'parts' | 'photos' | 'ptchart' | 'pocket' | 'dispatch' | 'shop';
+export type TabletTab =
+  | 'workorder'
+  | 'parts'
+  | 'photos'
+  | 'ptchart'
+  | 'pocket'
+  | 'dispatch'
+  | 'territory'
+  | 'shop';
 
 export interface SessionPhoto {
   id: string;
@@ -77,7 +89,11 @@ const WEATHER_OPTIONS: Array<{ id: WeatherMood; label: string }> = [
   { id: 'overcast', label: 'Overcast' },
   { id: 'breezy', label: 'Breezy' },
   { id: 'heatwave', label: 'Heatwave' },
-  { id: 'chilly', label: 'Chilly' }
+  { id: 'chilly', label: 'Chilly' },
+  { id: 'rain', label: 'Rain' },
+  { id: 'cold_snap', label: 'Cold Snap' },
+  { id: 'snow', label: 'Snow' },
+  { id: 'dust_haze', label: 'Dust Haze' }
 ];
 const YARD_LAYOUT_OPTIONS: Array<{ id: YardLayoutPreset; label: string }> = [
   { id: 'open_patio', label: 'Open Patio' },
@@ -108,6 +124,7 @@ interface Props {
   onLoadTicket: (ticket: JobTicket, mode: 'career' | 'sandbox', ref?: RefrigerantId) => void;
   onPurchaseTool: (toolId: string) => void;
   onEquipTool: (toolId: string) => void;
+  onRelocateCity: (cityId: string) => void;
   onShopAudioCue?: (cue: 'shop_buy' | 'shop_equip') => void;
   onAnswerQuiz: (quizId: string, correct: boolean) => void;
   onQuizAudioCue?: (cue: 'quiz_correct' | 'quiz_wrong') => void;
@@ -136,6 +153,7 @@ export function ServiceTabletModal({
   onLoadTicket,
   onPurchaseTool,
   onEquipTool,
+  onRelocateCity,
   onShopAudioCue,
   onAnswerQuiz,
   onQuizAudioCue,
@@ -153,6 +171,9 @@ export function ServiceTabletModal({
     snapshot.refrigerant === 'NONE' ? 'R-454B' : snapshot.refrigerant
   );
   const [ptElev, setPtElev] = useState(snapshot.thermo.elevationFt);
+  useEffect(() => {
+    setPtElev(snapshot.thermo.elevationFt);
+  }, [snapshot.thermo.elevationFt]);
   const [selectedQuizIdx, setSelectedQuizIdx] = useState(0);
   const [selectedQuizChoice, setSelectedQuizChoice] = useState<number | null>(null);
   const [quizFeedback, setQuizFeedback] = useState<string | null>(null);
@@ -549,6 +570,13 @@ export function ServiceTabletModal({
             onClick={() => setTab('dispatch')}
           >
             Dispatch / Sandbox{isTabTarget('dispatch') && clickHereBadge}
+          </button>
+          <button
+            class={tab === 'territory' ? 'active' : ''}
+            data-testid="tablet-tab-territory"
+            onClick={() => setTab('territory')}
+          >
+            Territory
           </button>
           <button
             class={`${tab === 'shop' ? 'active' : ''} ${isTabTarget('shop') ? 'tablet-tut-target' : ''}`.trim()}
@@ -1385,16 +1413,33 @@ export function ServiceTabletModal({
               <div class="card daily-dispatch-board" data-testid="daily-dispatch-board">
                 <div class="row-between" style={{ flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                   <div>
-                    <h4 style={{ margin: 0 }}>
-                      Daily Dispatch Board
+                    <h4 style={{ margin: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+                      <span>Daily Dispatch Board</span>
                       {profile.calendar && (
-                        <span class="chip" style={{ marginLeft: '6px', fontSize: '10px' }}>
+                        <span class="chip" style={{ fontSize: '10px' }}>
                           Day {profile.calendar.inGameDay} • {profile.calendar.dateLabel} • {profile.calendar.season.toUpperCase()}
                         </span>
                       )}
+                      {(() => {
+                        const baseCity = getUsCityById(profile.selectedCityId ?? DEFAULT_CAREER_CITY_ID);
+                        const w = profile.activeWeather;
+                        return (
+                          <button
+                            type="button"
+                            class="dispatch-city-pill"
+                            data-testid="dispatch-city-pill"
+                            onClick={() => setTab('territory')}
+                            title="View U.S. Climate Districts & Relocate"
+                          >
+                            📍 {baseCity.name}, {baseCity.stateCode} ({baseCity.elevationFt.toLocaleString()} ft • {baseCity.payMultiplier.toFixed(2)}×)
+                            {w ? ` • ${formatWeatherMoodLabel(w.weather)} ${w.ambientTempF}°F` : ''}
+                            {w && w.surgePct > 0 ? ` • ⚡+${w.surgePct}%` : ''}
+                          </button>
+                        );
+                      })()}
                     </h4>
                     <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                      3 calls per day • Balanced tech commission • Starter-safe zero-lockout guarantee.
+                      3 calls per day • Regional BLS wages + weather surges • Starter-safe zero-lockout guarantee.
                     </div>
                   </div>
                   <div class="track-toggle-row" role="tablist" aria-label="Dispatch Board Tabs">
@@ -1448,7 +1493,15 @@ export function ServiceTabletModal({
                             <div class="dispatch-call-meta">
                               <span>{call.ticket.customerName}</span>
                               <span>• {call.ticket.ambientTempF}°F</span>
+                              {typeof call.ticket.elevationFt === 'number' && !isCallPitco && call.ticket.elevationFt > 0 && (
+                                <span>• {call.ticket.elevationFt.toLocaleString()} ft</span>
+                              )}
                               <span>• Est. +{call.estimatedXp} XP</span>
+                              {!isCallPitco && (call.weatherSurgePct ?? 0) > 0 && (
+                                <span class="dispatch-surge-badge" data-testid={`surge-badge-${call.id}`}>
+                                  ⚡ {call.weatherSurgeLabel ?? `Weather Surge +${call.weatherSurgePct}%`}
+                                </span>
+                              )}
                               {call.status === 'completed' && <span class="dispatch-status done">Completed ✓</span>}
                               {call.status === 'follow_up_scheduled' && <span class="dispatch-status fu">Follow-Up Logged</span>}
                             </div>
@@ -1821,6 +1874,17 @@ export function ServiceTabletModal({
                 </div>
               </div>
             </>
+          )}
+
+          {tab === 'territory' && (
+            <UsTerritoryMap
+              mode="relocate"
+              profile={profile}
+              embedded
+              onSelectCity={(cityId) => {
+                onRelocateCity(cityId);
+              }}
+            />
           )}
 
           {tab === 'shop' && (

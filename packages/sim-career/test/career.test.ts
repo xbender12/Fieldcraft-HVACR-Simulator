@@ -3,19 +3,23 @@ import {
   CareerCalendarStateSchema,
   CareerProfile,
   PITCO_SG14_APPLIANCE_ID,
-  ScenarioEnvironmentConfigSchema
+  ScenarioEnvironmentConfigSchema,
+  UsCityProfileSchema,
+  UsDistrictDefSchema
 } from '@hvac/schema';
 import {
   advanceCareerCalendar,
   applyInvoiceToProfile,
   buyTool,
   calculateJobInvoice,
+  canRelocateToCity,
   CLIMATE_REGION_PROFILES,
   createFollowUpResumeTicket,
   createFollowUpTicketRecord,
   createInitialCareerCalendar,
   createInitialCareerProfile,
   createNewFsrsCard,
+  DEFAULT_CAREER_CITY_ID,
   DEFAULT_CLIMATE_REGION_ID,
   ensureActiveDayCalls,
   equipTool,
@@ -26,26 +30,37 @@ import {
   generateDailyDispatchCalls,
   generateJobsiteVariation,
   generateScenarioEnvironment,
+  getCitiesInDistrict,
   getClimateRegionProfile,
   getDailySeedForDate,
   getRankProgress,
   getReadyFollowUpCount,
+  getUsCityById,
+  getUsDistrictById,
+  getWeatherSurgeInfo,
   hydrateLegacyCareerProfile,
   isDateLabelConsistentWithSeason,
   isFollowUpReady,
   KITCHEN_LAYOUT_PRESETS,
   meetsRankRequirement,
+  mulberry32,
+  pickWeightedCarrierFault,
   purchaseTool,
   rankFromXp,
+  relocateCareerCity,
   resolveActiveToolPerks,
   reviewFsrsCard,
+  rollDailyCityWeather,
   runWorkspaceIntegrityCheck,
   scheduleCallbacksFromManifest,
   seasonFromDateIso,
   seasonFromDayOfYear,
   seasonFromMonth,
   selectPostJobQuizItems,
+  selectStartingCareerCity,
   TUTORIAL_FIXED_ENVIRONMENTS,
+  US_CITIES,
+  US_CLIMATE_DISTRICTS,
   YARD_LAYOUT_PRESETS
 } from '../src/index.js';
 
@@ -1413,5 +1428,244 @@ describe('v0.13.1 Career Loop Pass 2 — buyTool, equipTool, Tool Perks & Follow
     expect(pro.manifoldAutoShSc).toBe(true);
     expect(pro.manometerUnlocked).toBe(true);
     expect(pro.thermalCameraUnlocked).toBe(true);
+  });
+});
+
+describe('v0.14.0 Pass 1 — U.S. Climate Districts, Weather Surge & Relocation Rules', () => {
+  const sampleCarrierFaults = [
+    {
+      id: 'ac_open_cap_bulged',
+      title: 'Bulged Cap',
+      applianceId: 'carrier_24sca536_3ton',
+      targetPartId: 'cap_dual',
+      severity: 'beginner' as const,
+      category: 'electrical' as const,
+      parameterMutations: {},
+      visualCueId: 'cap',
+      symptoms: ['No cooling.'],
+      rootCauseExplanation: 'Cap failed.',
+      recommendedRepairAction: 'Replace cap.',
+      requiredBaselineTools: ['meter' as const],
+      linkedConceptIds: ['cap'],
+      compatibleSecondaryFaultIds: []
+    },
+    {
+      id: 'ac_loose_spade',
+      title: 'Loose Spade',
+      applianceId: 'carrier_24sca536_3ton',
+      targetPartId: 'contactor',
+      severity: 'intermediate' as const,
+      category: 'electrical' as const,
+      parameterMutations: {},
+      visualCueId: 'spade',
+      symptoms: ['Intermittent cooling.'],
+      rootCauseExplanation: 'Corroded spade.',
+      recommendedRepairAction: 'Reseat spade.',
+      requiredBaselineTools: ['meter' as const],
+      linkedConceptIds: ['spade'],
+      compatibleSecondaryFaultIds: []
+    },
+    {
+      id: 'ac_dirty_condenser',
+      title: 'Dirty Condenser',
+      applianceId: 'carrier_24sca536_3ton',
+      targetPartId: 'condenser',
+      severity: 'beginner' as const,
+      category: 'airflow' as const,
+      parameterMutations: {},
+      visualCueId: 'coil',
+      symptoms: ['Hot discharge air.'],
+      rootCauseExplanation: 'Blocked fins.',
+      recommendedRepairAction: 'Wash coil.',
+      requiredBaselineTools: ['manifold' as const],
+      linkedConceptIds: ['coil'],
+      compatibleSecondaryFaultIds: []
+    }
+  ];
+
+  const samplePitcoFaults = [
+    {
+      id: 'pitco_weak_thermopile',
+      title: 'Weak Thermopile',
+      applianceId: PITCO_SG14_APPLIANCE_ID,
+      targetPartId: 'THERMOPILE',
+      severity: 'beginner' as const,
+      category: 'combustion' as const,
+      parameterMutations: {},
+      visualCueId: 'tp',
+      symptoms: ['Pilot drops out.'],
+      rootCauseExplanation: 'Low mV.',
+      recommendedRepairAction: 'Swap thermopile.',
+      requiredBaselineTools: ['meter' as const],
+      linkedConceptIds: ['mv'],
+      compatibleSecondaryFaultIds: []
+    }
+  ];
+
+  it('defines 6 valid color-coded U.S. districts and 18 unique NOAA/BLS cities (3 per district)', () => {
+    expect(US_CLIMATE_DISTRICTS).toHaveLength(6);
+    expect(US_CITIES).toHaveLength(18);
+
+    const districtIds = new Set<string>();
+    for (const d of US_CLIMATE_DISTRICTS) {
+      expect(UsDistrictDefSchema.safeParse(d).success).toBe(true);
+      expect(districtIds.has(d.id)).toBe(false);
+      districtIds.add(d.id);
+      expect(getCitiesInDistrict(d.id)).toHaveLength(3);
+    }
+
+    const cityIds = new Set<string>();
+    for (const c of US_CITIES) {
+      expect(UsCityProfileSchema.safeParse(c).success).toBe(true);
+      expect(cityIds.has(c.id)).toBe(false);
+      cityIds.add(c.id);
+      expect(c.payMultiplier).toBeGreaterThanOrEqual(0.95);
+      expect(c.payMultiplier).toBeLessThanOrEqual(1.30);
+      expect(c.difficulty).toBeGreaterThanOrEqual(1);
+      expect(c.difficulty).toBeLessThanOrEqual(5);
+      expect(districtIds.has(c.districtId)).toBe(true);
+      for (const season of ['spring', 'summer', 'fall', 'winter'] as const) {
+        const sum = Object.values(c.weatherBySeason[season]).reduce((a, b) => a + (b ?? 0), 0);
+        expect(sum).toBeGreaterThan(0.95);
+      }
+    }
+  });
+
+  it('applies regional fault weighting favoring desert caps in Phoenix vs corrosion in Miami', () => {
+    const phoenix = getUsCityById('phoenix_az');
+    const miami = getUsCityById('miami_fl');
+    const rngPhx = mulberry32(42);
+    const rngMia = mulberry32(42);
+
+    let phxCaps = 0;
+    let miaCaps = 0;
+    let phxSpades = 0;
+    let miaSpades = 0;
+
+    for (let i = 0; i < 400; i++) {
+      const pPick = pickWeightedCarrierFault(sampleCarrierFaults, phoenix, rngPhx);
+      const mPick = pickWeightedCarrierFault(sampleCarrierFaults, miami, rngMia);
+      if (pPick.id === 'ac_open_cap_bulged') phxCaps++;
+      if (mPick.id === 'ac_open_cap_bulged') miaCaps++;
+      if (pPick.id === 'ac_loose_spade') phxSpades++;
+      if (mPick.id === 'ac_loose_spade') miaSpades++;
+    }
+
+    expect(phxCaps).toBeGreaterThan(miaCaps);
+    expect(miaSpades).toBeGreaterThan(phxSpades);
+  });
+
+  it('computes deterministic daily weather surges and passes elevation/temp/pay into Carrier dispatch without altering Pitco', () => {
+    expect(getWeatherSurgeInfo('clear').surgePct).toBe(0);
+    expect(getWeatherSurgeInfo('rain').surgePct).toBe(15);
+    expect(getWeatherSurgeInfo('dust_haze').surgePct).toBe(15);
+    expect(getWeatherSurgeInfo('cold_snap').surgePct).toBe(20);
+    expect(getWeatherSurgeInfo('heatwave').surgePct).toBe(25);
+    expect(getWeatherSurgeInfo('snow').surgePct).toBe(25);
+
+    const denver = getUsCityById('denver_co');
+    const w1 = rollDailyCityWeather(denver, 'winter', 12, 2026);
+    const w2 = rollDailyCityWeather(denver, 'winter', 12, 2026);
+    expect(w1).toEqual(w2);
+
+    const cal = { ...createInitialCareerCalendar('denver_co'), inGameDay: 12 };
+    const calls = generateDailyDispatchCalls(sampleCarrierFaults, samplePitcoFaults, cal, 'denver_co', {
+      inGameDay: 12,
+      cityId: 'denver_co',
+      season: cal.season,
+      weather: 'snow',
+      ambientTempF: 28,
+      humidityPct: 70,
+      surgePct: 25,
+      surgeLabel: 'Snowstorm Surge +25%'
+    });
+    const acCall = calls[0];
+    const fryCall = calls[1];
+    expect(acCall.ticket.cityId).toBe('denver_co');
+    expect(acCall.ticket.elevationFt).toBe(5280);
+    expect(acCall.ticket.ambientTempF).toBe(28);
+    expect(acCall.weatherSurgePct).toBe(25);
+    expect(acCall.ticket.basePayoutUsd).toBeGreaterThan(130); // scaled by 1.16x BLS * 1.25x snow surge
+    expect(fryCall.ticket.elevationFt).toBeGreaterThanOrEqual(0);
+    expect(fryCall.weatherSurgePct).toBeUndefined();
+
+    const invoice = calculateJobInvoice(
+      acCall.ticket,
+      {
+        ticketId: acCall.ticket.ticketId,
+        applianceId: acCall.ticket.applianceId,
+        fastenersInstalled: 4,
+        fastenersRequired: 4,
+        panelsReinstalled: true,
+        toolsLeftInUnit: [],
+        jumpersLeftInUnit: [],
+        maxSpadeResistanceOhm: 0.05,
+        capacitorDischargedBeforeTest: true,
+        liveDeadLiveCompleted: true,
+        vacuumMicronsFinal: 350,
+        vacuumDecayPassed: true,
+        epaLeakLogSubmitted: true,
+        epaLeakLogRequired: false,
+        condenserCleaned: true,
+        leakRepaired: true,
+        activeFaultIdsRemaining: [],
+        wastedParts: [],
+        safetyViolations: [],
+        elapsedSec: 180,
+        refrigerantAddedLbs: 0,
+        nitrogenPurgedOnRepair: true,
+        usedLoanerRecovery: false,
+        chargeMethodViolation: false
+      },
+      'apprentice',
+      12
+    );
+    expect(invoice.weatherSurgePct).toBe(25);
+    expect(invoice.weatherSurgeBonusUsd).toBeGreaterThan(0);
+    expect(invoice.regionalPayMultiplier).toBe(1.16);
+  });
+
+  it('enforces Apprentice / Journeyman / Lead Tech relocation gating cleanly and migrates legacy saves', () => {
+    const base = createInitialCareerProfile([], 'atlanta_ga');
+    expect(base.selectedCityId).toBe('atlanta_ga');
+
+    // Apprentice locked to starting city
+    const appCheck = canRelocateToCity(base, 'charlotte_nc');
+    expect(appCheck.allowed).toBe(false);
+    expect(appCheck.requiredRank).toBe('Journeyman');
+    expect(relocateCareerCity(base, 'charlotte_nc').ok).toBe(false);
+
+    // Journeyman: allowed same district (Charlotte) & Easy/Moderate nationwide (Portland), blocked from Hard out-of-district (Phoenix)
+    const journeyman: CareerProfile = { ...base, xp: 650, rank: 'Journeyman' };
+    expect(canRelocateToCity(journeyman, 'charlotte_nc').allowed).toBe(true);
+    expect(canRelocateToCity(journeyman, 'portland_or').allowed).toBe(true);
+    const jBlocked = canRelocateToCity(journeyman, 'phoenix_az');
+    expect(jBlocked.allowed).toBe(false);
+    expect(jBlocked.requiredRank).toBe('Lead Tech');
+    expect(relocateCareerCity(journeyman, 'charlotte_nc').ok).toBe(true);
+
+    // Lead Tech: full nationwide access including Extreme Phoenix
+    const lead: CareerProfile = { ...base, xp: 1900, rank: 'Lead Tech' };
+    expect(canRelocateToCity(lead, 'phoenix_az').allowed).toBe(true);
+    const relocated = relocateCareerCity(lead, 'phoenix_az');
+    expect(relocated.ok).toBe(true);
+    expect(relocated.profile.selectedCityId).toBe('phoenix_az');
+    expect(relocated.profile.activeWeather?.cityId).toBe('phoenix_az');
+
+    // New Career starting city selection works for any city
+    const startedInDenver = selectStartingCareerCity(base, 'denver_co');
+    expect(startedInDenver.selectedCityId).toBe('denver_co');
+    expect(startedInDenver.startingCityId).toBe('denver_co');
+
+    // Legacy migration preserves cash/xp/tools and backfills DEFAULT_CAREER_CITY_ID + activeWeather
+    const legacy = hydrateLegacyCareerProfile(
+      { cashUsd: 880, xp: 450, completedTicketIds: ['OB-01'], ownedToolIds: ['driver_manual_5_16'] },
+      []
+    );
+    expect(legacy.cashUsd).toBe(880);
+    expect(legacy.xp).toBe(450);
+    expect(legacy.completedTicketIds).toEqual(['OB-01']);
+    expect(legacy.selectedCityId).toBe(DEFAULT_CAREER_CITY_ID);
+    expect(legacy.activeWeather?.cityId).toBe(DEFAULT_CAREER_CITY_ID);
   });
 });

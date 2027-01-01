@@ -5587,4 +5587,83 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('Test 29 — v0.14.0 Pass 1 U.S. Climate District Map, Zoom, City Stats Drawer & Relocation Gating', async ({ page }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+    const consoleWarnings: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning') consoleWarnings.push(msg.text());
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+
+    // 1. Open U.S. Territory Map from Main Menu
+    await page.getByTestId('menu-territory-btn').click();
+    await expect(page.getByTestId('us-territory-map')).toBeVisible();
+    await expect(page.getByTestId('city-stats-drawer')).toBeVisible();
+
+    // 2. Zoom into High-Altitude Rockies district and select Denver, CO
+    await page.getByTestId('district-chip-high_altitude_rockies').click();
+    await expect(page.getByTestId('territory-back-btn')).toBeVisible();
+    await page.getByTestId('city-pin-denver_co').click({ force: true });
+    await expect(page.getByTestId('city-stats-drawer')).toContainText('Denver, CO');
+    await expect(page.getByTestId('city-stats-drawer')).toContainText('IECC 5B');
+    await expect(page.getByTestId('city-stats-drawer')).toContainText('5,280 ft');
+    await expect(page.getByTestId('city-stats-drawer')).toContainText('1.16×');
+
+    // Back to U.S. overview check + zero horizontal overflow
+    await page.getByTestId('territory-back-btn').click();
+    await expect(page.getByTestId('territory-back-btn')).toBeHidden();
+    const mapOverflowDesktop = await page.evaluate(() => {
+      const el = document.querySelector('.territory-shell') as HTMLElement | null;
+      return el ? el.scrollWidth > el.clientWidth + 2 : false;
+    });
+    expect(mapOverflowDesktop).toBe(false);
+
+    // Mobile 390x844 overflow check
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('district-chip-high_altitude_rockies').click();
+    await page.getByTestId('city-pin-denver_co').click({ force: true });
+    const mapOverflowMobile = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    expect(mapOverflowMobile).toBe(false);
+
+    // 3. Start Career in Denver, CO and confirm live 5,280 ft altitude & pAtmPsia shift
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByTestId('territory-cta-btn').click();
+    await waitForPlayReady(page);
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.thermo?.elevationFt === 5280, {
+      timeout: 15_000
+    });
+    const denverSnap = await page.evaluate(() => window.__SIM_DEBUG__?.getSnapshot?.());
+    expect(denverSnap?.thermo.elevationFt).toBe(5280);
+    expect(denverSnap?.thermo.pAtmPsia).toBeLessThan(12.5);
+
+    // 4. Open Tablet -> Dispatch (confirm Denver city pill) & PT Chart (synced to 5,280 ft)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
+    await expect(page.getByTestId('dispatch-city-pill')).toContainText('Denver, CO');
+    await page.locator('.tablet-tabs button', { hasText: 'PT Chart' }).click();
+    await expect(page.locator('.tablet-body')).toContainText('5280 ft');
+
+    // 5. Tablet -> Territory: verify Apprentice is locked from leaving Denver, then promote to Lead Tech and relocate to Phoenix
+    await page.getByTestId('tablet-tab-territory').click();
+    await page.getByTestId('district-chip-desert_southwest').click();
+    await page.getByTestId('city-pin-phoenix_az').click({ force: true });
+    await expect(page.getByTestId('territory-cta-btn')).toBeDisabled();
+    await expect(page.getByTestId('territory-cta-btn')).toContainText('Requires Journeyman');
+
+    await page.evaluate(() => window.__SIM_DEBUG__?.grantDebugCashAndXp?.(0, 2200));
+    await expect(page.getByTestId('territory-cta-btn')).toBeEnabled();
+    await expect(page.getByTestId('territory-cta-btn')).toContainText('Relocate to Phoenix');
+    await page.getByTestId('territory-cta-btn').click();
+    await expect(page.getByTestId('territory-cta-btn')).toContainText('Current Base');
+
+    const stats = await page.evaluate(() => window.__SIM_DEBUG__?.getStats?.());
+    expect(stats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+    expect(consoleWarnings.filter((w) => /PCFSoftShadowMap/i.test(w))).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

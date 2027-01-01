@@ -25,6 +25,12 @@ import {
   formatCalendarDate,
   seasonFromMonth
 } from './calendar.js';
+import {
+  canRelocateToCity,
+  DEFAULT_CAREER_CITY_ID,
+  getUsCityById,
+  rollDailyCityWeather
+} from './usClimateDistricts.js';
 import { runWorkspaceIntegrityCheck } from './toolBag.js';
 
 const VALID_RANKS: readonly CareerRank[] = [
@@ -387,6 +393,24 @@ export function hydrateLegacyCareerProfile(
       )
     : [];
 
+  const selectedCity = getUsCityById(
+    typeof raw.selectedCityId === 'string' && raw.selectedCityId.trim().length > 0
+      ? raw.selectedCityId
+      : DEFAULT_CAREER_CITY_ID
+  );
+  const startingCityId =
+    typeof raw.startingCityId === 'string' && raw.startingCityId.trim().length > 0
+      ? getUsCityById(raw.startingCityId).id
+      : selectedCity.id;
+  const hydratedWeather =
+    raw.activeWeather &&
+    typeof raw.activeWeather === 'object' &&
+    raw.activeWeather.cityId === selectedCity.id &&
+    raw.activeWeather.inGameDay === calendar.inGameDay &&
+    raw.activeWeather.season === calendar.season
+      ? raw.activeWeather
+      : rollDailyCityWeather(selectedCity, calendar.season, calendar.inGameDay, calendar.year);
+
   return {
     techName,
     level,
@@ -395,7 +419,10 @@ export function hydrateLegacyCareerProfile(
     cashUsd,
     trustScore,
     inGameDay: calendar.inGameDay,
-    calendar,
+    calendar: { ...calendar, regionId: selectedCity.id },
+    selectedCityId: selectedCity.id,
+    startingCityId,
+    activeWeather: hydratedWeather,
     completedTicketIds,
     onboardingComplete,
     ownedToolIds: Array.from(ownedSet),
@@ -413,7 +440,10 @@ export function hydrateLegacyCareerProfile(
   };
 }
 
-export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProfile {
+export function createInitialCareerProfile(
+  baselineTools: ToolDef[],
+  startingCityId: string = DEFAULT_CAREER_CITY_ID
+): CareerProfile {
   const ownedToolIds = baselineTools.filter((t) => t.tier === 'baseline').map((t) => t.id);
   const equippedToolsByCategory: CareerProfile['equippedToolsByCategory'] = {};
   for (const t of baselineTools) {
@@ -422,7 +452,9 @@ export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProf
     }
   }
 
-  const calendar = createInitialCareerCalendar();
+  const city = getUsCityById(startingCityId);
+  const calendar = createInitialCareerCalendar(city.id);
+  const activeWeather = rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
 
   return {
     techName: 'Apprentice Tech',
@@ -433,6 +465,9 @@ export function createInitialCareerProfile(baselineTools: ToolDef[]): CareerProf
     trustScore: 80,
     inGameDay: calendar.inGameDay,
     calendar,
+    selectedCityId: city.id,
+    startingCityId: city.id,
+    activeWeather,
     completedTicketIds: [],
     onboardingComplete: false,
     ownedToolIds,
@@ -657,6 +692,12 @@ export function calculateJobInvoice(
     : -8;
 
   const scheduledCallback = scheduleCallbacksFromManifest(manifest, currentDay);
+  const regionalPayMultiplier = ticket.regionalPayMultiplier;
+  const weatherSurgePct = ticket.weatherSurgePct ?? 0;
+  const weatherSurgeBonusUsd =
+    solvedAll && weatherSurgePct > 0
+      ? Math.round(basePayoutUsd - basePayoutUsd / (1 + weatherSurgePct / 100))
+      : 0;
 
   return {
     ticketId: ticket.ticketId,
@@ -685,7 +726,11 @@ export function calculateJobInvoice(
     safetyCraftItems,
     wastedPartItems,
     isReturnVisitDiagnostic: false,
-    followUpRecord: null
+    followUpRecord: null,
+    regionalPayMultiplier,
+    weatherSurgePct: weatherSurgePct > 0 ? weatherSurgePct : undefined,
+    weatherSurgeBonusUsd: weatherSurgeBonusUsd > 0 ? weatherSurgeBonusUsd : undefined,
+    weatherSurgeLabel: ticket.weatherSurgeLabel
   };
 }
 
@@ -759,6 +804,10 @@ export function applyInvoiceToProfile(
   const nextCalendar = shouldAdvanceDay
     ? advanceCareerCalendar(currentCalendar, 1)
     : currentCalendar;
+  const activeCity = getUsCityById(profile.selectedCityId ?? currentCalendar.regionId);
+  const nextWeather = shouldAdvanceDay
+    ? rollDailyCityWeather(activeCity, nextCalendar.season, nextCalendar.inGameDay, nextCalendar.year)
+    : profile.activeWeather ?? rollDailyCityWeather(activeCity, nextCalendar.season, nextCalendar.inGameDay, nextCalendar.year);
 
   return {
     ...profile,
@@ -768,13 +817,61 @@ export function applyInvoiceToProfile(
     cashUsd: Math.max(0, profile.cashUsd + invoice.totalPayoutUsd),
     trustScore: Math.max(0, Math.min(100, profile.trustScore + invoice.trustDelta)),
     inGameDay: nextCalendar.inGameDay,
-    calendar: nextCalendar,
+    calendar: { ...nextCalendar, regionId: activeCity.id },
+    selectedCityId: activeCity.id,
+    startingCityId: profile.startingCityId ?? activeCity.id,
+    activeWeather: nextWeather,
     completedTicketIds: completed,
     onboardingComplete: onboardingDone,
     pendingCallbacks,
     activeDayCalls: updatedDayCalls,
     followUpTickets: remainingFollowUps,
     dailyCompletedDates: dailyDone
+  };
+}
+
+export function selectStartingCareerCity(
+  profile: CareerProfile,
+  cityId: string
+): CareerProfile {
+  const city = getUsCityById(cityId);
+  const calendar = profile.calendar
+    ? { ...profile.calendar, regionId: city.id }
+    : createInitialCareerCalendar(city.id);
+  const activeWeather = rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
+  return {
+    ...profile,
+    selectedCityId: city.id,
+    startingCityId: city.id,
+    calendar,
+    activeWeather,
+    activeDayCalls: []
+  };
+}
+
+export function relocateCareerCity(
+  profile: CareerProfile,
+  targetCityId: string
+): { ok: boolean; reason: string; profile: CareerProfile } {
+  const check = canRelocateToCity(profile, targetCityId);
+  if (!check.allowed) {
+    return { ok: false, reason: check.reason, profile };
+  }
+  const city = getUsCityById(targetCityId);
+  const calendar = profile.calendar
+    ? { ...profile.calendar, regionId: city.id }
+    : createInitialCareerCalendar(city.id);
+  const activeWeather = rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
+  return {
+    ok: true,
+    reason: `Relocated base to ${city.name}, ${city.stateCode}.`,
+    profile: {
+      ...profile,
+      selectedCityId: city.id,
+      calendar,
+      activeWeather,
+      activeDayCalls: []
+    }
   };
 }
 

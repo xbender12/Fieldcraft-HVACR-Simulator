@@ -310,6 +310,46 @@ export class AtmosphereController {
       }
       sunScale = 0.94;
       hemiScale = 1.04;
+    } else if (weather === 'rain') {
+      this.tmpTint.setHex(timeOfDay === 'dusk_night' ? 0x101824 : 0x6b7c93);
+      this.tmpSky.lerp(this.tmpTint, 0.68);
+      this.tmpFog.lerp(this.tmpTint, 0.72);
+      sunScale = 0.42;
+      hemiScale = 1.12;
+      fogNear = 8;
+      fogFar = 28;
+    } else if (weather === 'cold_snap') {
+      if (timeOfDay !== 'dusk_night') {
+        this.tmpTint.setHex(0xd4ecff);
+        this.tmpSky.lerp(this.tmpTint, 0.34);
+        this.tmpFog.lerp(this.tmpTint, 0.32);
+      }
+      sunScale = 1.02;
+      hemiScale = 1.08;
+      fogNear = 16;
+      fogFar = 54;
+    } else if (weather === 'snow') {
+      this.tmpTint.setHex(timeOfDay === 'dusk_night' ? 0x1b2638 : 0xcfdce8);
+      this.tmpSky.lerp(this.tmpTint, 0.72);
+      this.tmpFog.lerp(this.tmpTint, 0.76);
+      sunScale = 0.55;
+      hemiScale = 1.26;
+      fogNear = 7;
+      fogFar = 25;
+    } else if (weather === 'dust_haze') {
+      if (timeOfDay !== 'dusk_night') {
+        this.tmpTint.setHex(0xd6a77a);
+        this.tmpSky.lerp(this.tmpTint, 0.58);
+        this.tmpFog.lerp(this.tmpTint, 0.64);
+      } else {
+        this.tmpTint.setHex(0x3a2a1d);
+        this.tmpSky.lerp(this.tmpTint, 0.35);
+        this.tmpFog.lerp(this.tmpTint, 0.40);
+      }
+      sunScale = 0.82;
+      hemiScale = 0.96;
+      fogNear = 7;
+      fogFar = 26;
     }
 
     const sunMult = gfx?.preset === 'potato' ? 0.92 : 1.0;

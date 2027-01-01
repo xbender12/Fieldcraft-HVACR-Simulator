@@ -1,5 +1,6 @@
 import {
   CareerCalendarState,
+  DailyWeatherRoll,
   EnvironmentSeedSource,
   getApplianceKind,
   KitchenLayoutPreset,
@@ -20,6 +21,7 @@ import {
 } from './calendar.js';
 import { getClimateRegionProfile } from './climateProfiles.js';
 import { dateStringToSeed, mulberry32 } from './faultGenerator.js';
+import { getUsCityById, rollDailyCityWeather } from './usClimateDistricts.js';
 
 export const YARD_LAYOUT_PRESETS: readonly YardLayoutPreset[] = [
   'open_patio',
@@ -223,6 +225,8 @@ export interface GenerateScenarioEnvironmentOptions {
   seed?: string;
   calendar?: CareerCalendarState;
   dateIso?: string;
+  cityId?: string;
+  dailyWeather?: DailyWeatherRoll;
   overrides?: Partial<ScenarioEnvironmentConfig>;
 }
 
@@ -347,16 +351,31 @@ export function generateScenarioEnvironment(
     calendarDateLabel = defaultDateLabelForSeason(season);
   }
 
+  const city = !isKitchen && (opts.cityId || opts.dailyWeather?.cityId)
+    ? getUsCityById(opts.dailyWeather?.cityId ?? opts.cityId)
+    : null;
+  const cityWeather = !isKitchen && city
+    ? (opts.dailyWeather ?? rollDailyCityWeather(city, season, opts.calendar?.inGameDay ?? 1, opts.calendar?.year ?? 2026))
+    : null;
+
   const seasonRange = climate.seasons[season];
   const rawAmbient = isKitchen
     ? seasonRange.kitchenMinF + rng() * (seasonRange.kitchenMaxF - seasonRange.kitchenMinF)
-    : seasonRange.minF + rng() * (seasonRange.maxF - seasonRange.minF);
+    : cityWeather
+      ? cityWeather.ambientTempF
+      : seasonRange.minF + rng() * (seasonRange.maxF - seasonRange.minF);
   const ambientTempF = isKitchen
     ? clampKitchenTempF(rawAmbient)
-    : clampOutdoorTempF(rawAmbient);
+    : cityWeather
+      ? Math.max(10, Math.min(118, Math.round(rawAmbient)))
+      : clampOutdoorTempF(rawAmbient);
 
   const timeOfDay = pickTimeOfDay(rng, season);
-  const weather = pickWeatherMood(rng, season, ambientTempF, isKitchen);
+  const weather = isKitchen
+    ? pickWeatherMood(rng, season, ambientTempF, true)
+    : cityWeather
+      ? cityWeather.weather
+      : pickWeatherMood(rng, season, ambientTempF, false);
 
   const config: ScenarioEnvironmentConfig = {
     seed: effectiveSeed,
@@ -368,6 +387,17 @@ export function generateScenarioEnvironment(
     weather,
     ambientTempF,
     calendarDateLabel,
+    ...(city && cityWeather
+      ? {
+          cityId: city.id,
+          districtId: city.districtId,
+          cityName: `${city.name}, ${city.stateCode}`,
+          elevationFt: city.elevationFt,
+          humidityPct: cityWeather.humidityPct,
+          weatherSurgePct: cityWeather.surgePct,
+          weatherSurgeLabel: cityWeather.surgeLabel
+        }
+      : {}),
     ...opts.overrides
   };
 
@@ -377,7 +407,9 @@ export function generateScenarioEnvironment(
 
   config.ambientTempF = isKitchen
     ? clampKitchenTempF(config.ambientTempF)
-    : clampOutdoorTempF(config.ambientTempF);
+    : config.cityId
+      ? Math.max(10, Math.min(118, Math.round(config.ambientTempF)))
+      : clampOutdoorTempF(config.ambientTempF);
 
   return config;
 }

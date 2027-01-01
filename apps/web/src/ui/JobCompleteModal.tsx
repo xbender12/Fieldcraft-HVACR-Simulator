@@ -104,6 +104,13 @@ export function JobCompleteModal({
       value: `$${invoice.basePayoutUsd}`,
       floatTag: invoice.basePayoutUsd > 0 ? `+$${invoice.basePayoutUsd}` : undefined
     });
+    if (invoice.weatherSurgePct && invoice.weatherSurgePct > 0) {
+      lineItems.push({
+        label: invoice.weatherSurgeLabel ?? `Weather Surge (+${invoice.weatherSurgePct}%)`,
+        value: invoice.weatherSurgeBonusUsd ? `incl. +$${invoice.weatherSurgeBonusUsd}` : `+${invoice.weatherSurgePct}%`,
+        cls: 'bonus'
+      });
+    }
     lineItems.push(
       firstTimeFix
         ? {

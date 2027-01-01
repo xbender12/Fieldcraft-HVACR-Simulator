@@ -590,13 +590,16 @@ function resolveScenarioEnvironment(
     ticketId: ticket.ticketId,
     seed: ticket.ticketId,
     calendar,
-    dateIso: ticket.dailySeedDate
+    dateIso: ticket.dailySeedDate,
+    cityId: ticket.cityId
   });
   if (!isTutorialFixed && seedSource !== 'daily_date' && Number.isFinite(ticket.ambientTempF)) {
     const isPitco = getApplianceKind(ticket.applianceId) === 'pitco_sg14';
     env.ambientTempF = isPitco
       ? Math.max(74, Math.min(104, Math.round(ticket.ambientTempF)))
-      : Math.max(50, Math.min(112, Math.round(ticket.ambientTempF)));
+      : ticket.cityId
+        ? Math.max(10, Math.min(118, Math.round(ticket.ambientTempF)))
+        : Math.max(50, Math.min(112, Math.round(ticket.ambientTempF)));
   }
   return env;
 }
@@ -1194,8 +1197,14 @@ function createWorkerState(
   const environment = resolveScenarioEnvironment(ticket, mode, calendar);
   const effectiveAmbientF = isPitco
     ? Math.max(74, Math.min(104, environment.ambientTempF))
-    : Math.max(50, Math.min(115, environment.ambientTempF));
+    : ticket.cityId || environment.cityId
+      ? Math.max(10, Math.min(118, environment.ambientTempF))
+      : Math.max(50, Math.min(115, environment.ambientTempF));
   environment.ambientTempF = effectiveAmbientF;
+  const effectiveElevationFt =
+    !isPitco && typeof environment.elevationFt === 'number' && Number.isFinite(environment.elevationFt)
+      ? environment.elevationFt
+      : ticket.elevationFt;
   const ref: Exclude<RefrigerantId, 'NONE'> =
     refrigerantOverride && refrigerantOverride !== 'NONE'
       ? refrigerantOverride
@@ -1205,7 +1214,7 @@ function createWorkerState(
   const thermoState = createInitialVaporCycleState(
     ref,
     effectiveAmbientF,
-    ticket.elevationFt,
+    effectiveElevationFt,
     ref === 'R-410A' ? 109 : 104
   );
 

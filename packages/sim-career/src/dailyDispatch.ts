@@ -1,14 +1,21 @@
 import {
   CareerCalendarState,
+  CareerProfile,
   DailyDispatchCall,
+  DailyWeatherRoll,
   FaultSpec,
   FollowUpTicketRecord,
   JobTicket,
-  PITCO_SG14_APPLIANCE_ID,
-  CareerProfile
+  PITCO_SG14_APPLIANCE_ID
 } from '@hvac/schema';
-import { dateStringToSeed, generateSeededPitcoTicket, generateSeededTicket } from './faultGenerator.js';
+import { dateStringToSeed, generateSeededPitcoTicket, generateSeededTicket, mulberry32 } from './faultGenerator.js';
 import { generateScenarioEnvironment } from './scenarioGenerator.js';
+import {
+  DEFAULT_CAREER_CITY_ID,
+  getUsCityById,
+  pickWeightedCarrierFault,
+  rollDailyCityWeather
+} from './usClimateDistricts.js';
 
 function baseXpForTier(tier: 1 | 2 | 3 | 4): number {
   if (tier === 1) return 80;
@@ -26,31 +33,67 @@ function baseXpForTier(tier: 1 | 2 | 3 | 4): number {
 export function generateDailyDispatchCalls(
   carrierFaults: FaultSpec[],
   pitcoFaults: FaultSpec[],
-  calendar: CareerCalendarState
+  calendar: CareerCalendarState,
+  cityId?: string,
+  activeWeather?: DailyWeatherRoll
 ): DailyDispatchCall[] {
   const daySeed = dateStringToSeed(`FIELDCRAFT-DAY-${calendar.year}-${calendar.dayOfYear}-${calendar.inGameDay}`);
+  const city = getUsCityById(cityId ?? calendar.regionId ?? DEFAULT_CAREER_CITY_ID);
+  const weatherRoll =
+    activeWeather && activeWeather.cityId === city.id && activeWeather.inGameDay === calendar.inGameDay
+      ? activeWeather
+      : rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
+  const surgeMult = 1 + weatherRoll.surgePct / 100;
+  const roundTo5 = (usd: number) => Math.round(usd / 5) * 5;
 
-  // 1. Standard Carrier AC call ($110–$155)
+  // 1. Standard Carrier AC call (regionally weighted faults + city climate + BLS pay + weather surge)
+  const acRng = mulberry32(daySeed ^ 0x1a2b3c ^ dateStringToSeed(city.id));
+  const weightedPrimary = pickWeightedCarrierFault(carrierFaults, city, acRng);
   const acTicketBase = generateSeededTicket(carrierFaults, daySeed ^ 0x1a2b3c, {
     ticketId: `DAY${calendar.inGameDay}-AC`,
     maxFaults: calendar.inGameDay % 3 === 0 ? 2 : 1,
     careerTier: calendar.inGameDay % 3 === 0 ? 2 : 1
   });
+  const acFaultIds = [weightedPrimary.id];
+  if (
+    acTicketBase.activeFaultIds.length > 1 &&
+    weightedPrimary.compatibleSecondaryFaultIds.length > 0
+  ) {
+    const secId = weightedPrimary.compatibleSecondaryFaultIds[
+      Math.floor(acRng() * weightedPrimary.compatibleSecondaryFaultIds.length)
+    ];
+    if (carrierFaults.some((f) => f.id === secId) && !acFaultIds.includes(secId)) {
+      acFaultIds.push(secId);
+    }
+  }
   const acEnv = generateScenarioEnvironment({
-    seed: `DAY-${calendar.inGameDay}-AC-${calendar.year}`,
+    seed: `DAY-${calendar.inGameDay}-AC-${calendar.year}-${city.id}`,
     seedSource: 'career_calendar',
     applianceId: acTicketBase.applianceId,
-    calendar
+    calendar,
+    cityId: city.id,
+    dailyWeather: weatherRoll
   });
+  const acBaseScaled = roundTo5(acTicketBase.basePayoutUsd * city.payMultiplier * surgeMult);
   const acTicket: JobTicket = {
     ...acTicketBase,
-    ambientTempF: acEnv.ambientTempF,
+    activeFaultIds: acFaultIds,
+    customerComplaint: weightedPrimary.symptoms[0] ?? acTicketBase.customerComplaint,
+    ambientTempF: weatherRoll.ambientTempF,
+    elevationFt: city.elevationFt,
+    humidityPct: weatherRoll.humidityPct,
+    cityId: city.id,
+    districtId: city.districtId,
+    regionalPayMultiplier: city.payMultiplier,
+    weatherSurgePct: weatherRoll.surgePct,
+    weatherSurgeLabel: weatherRoll.surgeLabel,
+    basePayoutUsd: acBaseScaled,
     environment: acEnv,
     requiredRankTag: acTicketBase.careerTier >= 2 ? 'Journeyman' : 'Apprentice',
     estimatedXp: baseXpForTier(acTicketBase.careerTier)
   };
 
-  // 2. Standard Pitco SG14 call ($115–$160)
+  // 2. Standard Pitco SG14 call (indoor commercial kitchen mechanics unchanged)
   const fryTicketBase = generateSeededPitcoTicket(pitcoFaults, daySeed ^ 0x4d5e6f, {
     ticketId: `DAY${calendar.inGameDay}-FRY`,
     maxFaults: calendar.inGameDay % 4 === 0 ? 2 : 1,
@@ -110,26 +153,35 @@ export function generateDailyDispatchCalls(
     };
   } else {
     const specEnv = generateScenarioEnvironment({
-      seed: `DAY-${calendar.inGameDay}-SPEC-THERM-${calendar.year}`,
+      seed: `DAY-${calendar.inGameDay}-SPEC-THERM-${calendar.year}-${city.id}`,
       seedSource: 'career_calendar',
       applianceId: 'carrier_24sca536_3ton',
-      calendar
+      calendar,
+      cityId: city.id,
+      dailyWeather: weatherRoll
     });
     const specFault =
       carrierFaults.find((f) => f.id === 'ac_pitted_contactor') ?? carrierFaults[0];
+    const specBaseScaled = roundTo5(235 * city.payMultiplier * surgeMult);
     specTicket = {
       ticketId: `DAY${calendar.inGameDay}-SPEC`,
       title: 'Intermittent Hot-Spot & Contactor Load Audit',
       careerTier: 3,
       customerName: 'Canyon View Suites',
       siteType: 'residential_pad',
-      ambientTempF: specEnv.ambientTempF,
-      elevationFt: 500,
+      ambientTempF: weatherRoll.ambientTempF,
+      elevationFt: city.elevationFt,
+      humidityPct: weatherRoll.humidityPct,
+      cityId: city.id,
+      districtId: city.districtId,
+      regionalPayMultiplier: city.payMultiplier,
+      weatherSurgePct: weatherRoll.surgePct,
+      weatherSurgeLabel: weatherRoll.surgeLabel,
       applianceId: 'carrier_24sca536_3ton',
       activeFaultIds: specFault ? [specFault.id] : [],
       customerComplaint:
         '“Breaker tripped twice during peak afternoon heat. Property management wants thermal verification of contactor lugs and compressor load balance.”',
-      basePayoutUsd: 235,
+      basePayoutUsd: specBaseScaled,
       linkedConceptIds: specFault ? [...specFault.linkedConceptIds] : ['voltage_drop_switches'],
       epaLeakLogRequired: false,
       environment: specEnv,
@@ -138,7 +190,7 @@ export function generateDailyDispatchCalls(
       requiredRankTag: 'Master Tech',
       diagnosticTripFeeUsd: 45,
       diagnosticTripXp: 50,
-      remainingRepairPayoutUsd: 190,
+      remainingRepairPayoutUsd: Math.max(90, specBaseScaled - 45),
       estimatedXp: 195
     };
   }
@@ -151,7 +203,12 @@ export function generateDailyDispatchCalls(
       ticket: acTicket,
       difficultyTag: acTicket.requiredRankTag ?? 'Apprentice',
       estimatedXp: acTicket.estimatedXp ?? 80,
-      status: 'available'
+      status: 'available',
+      cityId: city.id,
+      weather: weatherRoll.weather,
+      weatherSurgePct: weatherRoll.surgePct,
+      weatherSurgeLabel: weatherRoll.surgeLabel,
+      regionalPayMultiplier: city.payMultiplier
     },
     {
       id: fryTicket.ticketId,
@@ -171,7 +228,16 @@ export function generateDailyDispatchCalls(
       estimatedXp: specTicket.estimatedXp ?? 155,
       specialtyToolId: specTicket.requiredSpecialtyToolId,
       specialtyToolName: specTicket.requiredSpecialtyToolName,
-      status: 'available'
+      status: 'available',
+      ...(specTicket.cityId
+        ? {
+            cityId: city.id,
+            weather: weatherRoll.weather,
+            weatherSurgePct: weatherRoll.surgePct,
+            weatherSurgeLabel: weatherRoll.surgeLabel,
+            regionalPayMultiplier: city.payMultiplier
+          }
+        : {})
     }
   ];
 
@@ -185,15 +251,32 @@ export function ensureActiveDayCalls(
 ): CareerProfile {
   const calendar = profile.calendar;
   if (!calendar) return profile;
+  const city = getUsCityById(profile.selectedCityId ?? DEFAULT_CAREER_CITY_ID);
+  const weather =
+    profile.activeWeather &&
+    profile.activeWeather.cityId === city.id &&
+    profile.activeWeather.inGameDay === calendar.inGameDay &&
+    profile.activeWeather.season === calendar.season
+      ? profile.activeWeather
+      : rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
+
   const hasCurrentDayCalls =
     Array.isArray(profile.activeDayCalls) &&
     profile.activeDayCalls.length === 3 &&
-    profile.activeDayCalls.every((c) => c.inGameDay === calendar.inGameDay);
-  if (hasCurrentDayCalls) return profile;
+    profile.activeDayCalls.every((c) => c.inGameDay === calendar.inGameDay) &&
+    profile.activeDayCalls[0]?.cityId === city.id;
+  if (hasCurrentDayCalls && profile.activeWeather === weather && profile.selectedCityId === city.id) {
+    return profile;
+  }
 
-  const generated = generateDailyDispatchCalls(carrierFaults, pitcoFaults, calendar);
+  const generated = hasCurrentDayCalls
+    ? profile.activeDayCalls
+    : generateDailyDispatchCalls(carrierFaults, pitcoFaults, calendar, city.id, weather);
   return {
     ...profile,
+    selectedCityId: city.id,
+    startingCityId: profile.startingCityId ?? city.id,
+    activeWeather: weather,
     activeDayCalls: generated
   };
 }

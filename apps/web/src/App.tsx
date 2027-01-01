@@ -30,13 +30,18 @@ import {
   buyTool,
   createInitialCareerProfile,
   createNewFsrsCard,
+  DEFAULT_CAREER_CITY_ID,
   ensureActiveDayCalls,
   equipTool,
+  formatWeatherMoodLabel,
   generateDailyChallengeTicket,
   generateSeededTicket,
+  getUsCityById,
   rankFromXp,
+  relocateCareerCity,
   resolveActiveToolPerks,
   reviewFsrsCard,
+  selectStartingCareerCity,
   selectPostJobQuizItems
 } from '@hvac/sim-career';
 import { disposeToolShopStage, getShopStudioStats } from './render/toolShopStage.js';
@@ -90,6 +95,7 @@ import { MainMenu } from './ui/MainMenu.js';
 import { PatchNotesModal } from './ui/PatchNotesModal.js';
 import { SettingsModal } from './ui/SettingsModal.js';
 import { JobCompleteModal } from './ui/JobCompleteModal.js';
+import { UsTerritoryMap } from './ui/UsTerritoryMap.js';
 import { APP_VERSION } from './data/patchNotes.js';
 import { DevDebugPanel, DevLogEntry } from './ui/DevDebugPanel.js';
 
@@ -119,6 +125,7 @@ export function App() {
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPatchNotes, setShowPatchNotes] = useState(false);
+  const [showTerritory, setShowTerritory] = useState(false);
   const [showTablet, setShowTablet] = useState(false);
   const [tabletInitialTab, setTabletInitialTab] = useState<TabletTab>('workorder');
   const [sessionPhotos, setSessionPhotos] = useState<SessionPhoto[]>([]);
@@ -149,6 +156,7 @@ export function App() {
   const [showHotCard, setShowHotCard] = useState(false);
   const modalStateRef = useRef({
     showPatchNotes: false,
+    showTerritory: false,
     showSchematic: false,
     showHotCard: false,
     showTablet: false,
@@ -1657,7 +1665,7 @@ export function App() {
   }, [screen]);
 
   useEffect(() => {
-    const anyModal = showSettings || showPatchNotes || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
+    const anyModal = showSettings || showPatchNotes || showTerritory || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
     if (anyModal) {
       setHoverInfo(null);
     }
@@ -1667,7 +1675,7 @@ export function App() {
       sceneRef.current?.armWorldClickGuard(180);
     }
     prevAnyModalRef.current = anyModal;
-  }, [screen, showSettings, showPatchNotes, showTablet, showSchematic, showHotCard, invoice, snapshot?.pendingBlackBox]);
+  }, [screen, showSettings, showPatchNotes, showTerritory, showTablet, showSchematic, showHotCard, invoice, snapshot?.pendingBlackBox]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1699,6 +1707,9 @@ export function App() {
         if (ms.showPatchNotes) {
           modalCloseEscGuardUntilRef.current = now + 260;
           setShowPatchNotes(false);
+        } else if (ms.showTerritory) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowTerritory(false);
         } else if (ms.showHotCard) {
           modalCloseEscGuardUntilRef.current = now + 260;
           setShowHotCard(false);
@@ -1733,7 +1744,7 @@ export function App() {
       }
 
       const msNow = modalStateRef.current;
-      const blockingModal = msNow.showSettings || msNow.showPatchNotes || msNow.hasPendingBlackBox;
+      const blockingModal = msNow.showSettings || msNow.showPatchNotes || msNow.showTerritory || msNow.hasPendingBlackBox;
       if (screenRef.current !== 'play' || blockingModal) return;
       const overlayModalOpen = msNow.showSchematic || msNow.showHotCard || msNow.showTablet || msNow.hasInvoice;
       const k = ev.key.toLowerCase();
@@ -1838,7 +1849,7 @@ export function App() {
   };
 
   return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showPatchNotes, showSchematic, showTablet, showSettings, invoice, snapshot?.pendingBlackBox, equippedDriverId]);
+  }, [showPatchNotes, showTerritory, showSchematic, showTablet, showSettings, invoice, snapshot?.pendingBlackBox, equippedDriverId]);
 
   // Capture runtime errors into Dev Mode log ring buffer
   useEffect(() => {
@@ -1971,6 +1982,42 @@ export function App() {
     flashToast(`Equipped ${tool.name}.`);
   };
 
+  const handleSelectStartingCity = (cityId: string) => {
+    const city = getUsCityById(cityId);
+    const updated = ensureActiveDayCalls(
+      selectStartingCareerCity(profileRef.current, cityId),
+      SPLIT_AC_FAULTS,
+      PITCO_SG14_FAULTS
+    );
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveCareerProfile(updated);
+    setShowTerritory(false);
+    const firstAcCall = updated.activeDayCalls.find((c) => c.ticket.applianceId === 'carrier_24sca536_3ton');
+    if (firstAcCall && updated.completedTicketIds.length === 0) {
+      handleLoadTicket(firstAcCall.ticket, 'career');
+    } else {
+      const nextTicket =
+        ONBOARDING_TICKETS.find((t) => !updated.completedTicketIds.includes(t.ticketId)) ??
+        ONBOARDING_TICKETS[0];
+      handleLoadTicket(nextTicket, 'career');
+    }
+    flashToast(`Base territory set to ${city.name}, ${city.stateCode} (${city.elevationFt.toLocaleString()} ft).`);
+  };
+
+  const handleRelocateCity = (cityId: string) => {
+    const res = relocateCareerCity(profileRef.current, cityId);
+    if (!res.ok) {
+      flashToast(res.reason);
+      return;
+    }
+    const updated = ensureActiveDayCalls(res.profile, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveCareerProfile(updated);
+    flashToast(`${res.reason} Daily Dispatch refreshed for the new climate.`);
+  };
+
   const handleAnswerQuiz = (quizId: string, correct: boolean) => {
     setProfile((prev) => {
       const existing = prev.fsrsCards[quizId] ?? createNewFsrsCard();
@@ -1994,6 +2041,7 @@ export function App() {
     setShowSchematic(false);
     setShowHotCard(false);
     setShowPatchNotes(false);
+    setShowTerritory(false);
     setHoverInfo(null);
     setMeterDeployed(false);
     setManifoldDeployed(false);
@@ -2090,6 +2138,7 @@ export function App() {
   const coachModalOpen = showSchematic || showTablet;
   modalStateRef.current = {
     showPatchNotes,
+    showTerritory,
     showSchematic,
     showHotCard,
     showTablet,
@@ -2158,6 +2207,13 @@ export function App() {
   const envSeasonLabel = formatSeasonLabel(snapshot?.environment?.season ?? profile.calendar?.season ?? 'summer');
   const envTimeLabel = formatTimeLabel(snapshot?.environment?.timeOfDay ?? 'midday');
   const envTempF = Math.round(snapshot?.environment?.ambientTempF ?? snapshot?.thermo.ambientTempF ?? 84);
+  const activeCity = getUsCityById(profile.selectedCityId ?? DEFAULT_CAREER_CITY_ID);
+  const activeCityCode = `${activeCity.name.slice(0, 3).toUpperCase()}`;
+  const activeCityWeatherLabel = snapshot?.environment?.weather
+    ? formatWeatherMoodLabel(snapshot.environment.weather)
+    : profile.activeWeather
+      ? formatWeatherMoodLabel(profile.activeWeather.weather)
+      : '';
 
   const camBtnClass = (preset: CameraPresetKey) => {
     const isActive = controlState.mode === 'work' && activeCamPreset === preset;
@@ -2221,13 +2277,13 @@ export function App() {
                     {snapshot && (
                       <span
                         class="calendar-hud-pill"
-                        title={`${envDateLabel} • ${envSeasonLabel} • ${envTimeLabel} • ${envTempF}°F`}
+                        title={`${activeCity.name}, ${activeCity.stateCode} • ${envDateLabel} • ${envSeasonLabel} • ${envTimeLabel} • ${activeCityWeatherLabel} • ${envTempF}°F`}
                       >
                         <span class="cal-pill-full">
-                          {envDateLabel} • {envSeasonLabel} • {envTimeLabel} • {envTempF}°F
+                          {isPitco ? '' : `${activeCityCode} • `}{envDateLabel} • {envSeasonLabel} • {envTimeLabel} • {envTempF}°F
                         </span>
                         <span class="cal-pill-compact">
-                          {envDateLabel} • {envTempF}°F
+                          {isPitco ? '' : `${activeCityCode} • `}{envDateLabel} • {envTempF}°F
                         </span>
                       </span>
                     )}
@@ -3069,6 +3125,7 @@ export function App() {
           onLoadTicket={handleLoadTicket}
           onPurchaseTool={handlePurchaseTool}
           onEquipTool={handleEquipTool}
+          onRelocateCity={handleRelocateCity}
           onShopAudioCue={(cue) => audioRef.current?.playCue(cue)}
           onAnswerQuiz={handleAnswerQuiz}
           onQuizAudioCue={(cue) => audioRef.current?.playCue(cue)}
@@ -3090,9 +3147,10 @@ export function App() {
       )}
 
       {/* DEDICATED MAIN MENU SCREEN */}
-      {screen === 'menu' && !showSettings && !showPatchNotes && (
+      {screen === 'menu' && !showSettings && !showPatchNotes && !showTerritory && (
         <MainMenu
           hasCareerProgress={profile.completedTicketIds.length > 0}
+          activeCityLabel={`${activeCity.name}, ${activeCity.stateCode}`}
           version={APP_VERSION}
           musicActive={audioUnlocked && !muted}
           musicTheme={settings.menuMusicTheme}
@@ -3103,6 +3161,10 @@ export function App() {
               ONBOARDING_TICKETS.find((t) => !profile.completedTicketIds.includes(t.ticketId)) ??
               ONBOARDING_TICKETS[0];
             handleLoadTicket(nextTicket, 'career');
+          }}
+          onOpenTerritory={() => {
+            unlockAudio();
+            setShowTerritory(true);
           }}
           onStartSandbox={() => {
             unlockAudio();
@@ -3154,6 +3216,22 @@ export function App() {
       )}
 
       {showPatchNotes && <PatchNotesModal onClose={() => setShowPatchNotes(false)} />}
+
+      {showTerritory && (
+        <UsTerritoryMap
+          mode={profile.completedTicketIds.length === 0 ? 'new_career' : 'relocate'}
+          profile={profile}
+          onSelectCity={(cityId) => {
+            if (profile.completedTicketIds.length === 0) {
+              handleSelectStartingCity(cityId);
+            } else {
+              handleRelocateCity(cityId);
+              setShowTerritory(false);
+            }
+          }}
+          onClose={() => setShowTerritory(false)}
+        />
+      )}
 
       {showSettings && (
         <SettingsModal

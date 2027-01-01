@@ -2,6 +2,7 @@ export * from './toolBag.js';
 export * from './fastenerState.js';
 export * from './zeroLockout.js';
 export * from './climateProfiles.js';
+export * from './usClimateDistricts.js';
 export * from './calendar.js';
 export * from './careerEngine.js';
 export * from './toolPerks.js';

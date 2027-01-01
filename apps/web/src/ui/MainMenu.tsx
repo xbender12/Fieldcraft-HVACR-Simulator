@@ -2,11 +2,13 @@ import { MenuMusicTheme } from '../storage/careerDb.js';
 
 interface Props {
   hasCareerProgress: boolean;
+  activeCityLabel: string;
   version: string;
   musicActive: boolean;
   musicTheme: MenuMusicTheme;
   audioMuted: boolean;
   onStartCareer: () => void;
+  onOpenTerritory: () => void;
   onStartSandbox: () => void;
   onStartPitco?: () => void;
   onStartDaily: () => void;
@@ -21,11 +23,13 @@ interface Props {
  */
 export function MainMenu({
   hasCareerProgress,
+  activeCityLabel,
   version,
   musicActive,
   musicTheme,
   audioMuted,
   onStartCareer,
+  onOpenTerritory,
   onStartSandbox,
   onStartPitco,
   onStartDaily,
@@ -42,6 +46,13 @@ export function MainMenu({
         <div class="menu-actions">
           <button class="menu-btn primary" onClick={onStartCareer}>
             {hasCareerProgress ? 'Continue Career' : 'Start Career'}
+          </button>
+          <button
+            class="menu-btn territory-menu-btn"
+            data-testid="menu-territory-btn"
+            onClick={onOpenTerritory}
+          >
+            Territory: {activeCityLabel}
           </button>
           <button class="menu-btn" onClick={onStartSandbox}>
             Sandbox

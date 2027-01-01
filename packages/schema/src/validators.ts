@@ -62,7 +62,102 @@ export const SeasonSchema = z.enum(['spring', 'summer', 'fall', 'winter']);
 
 export const TimeOfDaySchema = z.enum(['morning', 'midday', 'golden_hour', 'dusk_night']);
 
-export const WeatherMoodSchema = z.enum(['clear', 'overcast', 'breezy', 'heatwave', 'chilly']);
+export const WeatherMoodSchema = z.enum([
+  'clear',
+  'overcast',
+  'breezy',
+  'heatwave',
+  'chilly',
+  'rain',
+  'cold_snap',
+  'snow',
+  'dust_haze'
+]);
+
+export const UsDistrictIdSchema = z.enum([
+  'desert_southwest',
+  'humid_gulf_south',
+  'southeast_piedmont',
+  'cold_northeast_midwest',
+  'high_altitude_rockies',
+  'pacific_marine'
+]);
+
+export const CityDifficultyRatingSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5)
+]);
+
+export const CityDifficultyLabelSchema = z.enum([
+  'Easy',
+  'Moderate',
+  'Challenging',
+  'Hard',
+  'Extreme'
+]);
+
+export const CitySeasonClimateSchema = z.object({
+  avgF: z.number(),
+  minF: z.number(),
+  maxF: z.number(),
+  humidityPct: z.number().min(0).max(100)
+});
+
+export const UsDistrictDefSchema = z.object({
+  id: UsDistrictIdSchema,
+  name: z.string().min(1),
+  shortName: z.string().min(1),
+  colorHex: z.string().min(4),
+  accentHex: z.string().min(4),
+  ieccZones: z.string().min(1),
+  summary: z.string().min(1),
+  zoomViewBox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  labelPos: z.tuple([z.number(), z.number()])
+});
+
+export const UsCityProfileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  stateCode: z.string().min(2).max(2),
+  districtId: UsDistrictIdSchema,
+  ieccZone: z.string().min(1),
+  elevationFt: z.number().min(0).max(15000),
+  avgHumidityPct: z.number().min(0).max(100),
+  payMultiplier: z.number().min(0.8).max(1.5),
+  difficulty: CityDifficultyRatingSchema,
+  difficultyLabel: CityDifficultyLabelSchema,
+  difficultyReason: z.string().min(1),
+  commonWeatherSummary: z.string().min(1),
+  seasons: z.object({
+    spring: CitySeasonClimateSchema,
+    summer: CitySeasonClimateSchema,
+    fall: CitySeasonClimateSchema,
+    winter: CitySeasonClimateSchema
+  }),
+  weatherBySeason: z.object({
+    spring: z.record(z.number().nonnegative()),
+    summer: z.record(z.number().nonnegative()),
+    fall: z.record(z.number().nonnegative()),
+    winter: z.record(z.number().nonnegative())
+  }),
+  faultWeights: z.record(z.number().nonnegative()),
+  dominantFaultLabels: z.array(z.string().min(1)).min(1),
+  mapPin: z.tuple([z.number(), z.number()])
+});
+
+export const DailyWeatherRollSchema = z.object({
+  inGameDay: z.number().int().min(1),
+  cityId: z.string().min(1),
+  season: SeasonSchema,
+  weather: WeatherMoodSchema,
+  ambientTempF: z.number(),
+  humidityPct: z.number().min(0).max(100),
+  surgePct: z.number().min(0).max(50),
+  surgeLabel: z.string().optional()
+});
 
 export const EnvironmentSeedSourceSchema = z.enum([
   'tutorial_fixed',
@@ -130,7 +225,14 @@ export const ScenarioEnvironmentConfigSchema = z.object({
   timeOfDay: TimeOfDaySchema,
   weather: WeatherMoodSchema,
   ambientTempF: z.number(),
-  calendarDateLabel: z.string().optional()
+  calendarDateLabel: z.string().optional(),
+  cityId: z.string().optional(),
+  districtId: UsDistrictIdSchema.optional(),
+  cityName: z.string().optional(),
+  elevationFt: z.number().optional(),
+  humidityPct: z.number().min(0).max(100).optional(),
+  weatherSurgePct: z.number().min(0).max(50).optional(),
+  weatherSurgeLabel: z.string().optional()
 });
 
 export const SignOffGateItemSchema = z.object({
