@@ -192,6 +192,11 @@ export function ServiceTabletModal({
   const [ptRef, setPtRef] = useState<Exclude<RefrigerantId, 'NONE'>>(
     snapshot.refrigerant === 'NONE' ? 'R-454B' : snapshot.refrigerant
   );
+  useEffect(() => {
+    if (snapshot.refrigerant && snapshot.refrigerant !== 'NONE') {
+      setPtRef(snapshot.refrigerant);
+    }
+  }, [snapshot.refrigerant]);
   const [ptElev, setPtElev] = useState(snapshot.thermo.elevationFt);
   useEffect(() => {
     setPtElev(snapshot.thermo.elevationFt);
@@ -376,42 +381,44 @@ export function ServiceTabletModal({
               <option key={opt.id} value={opt.id}>{opt.label}</option>
             ))}
           </select>
-          <select
-            class="sandbox-strip-select"
-            aria-label="Layout Preset"
-            value={currentEnv.layoutPreset}
-            onChange={(ev) =>
-              updateSandboxEnv({ layoutPreset: (ev.target as HTMLSelectElement).value as EnvironmentLayoutPreset })
-            }
-          >
-            {isPitco ? (
-              <>
-                <optgroup label="Kitchen Layouts">
-                  {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>{opt.label}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Yard Layouts (Outdoor AC only)" disabled>
-                  {YARD_LAYOUT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id} disabled>{opt.label} (Outdoor AC only)</option>
-                  ))}
-                </optgroup>
-              </>
-            ) : (
-              <>
-                <optgroup label="Yard Layouts">
-                  {YARD_LAYOUT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>{opt.label}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Kitchen Layouts (Pitco SG14 only)" disabled>
-                  {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id} disabled>{opt.label} (Pitco only)</option>
-                  ))}
-                </optgroup>
-              </>
-            )}
-          </select>
+          {!isWalkin && (
+            <select
+              class="sandbox-strip-select"
+              aria-label="Layout Preset"
+              value={currentEnv.layoutPreset}
+              onChange={(ev) =>
+                updateSandboxEnv({ layoutPreset: (ev.target as HTMLSelectElement).value as EnvironmentLayoutPreset })
+              }
+            >
+              {isPitco ? (
+                <>
+                  <optgroup label="Kitchen Layouts">
+                    {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Yard Layouts (Outdoor AC only)" disabled>
+                    {YARD_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id} disabled>{opt.label} (Outdoor AC only)</option>
+                    ))}
+                  </optgroup>
+                </>
+              ) : (
+                <>
+                  <optgroup label="Yard Layouts">
+                    {YARD_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Kitchen Layouts (Pitco SG14 only)" disabled>
+                    {KITCHEN_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id} disabled>{opt.label} (Pitco only)</option>
+                    ))}
+                  </optgroup>
+                </>
+              )}
+            </select>
+          )}
         </div>
       );
     }
@@ -420,7 +427,15 @@ export function ServiceTabletModal({
       <div class="sandbox-env-controls" data-testid="sandbox-env-bar">
         <div class="sandbox-env-head">
           <span>Sandbox Environment &amp; Atmosphere</span>
-          <span class="chip amber">{isPitco ? 'Commercial Kitchen' : 'Outdoor Residential Yard'}</span>
+          <span class="chip amber">
+            {isWalkin
+              ? 'Commercial Restaurant + Roof'
+              : isPitco
+                ? 'Commercial Kitchen'
+                : currentEnv.lotKind === 'commercial'
+                  ? 'Commercial Corral'
+                  : 'Outdoor Residential Yard'}
+          </span>
         </div>
 
         <div class="sandbox-env-row">
@@ -856,10 +871,12 @@ export function ServiceTabletModal({
                   <>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                       <button
-                        class={e.thermostatCallY ? 'active' : ''}
-                        onClick={() => onSend({ type: 'TOGGLE_THERMOSTAT_Y', callY: !e.thermostatCallY })}
+                        class={(isWalkin ? Boolean(wSnap?.roomStatCalling) : e.thermostatCallY) ? 'active' : ''}
+                        onClick={() => onSend({ type: 'TOGGLE_THERMOSTAT_Y', callY: !(isWalkin ? Boolean(wSnap?.roomStatCalling) : e.thermostatCallY) })}
                       >
-                        {e.thermostatCallY ? 'Indoor Tstat Y: CALLING' : 'Indoor Tstat Y: OFF'}
+                        {(isWalkin ? Boolean(wSnap?.roomStatCalling) : e.thermostatCallY)
+                          ? 'Indoor Tstat Y: CALLING'
+                          : 'Indoor Tstat Y: OFF'}
                       </button>
                       <button
                         class={`${e.disconnectClosed ? 'danger' : 'success'} ${isActionTarget('toggle_disc') ? 'tablet-tut-target' : ''}`.trim()}
@@ -1033,6 +1050,26 @@ export function ServiceTabletModal({
                     </button>
                     <button onClick={() => onSend({ type: 'CLEAN_WALKIN_CONDENSER' })}>
                       Clean Condenser Coil
+                    </button>
+                    <button
+                      data-testid="replace-walkin-drier-btn"
+                      onClick={() => onSend({ type: 'REPLACE_WALKIN_DRIER' })}
+                    >
+                      Replace Liquid-Line Filter-Drier
+                    </button>
+                    <button
+                      data-testid="hook-suction-hose-btn"
+                      class={t.manifoldConnected.suction ? 'active' : ''}
+                      onClick={() => onSend({ type: 'MANIFOLD_CONNECT', side: 'suction', connected: !t.manifoldConnected.suction, withLhAdapter: false })}
+                    >
+                      {t.manifoldConnected.suction ? 'Unhook Suction Hose (Blue)' : 'Hook Suction Hose (Blue)'}
+                    </button>
+                    <button
+                      data-testid="hook-liquid-hose-btn"
+                      class={t.manifoldConnected.liquid ? 'active' : ''}
+                      onClick={() => onSend({ type: 'MANIFOLD_CONNECT', side: 'liquid', connected: !t.manifoldConnected.liquid, withLhAdapter: false })}
+                    >
+                      {t.manifoldConnected.liquid ? 'Unhook Liquid Hose (Red)' : 'Hook Liquid Hose (Red)'}
                     </button>
                     <button onClick={() => onSend({ type: 'RESET_WALKIN_HPC' })}>
                       Reset P70 HPC Switch

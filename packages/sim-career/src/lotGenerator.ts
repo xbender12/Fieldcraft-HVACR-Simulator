@@ -701,8 +701,8 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
       });
     }
 
-    const spawnX = vanX - dir * 1.65;
-    const spawnZ = 6.95;
+    const spawnX = vanX - dir * 1.75;
+    const spawnZ = 7.15;
     const dx = doorCenterX - spawnX;
     const dz = doorZ - spawnZ;
     spawnPose = {
@@ -717,21 +717,36 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
       z: [0.24, 10.9]
     };
 
-    // Commercial side planter beds tucked neatly along alley edges (zero blockage)
-    const planterX = -dir * 3.85;
+    // Commercial side planter beds tucked neatly along alley edges (clear of ladder drop zone & doorway)
+    const planterX = -dir * 4.35;
     gardenBeds.push({
       id: 'comm_planter_a',
       rect: {
         id: 'comm_planter_a',
-        minX: planterX - 1.15,
-        maxX: planterX + 1.15,
-        minZ: doorZ + 0.55,
-        maxZ: doorZ + 1.65
+        minX: planterX - 1.05,
+        maxX: planterX + 1.05,
+        minZ: doorZ + (isWalkinCommercial ? 2.65 : 0.55),
+        maxZ: doorZ + (isWalkinCommercial ? 3.75 : 1.65)
       },
       borderStyle: 'brick',
       slotCount: 0
     });
   }
+
+  // Reserve a clean ladder drop-zone rect on Walk-In commercial lots before Layer 2/3 placement
+  const ladderClearRect: Rect2D | null = isWalkinCommercial
+    ? (() => {
+        const dir = drivewaySide === 'left' ? -1 : 1;
+        const lx = -dir * 2.85;
+        return {
+          id: 'ex_ladder_zone',
+          minX: lx - 0.85,
+          maxX: lx + 0.85,
+          minZ: entryObstacle.z,
+          maxZ: entryObstacle.z + 1.65
+        };
+      })()
+    : null;
 
   // ── Layer 2: Strict Exclusion Masks & Slotted Landscaping ───────────────────
   const exclusionRects: Rect2D[] = [
@@ -739,6 +754,7 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
     expandRect(vanPose.rect, 0.45, 'ex_van'),
     expandRect(workPadRect, 0.35, 'ex_workpad'),
     expandRect(entrySwingRect, 0.12, 'ex_entry'),
+    ...(ladderClearRect ? [ladderClearRect] : []),
     ...walkwayRects.map((w, i) => expandRect(w, 0.22, `ex_walk_${i}`)),
     ...buildingRects.map((b, i) => expandRect(b, 0.20, `ex_bldg_${i}`))
   ];
@@ -746,8 +762,13 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
   // For residential, expand driveway exclusion only where it isn't meant to border garden beds cleanly
   const props: LotPropInstance[] = [];
   for (const bed of gardenBeds) {
-    // Only keep garden beds that don't collide with work pad, entry swing, or van
-    const conflicts = [workPadRect, entrySwingRect, vanPose.rect].some((r) => rectsOverlap(bed.rect, r));
+    // Only keep garden beds that don't collide with work pad, entry swing, van, or ladder zone
+    const conflicts = [
+      workPadRect,
+      entrySwingRect,
+      vanPose.rect,
+      ...(ladderClearRect ? [ladderClearRect] : [])
+    ].some((r) => rectsOverlap(bed.rect, r));
     if (conflicts) continue;
     const built = buildGardenBedProps(bed, rng, districtId, props.length);
     bed.slotCount = built.slotCount;
@@ -786,8 +807,8 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
     if (exclusionRects.some((r) => pointInRect(pt.x, pt.z, r, 0.0))) continue;
     if (gardenBeds.some((b) => pointInRect(pt.x, pt.z, b.rect, 0.35))) continue;
 
-    // Never drop foliage inside Pitco interior kitchen
-    if (isPitcoInterior && pt.z < 2.95) continue;
+    // Never drop foliage inside Pitco interior kitchen OR Walk-In commercial restaurant building
+    if ((isPitcoInterior || isWalkinCommercial) && pt.z < entryObstacle.z + 0.35) continue;
 
     const n = valueNoise2D(pt.x * 0.38, pt.z * 0.38, seedInt);
     if (n < 0.48) continue;
@@ -847,13 +868,20 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
     bx = Math.max(walkBounds.x[0] + 0.65, Math.min(walkBounds.x[1] - 0.65, bx));
     bz = Math.max(entryZ + 0.55, Math.min(9.5, bz));
 
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 12; attempt++) {
       const collidesBin = bins.some(
-        (other) => Math.hypot(bx - other.x, bz - other.z) < halfW + other.halfW + 0.12
+        (other) => Math.hypot(bx - other.x, bz - other.z) < halfW + other.halfW + 0.14
       );
-      if (!collidesBin && !pointInRect(bx, bz, vanPose.rect, 0.5)) break;
-      bx += (attempt % 2 === 0 ? 0.62 : -0.62) * (attempt + 1) * 0.35;
-      bz += 0.34;
+      const hitsBed = gardenBeds.some((b) => pointInRect(bx, bz, b.rect, 0.38));
+      const hitsLadder = ladderClearRect ? pointInRect(bx, bz, ladderClearRect, 0.15) : false;
+      const hitsSpawn = Math.hypot(bx - spawnPose.x, bz - spawnPose.z) < 1.15;
+      if (!collidesBin && !pointInRect(bx, bz, vanPose.rect, 0.5) && !hitsBed && !hitsLadder && !hitsSpawn) break;
+      const sideSign = attempt % 2 === 0 ? 1 : -1;
+      bx = Math.max(
+        walkBounds.x[0] + 0.65,
+        Math.min(walkBounds.x[1] - 0.65, entryX + sideSign * (0.55 + (attempt % 4) * 0.42))
+      );
+      bz = Math.max(entryZ + 0.55, Math.min(9.5, entryZ + 0.85 + Math.floor(attempt / 2) * 0.48));
     }
 
     bins.push({
@@ -1178,6 +1206,21 @@ export function validateGeneratedLot(lot: GeneratedPropertyLot): string[] {
     }
     if (pointInRect(wl.ladderSpot.x, wl.ladderSpot.z, lot.vanPose.rect, 0.25)) {
       errors.push('Walk-in ladder spot overlaps service van');
+    }
+    for (const p of lot.props) {
+      if (pointInRect(p.x, p.z, wl.buildingInteriorRect, -0.05)) {
+        errors.push(`Prop ${p.id} (${p.propId}) spawned inside walk-in building interior`);
+      }
+    }
+    for (const b of lot.gardenBeds) {
+      if (pointInRect(wl.ladderSpot.x, wl.ladderSpot.z, b.rect, 0.75)) {
+        errors.push(`Garden bed ${b.id} overlaps walk-in ladder spot`);
+      }
+    }
+    for (const bin of lot.bins) {
+      if (lot.gardenBeds.some((b) => pointInRect(bin.x, bin.z, b.rect, 0.25))) {
+        errors.push(`Clutter bin ${bin.id} overlaps a garden bed`);
+      }
     }
   }
 

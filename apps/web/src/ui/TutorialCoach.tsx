@@ -459,7 +459,7 @@ export function TutorialCoach({
             onClick={onToggleGuidedHints}
             title="Toggle 3D Beacons, Micro-Steps & Live Reading Hints"
           >
-            {guidedHints ? 'Guided ON' : 'Pro OFF'}
+            {guidedHints ? 'Guided ON' : 'Guided OFF (Pro)'}
           </button>
           <button
             class="tutorial-min-btn"

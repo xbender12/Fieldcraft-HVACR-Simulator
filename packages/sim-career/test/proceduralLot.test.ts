@@ -203,5 +203,17 @@ describe('Floaty Clutter Bin Physics World (v0.15.0)', () => {
     expect(topMount.walkinLayout!.ladderType).toBe('fixed_roof_ladder');
     expect(topMount.walkinLayout!.roofUnits.length).toBe(1);
     expect(topMount.walkinLayout!.roofUnits[0].y).toBe(2.5);
+
+    // Regression: verify zero interior scatter, ladder/planter overlap, or bin/planter overlap across 20 seeds
+    for (let i = 0; i < 20; i++) {
+      const lot = generatePropertyLot({
+        seed: `WIC-${1000 + i * 73}`,
+        lotKind: 'commercial',
+        isWalkinCommercial: true,
+        districtId: i % 2 === 0 ? 'desert_southwest' : 'southeast_piedmont',
+        season: 'summer'
+      });
+      expect(validateGeneratedLot(lot)).toEqual([]);
+    }
   });
 });

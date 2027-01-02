@@ -1415,6 +1415,7 @@ export type SimCommand =
   | { type: 'RESET_WALKIN_HPC' }
   | { type: 'DEICE_EVAP_COIL' }
   | { type: 'CLEAN_WALKIN_CONDENSER' }
+  | { type: 'REPLACE_WALKIN_DRIER' }
   | { type: 'REPLACE_WALKIN_PART'; part: WalkinSwapPartKey }
   | { type: 'GRAB_EXTENSION_LADDER' }
   | { type: 'PLACE_EXTENSION_LADDER' }

@@ -240,6 +240,7 @@ export class SceneManager {
   private lastAimKey = '';
   private callbacks: SceneCallbacks;
   private resizeObserver: ResizeObserver | null = null;
+  private resizeRafId: number | null = null;
   private toolDeploy = {
     meter: false,
     manifold: false,
@@ -514,6 +515,24 @@ export class SceneManager {
     );
   }
 
+  private syncWalkinActorMountPoses(): void {
+    const active = this.getActiveAdapter();
+    if (!active || active.kind !== 'walkin_cooler') return;
+    const meterPose = active.getMeterMountPose();
+    if (this.meterActor) {
+      this.meterActor.root.position.set(
+        meterPose.position[0],
+        meterPose.position[1],
+        meterPose.position[2]
+      );
+      this.meterActor.root.rotation.y = meterPose.rotationY;
+    }
+    if (this.manifoldActor && this.walkinRig) {
+      const co = this.walkinRig.getCondenserWorldOrigin();
+      this.manifoldActor.root.position.set(co.x + 0.05, co.y, co.z + 0.05);
+    }
+  }
+
   private setActiveApplianceKind(kind: ApplianceKind): void {
     if (kind === this.activeApplianceKind) return;
     this.clearHoverState();
@@ -526,6 +545,7 @@ export class SceneManager {
     } else if (kind === 'walkin_cooler') {
       this.ensureWalkInReady();
       this.proceduralLot?.deactivate();
+      this.lastSpawnedLotKey = '';
     }
     for (const [adapterKind, adapter] of this.applianceAdapters.entries()) {
       adapter.setVisible(adapterKind === kind);
@@ -547,7 +567,7 @@ export class SceneManager {
       if (this.manifoldActor) {
         this.manifoldActor.root.visible = active.supportsManifold && this.toolDeploy.manifold;
         if (kind === 'walkin_cooler') {
-          this.manifoldActor.root.position.set(0.05, 2.5, -0.2);
+          this.syncWalkinActorMountPoses();
         } else {
           this.manifoldActor.root.position.set(0, 0, 0);
         }
@@ -622,6 +642,7 @@ export class SceneManager {
             wl.condenserPlacement,
             wl.condenserPlacement === 'rooftop' && target ? [target.x, target.y, target.z] : undefined
           );
+          this.syncWalkinActorMountPoses();
           this.walkinRig.applyBrandBadge(wl.targetBrandName, wl.targetUnitIdTag, wl.tagWeathered);
           this.weatherParticles?.setIndoorExclusionBox({
             minX: wl.buildingInteriorRect.minX,
@@ -686,6 +707,7 @@ export class SceneManager {
       this.proceduralLot.deactivate();
       this.weatherParticles?.setIndoorExclusionBox(null);
       this.walkinRig?.setCondenserPlacement('top_mount');
+      this.syncWalkinActorMountPoses();
       this.lastSpawnedLotKey = '';
       this.arrivalReached = true;
       this.callbacks.onLotChanged?.(null);
@@ -775,6 +797,10 @@ export class SceneManager {
 
     const occluders: THREE.Object3D[] = active ? active.getOccluderMeshes() : [];
     if (this.bagActor) occluders.push(...this.bagActor.occluderMeshes);
+    if (this.meterActor) occluders.push(...this.meterActor.interactiveMeshes);
+    if ((active?.supportsManifold ?? true) && this.manifoldActor) {
+      occluders.push(...this.manifoldActor.interactiveMeshes);
+    }
     if (this.proceduralLot?.isActive()) occluders.push(...this.proceduralLot.occluderMeshes);
     this.occluderMeshes = occluders;
 
@@ -1338,6 +1364,28 @@ export class SceneManager {
       return this.activeApplianceKind === 'pitco_sg14'
         ? Boolean(snap.fryer?.doorOpen)
         : ws.elecPanelRemoved;
+    }
+
+    if (this.activeApplianceKind === 'walkin_cooler') {
+      if (
+        kind === 'walkin_door' ||
+        kind === 'walkin_panel' ||
+        kind === 'walkin_part' ||
+        kind === 'walkin_staged_part' ||
+        kind === 'service_port' ||
+        kind === 'manifold_body' ||
+        kind === 'manifold_wheel' ||
+        kind === 'meter_body' ||
+        kind === 'meter_dial' ||
+        kind === 'meter_btn' ||
+        kind === 'terminal' ||
+        kind === 'rooftop_decoy' ||
+        kind === 'roof_ladder' ||
+        kind === 'van_ladder_stowed' ||
+        kind === 'ladder_drop_zone'
+      ) {
+        return true;
+      }
     }
 
     if (this.activeApplianceKind === 'pitco_sg14' && snap.fryer) {
@@ -2041,22 +2089,22 @@ export class SceneManager {
       }
       this.pointer.set(0, 0);
       const hit = this.getHit();
-      if (hit) {
+      if (hit?.data) {
         if (hit.data.kind === 'yard_gate' && this.proceduralLot) {
-        const open = this.proceduralLot.toggleGate();
-        this.callbacks.onGateToggle?.(open);
-        this.callbacks.onHoverObject(null);
-        return;
-      }
-      if ((hit.data.kind === 'keypad_box' || hit.data.kind === 'commercial_door') && this.proceduralLot) {
-        if (!this.proceduralLot.isDoorUnlocked()) {
-          const code = this.proceduralLot.getLot()?.entryObstacle.accessCode ?? '0000';
-          this.callbacks.onOpenKeypad?.(code);
+          const open = this.proceduralLot.toggleGate();
+          this.callbacks.onGateToggle?.(open);
+          this.callbacks.onHoverObject(null);
+          return;
         }
-        this.callbacks.onHoverObject(null);
-        return;
-      }
-      this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
+        if ((hit.data.kind === 'keypad_box' || hit.data.kind === 'commercial_door') && this.proceduralLot) {
+          if (!this.proceduralLot.isDoorUnlocked()) {
+            const code = this.proceduralLot.getLot()?.entryObstacle.accessCode ?? '0000';
+            this.callbacks.onOpenKeypad?.(code);
+          }
+          this.callbacks.onHoverObject(null);
+          return;
+        }
+        this.callbacks.onClickObject(hit.data, ev.shiftKey, ev.button);
       }
       return;
     }
@@ -2074,7 +2122,7 @@ export class SceneManager {
 
     this.updatePointer(ev);
     const hit = this.getHit();
-    if (hit) {
+    if (hit?.data) {
       if (shouldRestorePreClick && savedValid) {
         this.camera.position.copy(this.preClickCamPos);
         this.controls.target.copy(this.preClickTarget);
@@ -2191,7 +2239,13 @@ export class SceneManager {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.resizeRafId !== null) return;
+        this.resizeRafId = window.requestAnimationFrame(() => {
+          this.resizeRafId = null;
+          this.handleResize();
+        });
+      });
       this.resizeObserver.observe(this.container);
     }
     this.attachCanvasListeners(this.renderer.domElement);
@@ -2205,7 +2259,7 @@ export class SceneManager {
     }
     if (snap.environment && this.rig) {
       const env = snap.environment;
-      const key = `${nextKind}|${env.seed}|${env.propertySeed ?? ''}|${env.lotKind ?? ''}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}|${env.cityId ?? ''}|${env.districtId ?? ''}`;
+      const key = `${nextKind}|${env.seed}|${env.propertySeed ?? ''}|${env.lotKind ?? ''}|${env.layoutPreset}|${env.season}|${env.timeOfDay}|${env.weather}|${env.cityId ?? ''}|${env.districtId ?? ''}|${env.condenserPlacement ?? ''}|${env.ladderType ?? ''}`;
       if (key !== this.lastEnvKey) {
         this.lastEnvKey = key;
         this.applyScenarioEnvironment(env);
@@ -2569,23 +2623,35 @@ export class SceneManager {
   public climbToRoof(onRoof = true): boolean {
     const wl = this.proceduralLot?.getLot()?.walkinLayout;
     if (!wl) {
-      this.setCameraPreset(onRoof ? 'gauges' : 'exterior');
+      this.setCameraPreset(onRoof ? 'compressor' : 'exterior');
       return true;
     }
     const tgt = wl.roofUnits.find((u) => u.isTarget);
+    this.exitPointerLockSafe();
+    this.pointerLocked = false;
+    this.transitioningCam = false;
+    this.proceduralLot?.setInteriorWorkModeCulled(false);
     this.controlMode = 'work';
     this.controls.enabled = true;
+    this.renderer.domElement.style.cursor = 'grab';
     if (onRoof && tgt) {
-      this.camera.position.set(tgt.x + 1.85, tgt.y + 1.65, tgt.z + 2.35);
+      if (!this.arrivalReached) {
+        this.arrivalReached = true;
+        this.callbacks.onArrivalReached?.();
+      }
+      this.activeWorkZone = 'compressor';
+      this.camera.position.set(tgt.x + 1.55, tgt.y + 1.25, tgt.z + 1.85);
       this.controls.target.set(tgt.x, tgt.y + 0.35, tgt.z);
       this.controls.update();
+      this.emitControlState();
     } else {
       this.setCameraPreset('exterior');
+      this.emitControlState();
     }
     return true;
   }
 
-  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | 'blocked_entry' | 'van_ladder_stowed' | 'ladder_drop_zone' | 'roof_ladder' | 'rooftop_decoy' | null {
+  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | 'blocked_entry' | 'van_ladder_stowed' | 'ladder_drop_zone' | 'roof_ladder' | 'rooftop_decoy' | 'walkin_door' | 'walkin_panel' | 'fryer_door' | null {
     if (this.controlMode !== 'walk') return null;
     this.updateCenterAim();
     if (this.currentAim?.kind === 'yard_gate' && this.proceduralLot) {
@@ -2594,22 +2660,39 @@ export class SceneManager {
       return 'yard_gate';
     }
     if (
+      (this.currentAim?.kind === 'walkin_door' ||
+        this.currentAim?.kind === 'walkin_panel' ||
+        this.currentAim?.kind === 'fryer_door') &&
+      this.currentAim
+    ) {
+      const aimKind = this.currentAim.kind;
+      this.pointer.set(0, 0);
+      const aimHit = this.getHit();
+      if (aimHit?.data) {
+        this.callbacks.onClickObject(aimHit.data, false, 0);
+        return aimKind;
+      }
+    }
+    if (
       (this.currentAim?.kind === 'van_ladder_stowed' ||
         this.currentAim?.kind === 'ladder_drop_zone' ||
         this.currentAim?.kind === 'roof_ladder' ||
         this.currentAim?.kind === 'rooftop_decoy') &&
       this.currentAim
     ) {
+      const aimKind = this.currentAim.kind;
+      const aimLabel = this.currentAim.label;
+      const aimUnitId = (this.currentAim as { unitId?: string }).unitId;
       this.callbacks.onClickObject(
         {
-          kind: this.currentAim.kind,
-          label: this.currentAim.label,
-          unitId: (this.currentAim as { unitId?: string }).unitId
+          kind: aimKind,
+          label: aimLabel,
+          unitId: aimUnitId
         },
         false,
         0
       );
-      return this.currentAim.kind;
+      return aimKind;
     }
     if ((this.currentAim?.kind === 'keypad_box' || this.currentAim?.kind === 'commercial_door') && this.proceduralLot) {
       if (!this.proceduralLot.isDoorUnlocked()) {
@@ -3447,6 +3530,10 @@ export class SceneManager {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     this.detachCanvasListeners(this.renderer.domElement);
+    if (this.resizeRafId !== null) {
+      window.cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = null;
+    }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.controls.dispose();

@@ -2506,7 +2506,11 @@ button.danger {
   .modal-backdrop.tablet-backdrop,
   .modal-backdrop.tablet-backdrop.with-coach {
     justify-content: center;
-    padding: 10px;
+    padding: 10px 10px 92px;
+  }
+
+  .modal-backdrop.tablet-backdrop .tablet-shell {
+    max-height: calc(100dvh - 106px);
   }
 }
 

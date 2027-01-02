@@ -6122,6 +6122,20 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
     await page.keyboard.press('Escape');
 
+    // Regression: [L] opens Walk-In 2-zone schematic cleanly without Carrier electrical-cover error
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('l');
+    await expect(page.locator('text=ZONE 1 — ROOFTOP / TOP-MOUNT CONDENSING UNIT')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Regression: verify Walk-In Van Parts exposes Filter-Drier swap & Hose Hookups
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Van Parts' }).click();
+    await expect(page.getByTestId('replace-walkin-drier-btn')).toBeVisible();
+    await expect(page.getByTestId('hook-suction-hose-btn')).toBeVisible();
+    await expect(page.getByTestId('hook-liquid-hose-btn')).toBeVisible();
+    await page.keyboard.press('Escape');
+
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });

@@ -53,7 +53,18 @@ export function CoolerPocketCardContent({
           <div style={{ fontWeight: 700, color: '#4ade80' }}>
             {t.evapTdTargetF}°F TD (~25–28°F)
           </div>
-          {walkin && <div style={{ fontSize: '11px', color: '#cbd5e1' }}>Live: {walkin.evapTdF}°F TD</div>}
+          {walkin && (
+            <div style={{ fontSize: '11px', color: '#cbd5e1' }}>
+              Live:{' '}
+              {walkin.pumpDownState === 'pumped_down'
+                ? 'Pumped Down'
+                : walkin.pumpDownState === 'off'
+                  ? 'Off'
+                  : walkin.pumpDownState === 'defrost'
+                    ? 'Defrost'
+                    : `${walkin.evapTdF}°F TD`}
+            </div>
+          )}
         </div>
         <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: '8px', padding: '8px' }}>
           <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase' }}>TXV Superheat (Dew)</div>

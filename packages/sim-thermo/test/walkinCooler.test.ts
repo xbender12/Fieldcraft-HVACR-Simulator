@@ -120,5 +120,14 @@ describe('Walk-In Cooler Medium-Temp Thermo Kernel', () => {
     runSteps(hpc, fHpc, 5);
     expect(hpc.hpcClosed).toBe(false);
     expect(hpc.pumpDownState).toBe('hpc_lockout');
+
+    // Regression: pumped-down / idle coil warms toward boxTempF instead of bogus > 30°F TD
+    const pd = createInitialWalkinCoolerState('R-404A', 85, 0);
+    pd.boxTempF = 36.5;
+    pd.roomStatSetpointF = 38;
+    const fPd = createDefaultWalkinFaults();
+    runSteps(pd, fPd, 35);
+    expect(pd.pumpDownState).toBe('pumped_down');
+    expect(Math.abs(pd.boxTempF - pd.coilTempF)).toBeLessThan(10);
   });
 });

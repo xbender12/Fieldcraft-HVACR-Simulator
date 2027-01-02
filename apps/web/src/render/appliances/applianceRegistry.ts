@@ -188,26 +188,42 @@ export function createPitcoRenderAdapter(
   };
 }
 
-const WALKIN_RENDER_CAMERA_PRESETS: Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>> = {
-  ...getAppliancePlugin('walkin_cooler').cameraPresets,
-  exterior: [3.2, 2.5, 4.8, 0.0, 1.4, 0.0],
-  controls: [0.95, 1.72, 2.55, 0.65, 1.56, 1.15],
-  electrical: [1.15, 3.25, 1.55, 0.36, 2.95, 0.08],
-  gauges: [1.55, 2.95, 0.55, 0.52, 2.65, -0.15],
-  bag: [-0.85, 1.15, 2.95, -1.35, 0.25, 1.55],
-  meter: [0.95, 3.15, 1.15, 0.55, 2.92, 0.14]
-};
+const WALKIN_BASE_COND_ORIGIN = { x: 0.0, y: 2.5, z: -0.25 };
 
 export function createWalkInRenderAdapter(walkinRig: WalkInCoolerRig): RenderApplianceAdapter {
   const plugin = getAppliancePlugin('walkin_cooler');
+  const getCondOffset = () => {
+    const cur = walkinRig.getCondenserWorldOrigin();
+    return {
+      x: cur.x - WALKIN_BASE_COND_ORIGIN.x,
+      y: cur.y - WALKIN_BASE_COND_ORIGIN.y,
+      z: cur.z - WALKIN_BASE_COND_ORIGIN.z
+    };
+  };
   return {
     kind: 'walkin_cooler',
     supportsManifold: plugin.supportsManifold,
-    getCameraPresets: () => WALKIN_RENDER_CAMERA_PRESETS,
-    getMeterMountPose: () => ({
-      position: [0.58, 2.92, 0.18],
-      rotationY: 0.28
-    }),
+    getCameraPresets: () => {
+      const o = getCondOffset();
+      const c = walkinRig.getCondenserWorldOrigin();
+      return {
+        ...plugin.cameraPresets,
+        exterior: [1.6, 1.95, 3.6, -0.15, 1.35, 0.2],
+        controls: [1.15, 1.65, 2.55, 0.55, 1.56, 1.15],
+        compressor: [c.x + 1.55, c.y + 1.25, c.z + 1.85, c.x, c.y + 0.35, c.z],
+        electrical: [0.95 + o.x, 3.25 + o.y, 1.45 + o.z, 0.36 + o.x, 2.95 + o.y, 0.08 + o.z],
+        gauges: [1.65 + o.x, 3.05 + o.y, 0.72 + o.z, 0.45 + o.x, 2.68 + o.y, -0.05 + o.z],
+        bag: [-0.85, 1.15, 2.95, -1.35, 0.25, 1.55],
+        meter: [0.95 + o.x, 3.15 + o.y, 1.15 + o.z, 0.55 + o.x, 2.92 + o.y, 0.14 + o.z]
+      };
+    },
+    getMeterMountPose: () => {
+      const o = getCondOffset();
+      return {
+        position: [0.58 + o.x, 2.92 + o.y, 0.18 + o.z],
+        rotationY: 0.28
+      };
+    },
     getWalkSpawnPose: () => ({
       position: [2.8, 1.62, 4.2],
       yaw: 0.58,

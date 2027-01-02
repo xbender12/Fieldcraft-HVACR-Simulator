@@ -287,14 +287,20 @@ export class FpsController {
       const startX = this.position.x;
       const startZ = this.position.z;
 
-      // Smooth sliding collision independently on X then Z
-      const nextX = startX + dx;
-      if (this.resolveAxis(nextX, startZ, manifoldDeployed, bounds, isOutdoor, extraColliders, skipLegacyVanBox)) {
-        this.position.x = nextX;
-      }
-      const nextZ = startZ + dz;
-      if (this.resolveAxis(this.position.x, nextZ, manifoldDeployed, bounds, isOutdoor, extraColliders, skipLegacyVanBox)) {
-        this.position.z = nextZ;
+      // Substep horizontal movement so sprinting never tunnels through thin walls or closed doors
+      const totalDist = Math.hypot(dx, dz);
+      const steps = Math.max(1, Math.ceil(totalDist / 0.10));
+      const stepX = dx / steps;
+      const stepZ = dz / steps;
+      for (let i = 0; i < steps; i++) {
+        const nextX = this.position.x + stepX;
+        if (this.resolveAxis(nextX, this.position.z, manifoldDeployed, bounds, isOutdoor, extraColliders, skipLegacyVanBox)) {
+          this.position.x = nextX;
+        }
+        const nextZ = this.position.z + stepZ;
+        if (this.resolveAxis(this.position.x, nextZ, manifoldDeployed, bounds, isOutdoor, extraColliders, skipLegacyVanBox)) {
+          this.position.z = nextZ;
+        }
       }
 
       const movedX = this.position.x - startX;

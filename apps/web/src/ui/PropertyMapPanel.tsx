@@ -397,7 +397,7 @@ export function PropertyMapPanel({
               />
               <text
                 x={wl.ladderSpot.x}
-                y={wl.ladderSpot.z + 0.72}
+                y={wl.ladderSpot.z - 0.36}
                 fill="#fde68a"
                 font-size="0.28"
                 text-anchor="middle"

@@ -4914,6 +4914,20 @@ function createSimEngineImpl(
       }
       break;
 
+    case 'REPLACE_WALKIN_DRIER':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        w.state.drierDeltaTF = 0.35;
+        if (state.activeFaultIds.has('wic_drier_restricted')) {
+          state.activeFaultIds.delete('wic_drier_restricted');
+          applyWalkinFaultMutations(state, w);
+          pushMsg(state, 'Brazed in new Sporlan liquid-line filter-drier — ΔT < 1°F, flashing sight glass cleared!');
+        } else {
+          pushMsg(state, 'Liquid-line filter-drier replaced (existing drier was clear).');
+        }
+      }
+      break;
+
     case 'REPLACE_WALKIN_PART':
       if (isWalkinState(state) && isWalkinSwapPartKey(cmd.part)) {
         stageSwappablePart(state, cmd.part);

@@ -399,7 +399,10 @@ export function stepWalkinCooler(state: WalkinCoolerState, input: WalkinStepInpu
   const satDewF = satTempFFromPsig(ref, state.suctionPsig, 'dew', alt);
   const satBubF = satTempFFromPsig(ref, state.liquidPsig, 'bubble', alt);
 
-  state.coilTempF = satDewF;
+  const targetCoilF = compRunning && solOpen ? satDewF : Math.max(satDewF, state.boxTempF - 1.5);
+  state.coilTempF = input.immediate
+    ? targetCoilF
+    : state.coilTempF + (targetCoilF - state.coilTempF) * Math.min(1, dt / 1.5);
   state.suctionLineTempF = satDewF + targetShF;
   state.liquidLineTempF = satBubF - targetScF;
   state.superheatF = calculateSuperheatF(ref, state.suctionPsig, state.suctionLineTempF, alt);

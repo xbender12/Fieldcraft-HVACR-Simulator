@@ -314,6 +314,18 @@ export class ProceduralLotRenderer {
       this.lotGroup.visible = !culled;
       return;
     }
+    if (this.lot?.isWalkinCommercial) {
+      // Never hide staticSlabMesh on Walk-In commercial lots (it owns building walls & roof deck!)
+      if (this.staticSlabMesh) this.staticSlabMesh.visible = true;
+      for (const grp of this.instancedGroups) {
+        grp.mesh.visible = !culled;
+      }
+      if (this.foliagePropsMesh) this.foliagePropsMesh.visible = !culled;
+      if (this.vanMesh) this.vanMesh.visible = !culled;
+      if (this.binInstA) this.binInstA.visible = !culled;
+      if (this.binInstB) this.binInstB.visible = !culled;
+      return;
+    }
     for (const grp of this.instancedGroups) {
       grp.mesh.visible = !culled;
     }
@@ -403,6 +415,9 @@ export class ProceduralLotRenderer {
     this.doorUnlocked = false;
     this.gateAngle = 0;
     this.doorAngle = 0;
+    this.culledForInterior = false;
+    this.activeLadderState =
+      lot.walkinLayout?.ladderType === 'fixed_roof_ladder' ? 'fixed' : 'on_van';
     this.root.visible = true;
     this.lotGroup.visible = true;
 
@@ -618,6 +633,14 @@ export class ProceduralLotRenderer {
       };
       this.lotGroup.add(fixedMesh);
       this.interactiveMeshes.push(fixedMesh);
+      // Full-frame zero-DC invisible raycast hitbox parented to ladder so visibility stays synced
+      const hitMat = new THREE.MeshBasicMaterial();
+      hitMat.visible = false;
+      const hitBox = new THREE.Mesh(new THREE.BoxGeometry(0.66, 4.25, 0.36), hitMat);
+      hitBox.position.set(0, 2.1, 0.06);
+      hitBox.userData = { ...fixedMesh.userData };
+      fixedMesh.add(hitBox);
+      this.interactiveMeshes.push(hitBox);
       this.fixedLadderMesh = fixedMesh;
     } else {
       // Stowed extension ladder on Service Van roof rack
@@ -690,6 +713,15 @@ export class ProceduralLotRenderer {
       };
       this.lotGroup.add(depMesh);
       this.interactiveMeshes.push(depMesh);
+      // Full-frame zero-DC invisible hitbox parented to deployed ladder so visibility stays synced
+      const hitMat = new THREE.MeshBasicMaterial();
+      hitMat.visible = false;
+      const hitBox = new THREE.Mesh(new THREE.BoxGeometry(0.66, 4.25, 0.36), hitMat);
+      hitBox.position.set(0, 2.1, -0.12);
+      hitBox.rotation.x = -0.24;
+      hitBox.userData = { ...depMesh.userData };
+      depMesh.add(hitBox);
+      this.interactiveMeshes.push(hitBox);
       this.extLadderDeployedMesh = depMesh;
     }
 
@@ -845,6 +877,12 @@ export class ProceduralLotRenderer {
     // Street strip
     const st = lot.streetRect;
     addBox(st.maxX - st.minX, 0.04, st.maxZ - st.minZ, (st.minX + st.maxX) * 0.5, -0.022, (st.minZ + st.maxZ) * 0.5, '#3b424c');
+    // Surrounding commercial lot apron so blue skybox never shows around planters/door/walls (+0 DC merged)
+    if (lot.lotKind === 'commercial') {
+      addBox(24, 0.05, 22, 0, -0.028, 3.8, '#4a525d');
+      // Dark steel threshold bar flush under commercial service door
+      addBox(lot.entryObstacle.width + 0.14, 0.032, 0.24, lot.entryObstacle.openingCenterX, 0.016, lot.entryObstacle.z, '#1f2937');
+    }
     // Driveway / Loading alley pad
     const dr = lot.drivewayRect;
     addBox(dr.maxX - dr.minX, 0.036, dr.maxZ - dr.minZ, (dr.minX + dr.maxX) * 0.5, -0.015, (dr.minZ + dr.maxZ) * 0.5, lot.lotKind === 'commercial' ? '#5e656f' : '#959ea8');
@@ -994,7 +1032,7 @@ export class ProceduralLotRenderer {
           doorMesh.geometry.computeBoundingBox();
           if (doorMesh.geometry.boundingBox) {
             doorMesh.position.x = -doorMesh.geometry.boundingBox.min.x;
-            doorMesh.position.y = -doorMesh.geometry.boundingBox.min.y;
+            doorMesh.position.y = -doorMesh.geometry.boundingBox.min.y - 0.015;
           }
           doorMesh.userData = {
             kind: 'commercial_door',

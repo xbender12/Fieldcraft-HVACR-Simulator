@@ -87,6 +87,40 @@ function createTerminalWorldPositions(): Record<string, [number, number, number]
   };
 }
 
+const OUTDOOR_PART_KEYS = new Set<WalkinSwapPartKey>([
+  'walkin_compressor',
+  'condenser_fan_motor',
+  'walkin_contactor',
+  'walkin_start_kit',
+  'dual_pressure_control'
+]);
+
+const OUTDOOR_TERMINAL_IDS = [
+  'DISC_L1', 'DISC_L2', 'CON_L1', 'CON_L2', 'CON_T1', 'CON_T2',
+  'CON_COIL_A', 'CON_COIL_B', 'HPC_IN', 'HPC_OUT', 'LPC_IN', 'LPC_OUT',
+  'COMP_C', 'COMP_R', 'COMP_S', 'START_CAP_1', 'START_CAP_2',
+  'CFAN_1', 'CFAN_2', 'GND'
+] as const;
+
+const BASE_TERM_COORDS = createTerminalWorldPositions();
+
+function ironbowColor(tempF: number, minF: number, maxF: number, out: THREE.Color): void {
+  const t = Math.max(0, Math.min(1, (tempF - minF) / Math.max(1, maxF - minF)));
+  if (t < 0.25) {
+    const u = t / 0.25;
+    out.setRGB(0.06 + u * 0.24, 0.04 + u * 0.05, 0.25 + u * 0.45);
+  } else if (t < 0.5) {
+    const u = (t - 0.25) / 0.25;
+    out.setRGB(0.30 + u * 0.55, 0.09 + u * 0.14, 0.70 - u * 0.35);
+  } else if (t < 0.78) {
+    const u = (t - 0.5) / 0.28;
+    out.setRGB(0.85 + u * 0.15, 0.23 + u * 0.55, 0.35 - u * 0.30);
+  } else {
+    const u = (t - 0.78) / 0.22;
+    out.setRGB(1.0, 0.78 + u * 0.20, 0.05 + u * 0.75);
+  }
+}
+
 export class WalkInCoolerRig {
   public readonly root = new THREE.Group();
   public readonly interactiveMeshes: THREE.Object3D[] = [];
@@ -118,6 +152,8 @@ export class WalkInCoolerRig {
   private readonly partGroups = new Map<WalkinSwapPartKey, THREE.Group>();
   private readonly ghostSockets = new Map<WalkinSwapPartKey, THREE.Mesh>();
   private readonly stagedBoxes = new Map<WalkinSwapPartKey, THREE.Mesh>();
+  private readonly flirMats: Array<{ mat: THREE.MeshStandardMaterial; baseColor: THREE.Color; zone: 'evap' | 'frost' | 'cond' | 'comp' | 'contactor' | 'solenoid' }> = [];
+  private wasFlirActive = false;
   private readonly ghostMat: THREE.MeshStandardMaterial;
   private readonly stagedMat: THREE.MeshStandardMaterial;
   private readonly padMat: THREE.MeshStandardMaterial;
@@ -211,6 +247,18 @@ export class WalkInCoolerRig {
     });
   }
 
+  private getPartWorldPos(partKey: WalkinSwapPartKey): THREE.Vector3 {
+    const base = PART_WORLD_POS[partKey];
+    if (OUTDOOR_PART_KEYS.has(partKey)) {
+      return new THREE.Vector3(
+        base.x + (this.activeCondOrigin.x - COND_ORIGIN.x),
+        base.y + (this.activeCondOrigin.y - COND_ORIGIN.y),
+        base.z + (this.activeCondOrigin.z - COND_ORIGIN.z)
+      );
+    }
+    return base.clone();
+  }
+
   public setCondenserPlacement(
     placement: 'top_mount' | 'rooftop',
     rooftopWorldPos?: [number, number, number]
@@ -220,34 +268,22 @@ export class WalkInCoolerRig {
       placement === 'rooftop' && rooftopWorldPos
         ? new THREE.Vector3(rooftopWorldPos[0], rooftopWorldPos[1], rooftopWorldPos[2])
         : COND_ORIGIN.clone();
-    const dx = next.x - this.activeCondOrigin.x;
-    const dy = next.y - this.activeCondOrigin.y;
-    const dz = next.z - this.activeCondOrigin.z;
-    if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4 && Math.abs(dz) < 1e-4) return;
     this.activeCondOrigin.copy(next);
+    const ox = this.activeCondOrigin.x - COND_ORIGIN.x;
+    const oy = this.activeCondOrigin.y - COND_ORIGIN.y;
+    const oz = this.activeCondOrigin.z - COND_ORIGIN.z;
     if (this.condRootObj) this.condRootObj.position.copy(next);
-    const outdoorParts: WalkinSwapPartKey[] = [
-      'walkin_compressor',
-      'condenser_fan_motor',
-      'walkin_contactor',
-      'walkin_start_kit',
-      'dual_pressure_control'
-    ];
-    for (const key of outdoorParts) {
+    for (const key of OUTDOOR_PART_KEYS) {
+      const targetPos = this.getPartWorldPos(key);
       const grp = this.partGroups.get(key);
-      if (grp) grp.position.set(grp.position.x + dx, grp.position.y + dy, grp.position.z + dz);
+      if (grp) grp.position.copy(targetPos);
       const ghost = this.ghostSockets.get(key);
-      if (ghost) ghost.position.set(ghost.position.x + dx, ghost.position.y + dy, ghost.position.z + dz);
+      if (ghost) ghost.position.copy(targetPos);
     }
-    const outdoorTerminals = [
-      'DISC_L1', 'DISC_L2', 'CON_L1', 'CON_L2', 'CON_T1', 'CON_T2',
-      'CON_COIL_A', 'CON_COIL_B', 'HPC_IN', 'HPC_OUT', 'LPC_IN', 'LPC_OUT',
-      'COMP_C', 'COMP_R', 'COMP_S', 'START_CAP_1', 'START_CAP_2',
-      'CFAN_1', 'CFAN_2', 'GND'
-    ];
-    for (const tid of outdoorTerminals) {
+    for (const tid of OUTDOOR_TERMINAL_IDS) {
       const a = this.terminalAnchors.get(tid);
-      if (a) a.position.set(a.position.x + dx, a.position.y + dy, a.position.z + dz);
+      const base = BASE_TERM_COORDS[tid];
+      if (a && base) a.position.set(base[0] + ox, base[1] + oy, base[2] + oz);
     }
   }
 
@@ -360,6 +396,9 @@ export class WalkInCoolerRig {
         if (frost instanceof THREE.Mesh) {
           this.frostMesh = frost;
           frost.visible = false;
+          if (frost.material instanceof THREE.MeshStandardMaterial) {
+            this.flirMats.push({ mat: frost.material, baseColor: frost.material.color.clone(), zone: 'frost' });
+          }
         }
         const badge = scene.getObjectByName('EVAP_BRAND_BADGE');
         if (badge instanceof THREE.Mesh && badge.material instanceof THREE.MeshStandardMaterial) {
@@ -378,7 +417,12 @@ export class WalkInCoolerRig {
           m.castShadow = false;
           m.receiveShadow = true;
           this.ownedGeos.push(m.geometry);
-          if (!Array.isArray(m.material)) this.ownedMats.push(m.material);
+          if (!Array.isArray(m.material)) {
+            this.ownedMats.push(m.material);
+            if (m.material instanceof THREE.MeshStandardMaterial) {
+              this.flirMats.push({ mat: m.material, baseColor: m.material.color.clone(), zone: 'evap' });
+            }
+          }
           scene.add(m);
         }
         this.tagPanelObject(this.evapGuardObj, 'evap_guard', 'Evap Fan Guard (Click to toggle)');
@@ -422,7 +466,34 @@ export class WalkInCoolerRig {
           this.ownedGeos.push(m.geometry);
           if (!Array.isArray(m.material)) this.ownedMats.push(m.material);
           scene.add(m);
+          this.occluderMeshes.push(m);
         }
+        // Add generous zero-DC invisible hitboxes for suction & liquid service valves
+        // Parented directly to condRootObj so they travel automatically between top-mount & rooftop!
+        const portGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+        const portMat = new THREE.MeshBasicMaterial();
+        portMat.visible = false;
+        this.ownedGeos.push(portGeo);
+        this.ownedMats.push(portMat);
+        const sucPort = new THREE.Mesh(portGeo, portMat);
+        sucPort.name = 'WIC_PORT_SUCTION';
+        sucPort.position.set(0.545, 0.16, 0.18);
+        sucPort.userData = {
+          kind: 'service_port',
+          side: 'suction',
+          label: 'Suction Service Valve (Click w/ [3] Gauges)'
+        };
+        const liqPort = new THREE.Mesh(portGeo, portMat);
+        liqPort.name = 'WIC_PORT_LIQUID';
+        liqPort.position.set(0.545, 0.16, 0.04);
+        liqPort.userData = {
+          kind: 'service_port',
+          side: 'liquid',
+          label: 'Liquid Service Valve (Click w/ [3] Gauges)'
+        };
+        scene.add(sucPort, liqPort);
+        this.interactiveMeshes.push(sucPort, liqPort);
+
         this.tagPanelObject(this.condHoodObj, 'cond_hood', 'Condenser Weather Hood (Click to toggle)');
         this.tagPanelObject(this.condElecObj, 'cond_elec', 'Condenser Elec Cover (Click to toggle)');
         this.root.add(scene);
@@ -431,7 +502,7 @@ export class WalkInCoolerRig {
         const partKey = id as WalkinSwapPartKey;
         const grp = new THREE.Group();
         grp.name = `PART_${partKey}`;
-        grp.position.copy(PART_WORLD_POS[partKey]);
+        grp.position.copy(this.getPartWorldPos(partKey));
         let animChild: THREE.Object3D | null = null;
         if (partKey === 'evap_fan_motor') {
           this.evapFanBlade = asset.scene.getObjectByName('FAN_BLADE') ?? null;
@@ -461,7 +532,18 @@ export class WalkInCoolerRig {
             label: `${PART_LABELS[partKey]} (Click to remove / inspect)`
           };
           this.ownedGeos.push(m.geometry);
-          if (!Array.isArray(m.material)) this.ownedMats.push(m.material);
+          if (!Array.isArray(m.material)) {
+            this.ownedMats.push(m.material);
+            if (m.material instanceof THREE.MeshStandardMaterial) {
+              if (partKey === 'walkin_compressor') {
+                this.flirMats.push({ mat: m.material, baseColor: m.material.color.clone(), zone: 'comp' });
+              } else if (partKey === 'walkin_contactor') {
+                this.flirMats.push({ mat: m.material, baseColor: m.material.color.clone(), zone: 'contactor' });
+              } else if (partKey === 'solenoid_valve') {
+                this.flirMats.push({ mat: m.material, baseColor: m.material.color.clone(), zone: 'solenoid' });
+              }
+            }
+          }
           asset.scene.add(m);
           this.interactiveMeshes.push(m);
         }
@@ -543,14 +625,47 @@ export class WalkInCoolerRig {
     // Condenser coil dirtiness or FLIR heat tint
     if (this.condCoilMat) {
       if (visualOptions.flir) {
-        const heat = Math.max(0, Math.min(1, (w.surfaceTemps.condCoilF - 70) / 80));
-        this.tmpColor.setRGB(0.2 + heat * 0.8, 0.15 + (1 - Math.abs(heat - 0.5) * 2) * 0.6, 0.8 - heat * 0.7);
+        ironbowColor(w.surfaceTemps.condCoilF, 50, 145, this.tmpColor);
         this.condCoilMat.color.copy(this.tmpColor);
+        this.condCoilMat.emissive.copy(this.tmpColor);
+        this.condCoilMat.emissiveIntensity = 0.28;
       } else {
         const dirt = Math.max(0, Math.min(1, w.condCoilDirtyPct / 100));
         this.tmpColor.setRGB(0.75 - dirt * 0.36, 0.78 - dirt * 0.42, 0.80 - dirt * 0.48);
         this.condCoilMat.color.copy(this.tmpColor);
+        this.condCoilMat.emissive.setHex(0x000000);
+        this.condCoilMat.emissiveIntensity = 0;
       }
+    }
+
+    // Ironbow FLIR false-color tinting across indoor/outdoor Walk-In assemblies
+    if (visualOptions.flir) {
+      for (const entry of this.flirMats) {
+        const tempF =
+          entry.zone === 'frost'
+            ? Math.min(w.surfaceTemps.evapCoilF, 22)
+            : entry.zone === 'evap'
+              ? w.surfaceTemps.evapCoilF
+              : entry.zone === 'comp'
+                ? w.surfaceTemps.compShellF
+                : entry.zone === 'contactor'
+                  ? w.surfaceTemps.contactorF
+                  : entry.zone === 'solenoid'
+                    ? w.surfaceTemps.solenoidCoilF
+                    : w.surfaceTemps.condCoilF;
+        ironbowColor(tempF, 15, 175, this.tmpColor);
+        entry.mat.color.copy(this.tmpColor);
+        entry.mat.emissive.copy(this.tmpColor);
+        entry.mat.emissiveIntensity = 0.24;
+      }
+      this.wasFlirActive = true;
+    } else if (this.wasFlirActive) {
+      for (const entry of this.flirMats) {
+        entry.mat.color.copy(entry.baseColor);
+        entry.mat.emissive.setHex(0x000000);
+        entry.mat.emissiveIntensity = 0;
+      }
+      this.wasFlirActive = false;
     }
 
     // Sight glass bubble flashing pulse
@@ -623,22 +738,7 @@ export class WalkInCoolerRig {
       return true;
     }
     if (key in PART_WORLD_POS) {
-      const p = PART_WORLD_POS[key as WalkinSwapPartKey];
-      const isOutdoor =
-        key === 'walkin_compressor' ||
-        key === 'condenser_fan_motor' ||
-        key === 'walkin_contactor' ||
-        key === 'walkin_start_kit' ||
-        key === 'dual_pressure_control';
-      if (isOutdoor && this.activePlacement === 'rooftop') {
-        out.set(
-          p.x + (this.activeCondOrigin.x - COND_ORIGIN.x),
-          p.y + (this.activeCondOrigin.y - COND_ORIGIN.y),
-          p.z + (this.activeCondOrigin.z - COND_ORIGIN.z)
-        );
-      } else {
-        out.copy(p);
-      }
+      out.copy(this.getPartWorldPos(key as WalkinSwapPartKey));
       return true;
     }
     const anchor = this.terminalAnchors.get(key);

@@ -1494,7 +1494,9 @@ export function App() {
             send({ type: 'PLACE_EXTENSION_LADDER' });
           } else if (data.kind === 'roof_ladder') {
             send({ type: 'CLIMB_TO_ROOF', onRoof: true });
-            sceneRef.current?.setCameraPreset('gauges');
+            setArrivalUnlocked(true);
+            setActiveCamPreset('compressor');
+            sceneRef.current?.climbToRoof(true);
           } else if (data.kind === 'rooftop_decoy') {
             send({
               type: 'INSPECT_DECOY_UNIT',
@@ -1892,16 +1894,19 @@ export function App() {
       } else if (k === 'l') {
         ev.preventDefault();
         const cur = simRef.current?.getSnapshot();
+        const kindNow = cur ? getApplianceKind(cur.applianceId) : 'carrier_24sca536';
         const canOpenSch =
-          cur && getApplianceKind(cur.applianceId) === 'pitco_sg14'
-            ? Boolean(cur.fryer?.doorOpen)
-            : Boolean(cur?.workspace.elecPanelRemoved);
+          kindNow === 'walkin_cooler'
+            ? true
+            : kindNow === 'pitco_sg14'
+              ? Boolean(cur?.fryer?.doorOpen)
+              : Boolean(cur?.workspace.elecPanelRemoved);
         if (canOpenSch) {
           if (msNow.showSchematic) setShowSchematic(false);
           else openSchematicModal();
         } else {
           flashToast(
-            cur && getApplianceKind(cur.applianceId) === 'pitco_sg14'
+            kindNow === 'pitco_sg14'
               ? 'Open the fryer front control door to inspect its millivolt ladder.'
               : 'Remove the electrical cover (4× 5/16" bolts) to read its schematic.'
           );
@@ -2405,10 +2410,7 @@ export function App() {
                           data-testid="cam-btn-roof-cond"
                           disabled={!arrivalUnlocked || !snapshot?.walkin?.roofReached}
                           title={!snapshot?.walkin?.roofReached ? 'Climb ladder to unlock rooftop condenser quick-jumps' : 'Jump to Roof / Condenser'}
-                          onClick={() => {
-                            sceneRef.current?.climbToRoof?.(true);
-                            focusCam('gauges');
-                          }}
+                          onClick={() => focusCam('compressor')}
                         >
                           {snapshot?.walkin?.roofReached ? 'Roof / Cond' : '🔒 Roof / Cond'}
                         </button>

@@ -692,5 +692,14 @@ describe('Pitco SG14 Physical Swap Lifecycle, Safety Guards & NFPA 54 Sign-Off G
     const s134 = engine.dispatch({ type: 'SET_REFRIGERANT', refrigerant: 'R-134a' }).snapshot;
     expect(s134.refrigerant).toBe('R-134a');
     expect(s134.walkin?.lpcCutOutPsig).toBe(14);
+
+    // Regression: restricted filter-drier is repairable via REPLACE_WALKIN_DRIER
+    engine.dispatch({ type: 'TOGGLE_FAULT', faultId: 'wic_drier_restricted', enabled: true });
+    engine.dispatch({ type: 'STEP_SIM', dtMs: 4000 });
+    expect(engine.getSnapshot().activeFaultIds).toContain('wic_drier_restricted');
+    engine.dispatch({ type: 'REPLACE_WALKIN_DRIER' });
+    const afterDrier = engine.getSnapshot();
+    expect(afterDrier.activeFaultIds).not.toContain('wic_drier_restricted');
+    expect(afterDrier.thermo.drierDeltaTF ?? 99).toBeLessThan(1);
   });
 });

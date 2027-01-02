@@ -41,7 +41,7 @@ export const WALKIN_ONBOARDING_TICKETS: JobTicket[] = [
       {
         id: 'wic1_bag',
         instruction: 'Stage your Tool Bag beside the walk-in cooler.',
-        actionHint: 'Click the ground ring or press [B]',
+        actionHint: 'Press [B] (or click SET BAG [B]) to stage your Tool Bag',
         why: 'Keep tools clear of the walk-in door swing before tracing both indoor and condensing unit circuits.',
         checkKey: 'bag_placed'
       },
@@ -97,7 +97,7 @@ export const WALKIN_ONBOARDING_TICKETS: JobTicket[] = [
       {
         id: 'wic2_open',
         instruction: 'Open the walk-in door and inspect the iced ceiling evaporator coil & fan guard.',
-        actionHint: 'Click Walk-In Door (or "Box / Evap" camera button)',
+        actionHint: 'Click the Walk-In Door (or press [E] while aiming at the door) to swing it open',
         why: 'Visual airflow inspection immediately separates an iced coil / dead fan from a refrigerant leak.',
         checkKey: 'wic_door_opened'
       },
@@ -144,7 +144,9 @@ export const WALKIN_ONBOARDING_TICKETS: JobTicket[] = [
     environment: {
       ...makeWalkinEnv('WIC-03', 94),
       elevationFt: 5280,
-      cityName: 'Denver, CO'
+      cityId: 'denver_co',
+      cityName: 'Denver, CO',
+      districtId: 'high_altitude_rockies'
     },
     onboardingSteps: [
       {
