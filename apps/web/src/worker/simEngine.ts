@@ -26,6 +26,9 @@ import {
   WALKIN_DIAGNOSTIC_THRESHOLDS,
   WALKIN_SWAP_PART_KEYS,
   WALKIN_TERMINAL_IDS,
+  WalkinCondenserPlacement,
+  WalkinLadderState,
+  WalkinLadderType,
   WalkinSnapshot,
   WalkinSwapPartKey,
   WorkmanshipManifest,
@@ -46,6 +49,7 @@ import {
   createSeededRng,
   defaultDateLabelForSeason,
   deriveAccessCode,
+  generatePropertyLot,
   generateScenarioEnvironment,
   isDateLabelConsistentWithSeason,
   KITCHEN_LAYOUT_PRESETS,
@@ -199,7 +203,7 @@ const PITCO_ONLY_COMMANDS = new Set<SimCommand['type']>([
   'REPLACE_FRYER_PART'
 ]);
 
-const WALKIN_ONLY_COMMANDS = new Set<SimCommand['type']>([
+  const WALKIN_ONLY_COMMANDS = new Set<SimCommand['type']>([
   'TOGGLE_WALKIN_DOOR',
   'TOGGLE_WALKIN_PANEL',
   'SET_WALKIN_SETPOINT',
@@ -209,7 +213,11 @@ const WALKIN_ONLY_COMMANDS = new Set<SimCommand['type']>([
   'RESET_WALKIN_HPC',
   'DEICE_EVAP_COIL',
   'CLEAN_WALKIN_CONDENSER',
-  'REPLACE_WALKIN_PART'
+  'REPLACE_WALKIN_PART',
+  'GRAB_EXTENSION_LADDER',
+  'PLACE_EXTENSION_LADDER',
+  'CLIMB_TO_ROOF',
+  'INSPECT_DECOY_UNIT'
 ]);
 
 export interface WorkerCommandCheck {
@@ -487,7 +495,13 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
       s.elec.disconnectClosed = true;
       s.lotoInstalled = false;
       s.physicalParts = createDefaultPhysicalParts();
-      s.walkin = createInitialWalkinRuntime(s.ticket, s.activeFaultIds, s.environment.ambientTempF, s.thermoState.elevationFt ?? 0);
+      s.walkin = createInitialWalkinRuntime(
+        s.ticket,
+        s.activeFaultIds,
+        s.environment.ambientTempF,
+        s.thermoState.elevationFt ?? 0,
+        s.environment
+      );
       s.thermoState.refrigerant = s.walkin.state.refrigerant;
       s.thermoState.factoryChargeOz = s.walkin.state.factoryChargeOz;
       s.thermoState.chargeOz = s.walkin.state.chargeOz;
@@ -598,6 +612,12 @@ interface WalkinRuntimeState {
   chargeAddedOz: number;
   brandName: string;
   unitIdTag: string;
+  condenserPlacement: WalkinCondenserPlacement;
+  ladderType: WalkinLadderType;
+  ladderState: WalkinLadderState;
+  roofReached: boolean;
+  tagWeathered: boolean;
+  decoyWarningMsg: string | null;
   lastVacuumMicrons: number;
 }
 
@@ -609,16 +629,61 @@ function isWalkinSwapPartKey(part: string): part is WalkinSwapPartKey {
   return WALKIN_SWAP_PART_SET.has(part);
 }
 
+function resolveWalkinLotMetadata(
+  ticket: JobTicket,
+  env?: ScenarioEnvironmentConfig
+): {
+  brandName: string;
+  unitIdTag: string;
+  condenserPlacement: WalkinCondenserPlacement;
+  ladderType: WalkinLadderType;
+  ladderState: WalkinLadderState;
+  roofReached: boolean;
+  tagWeathered: boolean;
+} {
+  const isTutorial = Boolean(ticket.isOnboarding) || env?.seedSource === 'tutorial_fixed';
+  if (isTutorial) {
+    const rng = createSeededRng(`${ticket.ticketId}-${env?.seed ?? 'WIC'}`);
+    return {
+      brandName: WALKIN_BRAND_NAMES[Math.floor(rng() * WALKIN_BRAND_NAMES.length)] ?? 'Kolpak Polar-Pak',
+      unitIdTag: `WIC-${String(100 + Math.floor(rng() * 899))}`,
+      condenserPlacement: 'top_mount',
+      ladderType: 'fixed_roof_ladder',
+      ladderState: 'fixed',
+      roofReached: true,
+      tagWeathered: false
+    };
+  }
+  const lot = generatePropertyLot({
+    seed: env?.propertySeed ?? env?.seed ?? ticket.ticketId,
+    lotKind: 'commercial',
+    isWalkinCommercial: true,
+    condenserPlacement: env?.condenserPlacement,
+    ladderType: env?.ladderType,
+    districtId: env?.districtId ?? ticket.districtId,
+    season: env?.season
+  });
+  const wl = lot.walkinLayout!;
+  return {
+    brandName: wl.targetBrandName,
+    unitIdTag: wl.targetUnitIdTag,
+    condenserPlacement: wl.condenserPlacement,
+    ladderType: wl.ladderType,
+    ladderState: wl.ladderType === 'fixed_roof_ladder' ? 'fixed' : 'on_van',
+    roofReached: false,
+    tagWeathered: wl.tagWeathered
+  };
+}
+
 function createInitialWalkinRuntime(
   ticket: JobTicket,
   activeFaultIds: Set<string>,
   ambientTempF: number,
-  elevationFt: number
+  elevationFt: number,
+  env?: ScenarioEnvironmentConfig
 ): WalkinRuntimeState {
   const ref = asWalkinRefrigerant(ticket.refrigerantOverride ?? 'R-404A');
-  const rng = createSeededRng(`${ticket.ticketId}-${ticket.environment?.seed ?? 'WIC'}`);
-  const brandName = WALKIN_BRAND_NAMES[Math.floor(rng() * WALKIN_BRAND_NAMES.length)] ?? 'Kolpak Polar-Pak';
-  const unitIdTag = `WIC-${String(100 + Math.floor(rng() * 899))}`;
+  const meta = resolveWalkinLotMetadata(ticket, env);
   const state = createInitialWalkinCoolerState(ref, ambientTempF, elevationFt);
   const elecParams = createDefaultWalkinElectricalParams();
   const faults = createDefaultWalkinFaults();
@@ -643,8 +708,14 @@ function createInitialWalkinRuntime(
     coilDeiced: false,
     condenserCleaned: false,
     chargeAddedOz: 0,
-    brandName,
-    unitIdTag,
+    brandName: meta.brandName,
+    unitIdTag: meta.unitIdTag,
+    condenserPlacement: meta.condenserPlacement,
+    ladderType: meta.ladderType,
+    ladderState: meta.ladderState,
+    roofReached: meta.roofReached,
+    tagWeathered: meta.tagWeathered,
+    decoyWarningMsg: null,
     lastVacuumMicrons: 760000
   };
 }
@@ -822,6 +893,14 @@ function buildWalkinSnapshot(s: WorkerState, w: WalkinRuntimeState): WalkinSnaps
     timerCoverOpen: w.timerCoverOpen,
     brandName: w.brandName,
     unitIdTag: w.unitIdTag,
+    condenserPlacement: w.condenserPlacement,
+    ladderType: w.ladderType,
+    ladderState: w.ladderState,
+    roofReached: w.roofReached,
+    targetBrandName: w.brandName,
+    targetUnitIdTag: w.unitIdTag,
+    tagWeathered: w.tagWeathered,
+    decoyWarningMsg: w.decoyWarningMsg,
     surfaceTemps: { ...w.state.surfaceTemps }
   };
 }
@@ -3085,14 +3164,31 @@ function createSimEngineImpl(
       };
       const lotChanged =
         nextLotKind !== state.environment.lotKind ||
-        nextPropertySeed !== (state.environment.propertySeed ?? state.environment.seed);
+        nextPropertySeed !== (state.environment.propertySeed ?? state.environment.seed) ||
+        p.condenserPlacement !== undefined ||
+        p.ladderType !== undefined;
       if (lotChanged) {
         state.bagPlaced = false;
         state.bagOpen = false;
       }
       applyEnvironmentUpdate(state, merged);
+      if (isWalkinState(state) && lotChanged) {
+        const meta = resolveWalkinLotMetadata(state.ticket, state.environment);
+        state.walkin!.brandName = meta.brandName;
+        state.walkin!.unitIdTag = meta.unitIdTag;
+        state.walkin!.condenserPlacement = meta.condenserPlacement;
+        state.walkin!.ladderType = meta.ladderType;
+        state.walkin!.ladderState = meta.ladderState;
+        state.walkin!.roofReached = meta.roofReached;
+        state.walkin!.tagWeathered = meta.tagWeathered;
+        state.walkin!.decoyWarningMsg = null;
+      }
       if (p.applySeedFault) {
-        const pool = isPitco ? PITCO_SG14_FAULTS : SPLIT_AC_FAULTS;
+        const pool = isWalkinState(state)
+          ? WALKIN_COOLER_FAULTS
+          : isPitco
+            ? PITCO_SG14_FAULTS
+            : SPLIT_AC_FAULTS;
         if (pool.length > 0) {
           const rng = createSeededRng(`${nextPropertySeed}::FAULT`);
           const primary = pool[Math.floor(rng() * pool.length)];
@@ -3102,7 +3198,9 @@ function createSimEngineImpl(
             activeFaultIds: [primary.id],
             customerComplaint: primary.symptoms[0] ?? state.ticket.customerComplaint
           };
-          if (isPitco) {
+          if (isWalkinState(state)) {
+            applyWalkinFaultMutations(state, state.walkin!);
+          } else if (isPitco) {
             state.fryer = createInitialFryerState(state.ticket, state.activeFaultIds, state.environment.ambientTempF);
           } else {
             applyFaultMutations(state);
@@ -4819,6 +4917,73 @@ function createSimEngineImpl(
     case 'REPLACE_WALKIN_PART':
       if (isWalkinState(state) && isWalkinSwapPartKey(cmd.part)) {
         stageSwappablePart(state, cmd.part);
+      }
+      break;
+
+    case 'GRAB_EXTENSION_LADDER':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (w.ladderType !== 'van_extension_ladder') {
+          pushMsg(state, 'This building has a permanent fixed roof ladder mounted on the exterior wall.');
+        } else if (w.ladderState === 'on_van') {
+          w.ladderState = 'carrying';
+          pushMsg(state, 'Grabbed fiberglass extension ladder off van roof rack — carry it to the highlighted wall spot to deploy.');
+        } else if (w.ladderState === 'deployed') {
+          pushMsg(state, 'Extension ladder is already deployed against the roofline.');
+        }
+      }
+      break;
+
+    case 'PLACE_EXTENSION_LADDER':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (w.ladderType === 'van_extension_ladder' && w.ladderState === 'carrying') {
+          w.ladderState = 'deployed';
+          pushMsg(state, 'Extension ladder snapped & secured against the roofline (OSHA 4:1 pitch). Click or press [E] to climb!');
+        } else if (w.ladderState === 'on_van') {
+          pushMsg(state, 'Grab the extension ladder from the Service Van roof rack first.');
+        }
+      }
+      break;
+
+    case 'CLIMB_TO_ROOF':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (!cmd.onRoof) {
+          pushMsg(state, 'Climbed back down to the ground-floor alley.');
+        } else if (
+          w.condenserPlacement === 'top_mount' ||
+          w.ladderState === 'fixed' ||
+          w.ladderState === 'deployed'
+        ) {
+          w.roofReached = true;
+          w.decoyWarningMsg = null;
+          pushMsg(
+            state,
+            w.condenserPlacement === 'rooftop'
+              ? `Reached rooftop! Roof / Cond quick-jumps unlocked. Find the ${w.brandName} (${w.unitIdTag}) unit.`
+              : `Reached box top! Roof / Cond quick-jumps unlocked.`
+          );
+        } else {
+          pushMsg(
+            state,
+            w.ladderState === 'on_van'
+              ? 'Grab the extension ladder off the Service Van roof rack first!'
+              : 'Place the extension ladder against the roof-access wall zone before climbing!'
+          );
+        }
+      }
+      break;
+
+    case 'INSPECT_DECOY_UNIT':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        const msg =
+          cmd.action === 'swap'
+            ? `Wrong unit! ${cmd.unitId} is a healthy decoy unit — match the indoor evap brand (${w.brandName} / ${w.unitIdTag}) or toggle the cooler thermostat/breaker to verify which rooftop unit pumps down.`
+            : `Probed ${cmd.unitId}: 240V / 9.8A steady, unrelated comfort AC / dining RTU — unaffected by walk-in cooler controls!`;
+        w.decoyWarningMsg = msg;
+        pushMsg(state, msg);
       }
       break;
 

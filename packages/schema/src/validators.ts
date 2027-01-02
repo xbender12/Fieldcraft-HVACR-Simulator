@@ -61,6 +61,12 @@ export const WalkinSwapPartKeySchema = z.enum([
   'dual_pressure_control'
 ]);
 
+export const WalkinCondenserPlacementSchema = z.enum(['rooftop', 'top_mount']);
+export const WalkinCondenserPlacementPrefSchema = z.enum(['seed_auto', 'rooftop', 'top_mount']);
+export const WalkinLadderTypeSchema = z.enum(['fixed_roof_ladder', 'van_extension_ladder']);
+export const WalkinLadderTypePrefSchema = z.enum(['seed_auto', 'fixed_roof_ladder', 'van_extension_ladder']);
+export const WalkinLadderStateSchema = z.enum(['on_van', 'carrying', 'deployed', 'fixed']);
+
 export const SwappablePartKeySchema = z.union([
   CarrierSwapPartKeySchema,
   PitcoSwapPartKeySchema,

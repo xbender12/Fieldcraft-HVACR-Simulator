@@ -663,11 +663,32 @@ describe('Pitco SG14 Physical Swap Lifecycle, Safety Guards & NFPA 54 Sign-Off G
     const wic3Done = engine.getSnapshot();
     expect(wic3Done.activeFaultIds).toEqual([]);
 
-    // Sandbox multi-refrigerant switching
+    // Sandbox multi-refrigerant switching + ladder access & decoy wrong-unit guard
     engine.dispatch({ type: 'LOAD_TICKET', ticket: WALKIN_SANDBOX_TICKET, mode: 'sandbox' });
     const s449 = engine.dispatch({ type: 'SET_REFRIGERANT', refrigerant: 'R-449A' }).snapshot;
     expect(s449.refrigerant).toBe('R-449A');
     expect(s449.walkin?.lpcCutOutPsig).toBe(22);
+    expect(s449.walkin?.ladderState).toBe('on_van');
+    expect(s449.walkin?.roofReached).toBe(false);
+
+    // Cannot climb before grabbing & placing van extension ladder
+    const blockedClimb = engine.dispatch({ type: 'CLIMB_TO_ROOF', onRoof: true }).snapshot;
+    expect(blockedClimb.walkin?.roofReached).toBe(false);
+
+    // Grab -> place -> climb unlocks roofReached
+    const carrying = engine.dispatch({ type: 'GRAB_EXTENSION_LADDER' }).snapshot;
+    expect(carrying.walkin?.ladderState).toBe('carrying');
+    const deployed = engine.dispatch({ type: 'PLACE_EXTENSION_LADDER' }).snapshot;
+    expect(deployed.walkin?.ladderState).toBe('deployed');
+    const onRoof = engine.dispatch({ type: 'CLIMB_TO_ROOF', onRoof: true }).snapshot;
+    expect(onRoof.walkin?.roofReached).toBe(true);
+
+    // Decoy probe & swap guard give realistic feedback without soft-lock
+    const decoyProbe = engine.dispatch({ type: 'INSPECT_DECOY_UNIT', unitId: 'Trane Odyssey (RTU-1)', action: 'probe' }).snapshot;
+    expect(decoyProbe.walkin?.decoyWarningMsg).toContain('RTU-1');
+    const decoySwap = engine.dispatch({ type: 'INSPECT_DECOY_UNIT', unitId: 'Trane Odyssey (RTU-1)', action: 'swap' }).snapshot;
+    expect(decoySwap.walkin?.decoyWarningMsg).toContain('Wrong unit!');
+
     const s134 = engine.dispatch({ type: 'SET_REFRIGERANT', refrigerant: 'R-134a' }).snapshot;
     expect(s134.refrigerant).toBe('R-134a');
     expect(s134.walkin?.lpcCutOutPsig).toBe(14);

@@ -1,4 +1,4 @@
-import { FaultSpec, JobTicket, PITCO_SG14_APPLIANCE_ID } from '@hvac/schema';
+import { FaultSpec, JobTicket, PITCO_SG14_APPLIANCE_ID, RefrigerantId, WALKIN_COOLER_APPLIANCE_ID } from '@hvac/schema';
 
 /** Deterministic Mulberry32 PRNG */
 export function mulberry32(seed: number): () => number {
@@ -149,6 +149,77 @@ export function generateSeededPitcoTicket(
     customerComplaint:
       primary.symptoms[0] ?? 'The fryer will not hold temperature during dinner service.',
     basePayoutUsd: 115 + (activeFaultIds.length - 1) * 45,
+    linkedConceptIds: [...primary.linkedConceptIds],
+    epaLeakLogRequired: false
+  };
+}
+
+const WALKIN_CUSTOMERS = [
+  'Harbor Market Walk-In',
+  'Canal Street Deli',
+  'Riverfront Butcher',
+  'Northgate Grocer',
+  'Midtown Seafood Co.',
+  'Bayview Bistro Cooler'
+];
+const WALKIN_REFRIGERANTS: ReadonlyArray<Exclude<RefrigerantId, 'NONE'>> = [
+  'R-404A',
+  'R-448A',
+  'R-449A',
+  'R-134a'
+];
+
+export function generateSeededWalkinTicket(
+  faults: FaultSpec[],
+  seed: number,
+  options?: {
+    ticketId?: string;
+    maxFaults?: number;
+    careerTier?: 1 | 2 | 3 | 4;
+    primaryFault?: FaultSpec;
+    refrigerantOverride?: Exclude<RefrigerantId, 'NONE'>;
+    ambientTempF?: number;
+    elevationFt?: number;
+  }
+): JobTicket {
+  const rng = mulberry32(seed);
+  const eligible = faults.filter((f) => f.applianceId === WALKIN_COOLER_APPLIANCE_ID);
+  const pool = eligible.length > 0 ? eligible : faults;
+
+  const primary = options?.primaryFault ?? pool[Math.floor(rng() * pool.length)];
+  const activeFaultIds = [primary.id];
+  const maxFaults = options?.maxFaults ?? 2;
+  if (maxFaults >= 2 && primary.compatibleSecondaryFaultIds.length > 0 && rng() > 0.45) {
+    const secId =
+      primary.compatibleSecondaryFaultIds[
+        Math.floor(rng() * primary.compatibleSecondaryFaultIds.length)
+      ];
+    if (pool.some((f) => f.id === secId) && !activeFaultIds.includes(secId)) {
+      activeFaultIds.push(secId);
+    }
+  }
+
+  const customer = WALKIN_CUSTOMERS[Math.floor(rng() * WALKIN_CUSTOMERS.length)];
+  const ref =
+    options?.refrigerantOverride ??
+    WALKIN_REFRIGERANTS[Math.floor(rng() * WALKIN_REFRIGERANTS.length)];
+  const ambientTempF = options?.ambientTempF ?? Math.round(78 + rng() * 24);
+  const elevationFt = options?.elevationFt ?? 0;
+
+  return {
+    ticketId: options?.ticketId ?? `WIC-${seed.toString(36).toUpperCase()}`,
+    title: `${customer} — Walk-In Cooler (${ref})`,
+    careerTier: options?.careerTier ?? (activeFaultIds.length > 1 ? 3 : 2),
+    customerName: customer,
+    siteType: 'walk_in_storage',
+    ambientTempF,
+    elevationFt,
+    applianceId: WALKIN_COOLER_APPLIANCE_ID,
+    refrigerantOverride: ref,
+    activeFaultIds,
+    customerComplaint:
+      primary.symptoms[0] ?? 'Walk-in produce cooler temperature is creeping above 44°F.',
+    basePayoutUsd: 165 + (activeFaultIds.length - 1) * 45,
     linkedConceptIds: [...primary.linkedConceptIds],
     epaLeakLogRequired: false
   };

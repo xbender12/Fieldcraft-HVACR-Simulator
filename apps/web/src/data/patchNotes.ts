@@ -14,9 +14,24 @@ export interface PatchNoteRelease {
  * Keep in sync with `docs/CHANGELOG.md` on every milestone release (enforced by AGENTS.md).
  * Multi-pass features roll up into clean milestone cards rather than micro-patch sprawl.
  */
-export const APP_VERSION = '0.15.0';
+export const APP_VERSION = '0.16.0';
 
 export const PATCH_NOTES: PatchNoteRelease[] = [
+  {
+    version: '0.16.0',
+    date: '2027-01-01',
+    badge: 'WALK-IN COOLER & ROOFTOPS',
+    title: 'Commercial Walk-In Cooler, Multi-Refrigerant PT, Rooftop Layouts & Ladder Access',
+    summary:
+      'Ships FieldCraft 3D’s third complete appliance class across all three passes: 20 new Blender Meshopt GLBs (80/80 validated), R-448A/R-449A high-glide PT curves, 21 walk-in faults, a two-zone 208/240 VAC pump-down MNA solver, seeded restaurant & multi-unit rooftop layouts, van/fixed ladder access, Ground Floor/Roof 2D Property Maps, and full Career Dispatch integration.',
+    highlights: [
+      { tag: '3D', text: '20-Asset Walk-In Cooler & Rooftop Blender Kit (80/80 Validated GLBs): Adds walkin_box, walkin_evap, walkin_condenser, 10 swappable indoor/outdoor parts, 3 OSHA roof ladders, 3 rooftop decoy units (RTU & comfort condensers), and instanced roof_curb_exhaust curbs — all <= 45 draw calls.' },
+      { tag: 'NEW', text: 'Multi-Refrigerant Engine & 21 Walk-In Faults: Least-squares Antoine Bubble/Dew curves for R-448A (~10.1°F glide) & R-449A (~9.1°F glide) plus R-404A and R-134a, Paragon 8145 off-cycle defrost, pump-down sequence, sight-glass flashing, filter-drier ΔT, two-zone 208/240 VAC MNA, 2-zone SVG ladder schematic, Cooler Pocket Card, and WIC-01–WIC-03 guided onboarding.' },
+      { tag: 'NEW', text: 'Commercial Restaurant & Rooftop Seed Lots: Deterministic back-of-house kitchen + walk-in cooler placement, seed-driven Rooftop vs. Top-Mount condenser variants, Sandbox placement & ladder overrides, and strict indoor weather exclusion keeping rain/snow/dust strictly outdoors in the alley & on the roof.' },
+      { tag: 'NEW', text: 'Fixed & Van Extension Ladder Access: Climb built-in exterior wall ladders or grab ext_ladder_stowed from the Service Van roof rack, carry & deploy it against the roofline, and climb onto the roof to unlock Roof / Cond & Elec Bay quick-jumps.' },
+      { tag: 'NEW', text: 'Multi-Unit Rooftop Identification, Floor/Roof 2D Map & Career Dispatch: Distinguish the target condensing unit from 2–4 healthy decoy RTUs/ACs using brand/ID tags, line-set alignment over the dashed walk-in outline on the 2D Property Map (Ground Floor ↔ Roof toggle), and live probes; full Career Dispatch integration with climate-weighted faults across all 6 U.S. districts.' }
+    ]
+  },
   {
     version: '0.15.0',
     date: '2027-01-01',

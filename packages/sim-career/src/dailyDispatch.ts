@@ -8,12 +8,13 @@ import {
   JobTicket,
   PITCO_SG14_APPLIANCE_ID
 } from '@hvac/schema';
-import { dateStringToSeed, generateSeededPitcoTicket, generateSeededTicket, mulberry32 } from './faultGenerator.js';
+import { dateStringToSeed, generateSeededPitcoTicket, generateSeededTicket, generateSeededWalkinTicket, mulberry32 } from './faultGenerator.js';
 import { generateScenarioEnvironment } from './scenarioGenerator.js';
 import {
   DEFAULT_CAREER_CITY_ID,
   getUsCityById,
   pickWeightedCarrierFault,
+  pickWeightedWalkinFault,
   rollDailyCityWeather
 } from './usClimateDistricts.js';
 import { deriveAccessCode, deriveChildSeed, hashSeedString } from './seedPrng.js';
@@ -37,7 +38,8 @@ export function generateDailyDispatchCalls(
   calendar: CareerCalendarState,
   cityId?: string,
   activeWeather?: DailyWeatherRoll,
-  masterSeed?: string
+  masterSeed?: string,
+  walkinFaults?: FaultSpec[]
 ): DailyDispatchCall[] {
   const effectiveMasterSeed = masterSeed?.trim() || `FC-${calendar.year}`;
   const daySeed = hashSeedString(
@@ -279,13 +281,93 @@ export function generateDailyDispatchCalls(
     }
   ];
 
+  if (walkinFaults && walkinFaults.length > 0) {
+    const wicPropertySeed = deriveChildSeed(
+      effectiveMasterSeed,
+      `D${calendar.inGameDay}-WIC-${city.id}`,
+      'WIC'
+    );
+    const wicRng = mulberry32(daySeed ^ 0x77b12c ^ dateStringToSeed(city.id));
+    const weightedWic = pickWeightedWalkinFault(walkinFaults, city, wicRng);
+    const wicRefs = ['R-404A', 'R-448A', 'R-449A', 'R-134a'] as const;
+    const wicRef = wicRefs[(calendar.inGameDay + Math.floor(wicRng() * 4)) % wicRefs.length];
+    const wicBase = generateSeededWalkinTicket(walkinFaults, daySeed ^ 0x77b12c, {
+      ticketId: `DAY${calendar.inGameDay}-WIC`,
+      primaryFault: weightedWic,
+      refrigerantOverride: wicRef,
+      ambientTempF: weatherRoll.ambientTempF,
+      elevationFt: city.elevationFt,
+      maxFaults: calendar.inGameDay % 3 === 0 ? 2 : 1,
+      careerTier: calendar.inGameDay % 2 === 0 ? 3 : 2
+    });
+    const wicEnv = generateScenarioEnvironment({
+      seed: wicPropertySeed,
+      seedSource: 'career_calendar',
+      applianceId: wicBase.applianceId,
+      calendar,
+      cityId: city.id,
+      dailyWeather: weatherRoll,
+      overrides: {
+        lotKind: 'commercial',
+        propertySeed: wicPropertySeed,
+        accessCode: deriveAccessCode(wicPropertySeed),
+        condenserPlacement: 'seed_auto',
+        ladderType: 'seed_auto'
+      }
+    });
+    const isSpecWic = calendar.inGameDay % 2 === 0;
+    const wicPay = roundTo5((isSpecWic ? 245 : wicBase.basePayoutUsd) * city.payMultiplier * surgeMult);
+    const wicTicket: JobTicket = {
+      ...wicBase,
+      basePayoutUsd: wicPay,
+      cityId: city.id,
+      districtId: city.districtId,
+      regionalPayMultiplier: city.payMultiplier,
+      weatherSurgePct: weatherRoll.surgePct,
+      weatherSurgeLabel: weatherRoll.surgeLabel,
+      environment: wicEnv,
+      requiredRankTag: wicBase.careerTier >= 3 ? 'Lead Tech' : 'Journeyman',
+      estimatedXp: baseXpForTier(wicBase.careerTier),
+      ...(isSpecWic
+        ? {
+            requiredSpecialtyToolId: 'manifold_fieldpiece_sm482v',
+            requiredSpecialtyToolName: 'Smart 4-Port Digital Manifold',
+            diagnosticTripFeeUsd: 45,
+            diagnosticTripXp: 50,
+            remainingRepairPayoutUsd: Math.max(100, wicPay - 45)
+          }
+        : {})
+    };
+    calls.push({
+      id: wicTicket.ticketId,
+      inGameDay: calendar.inGameDay,
+      dateLabel: calendar.dateLabel,
+      ticket: wicTicket,
+      difficultyTag: wicTicket.requiredRankTag ?? 'Journeyman',
+      estimatedXp: wicTicket.estimatedXp ?? 135,
+      ...(wicTicket.requiredSpecialtyToolId
+        ? {
+            specialtyToolId: wicTicket.requiredSpecialtyToolId,
+            specialtyToolName: wicTicket.requiredSpecialtyToolName
+          }
+        : {}),
+      status: 'available',
+      cityId: city.id,
+      weather: weatherRoll.weather,
+      weatherSurgePct: weatherRoll.surgePct,
+      weatherSurgeLabel: weatherRoll.surgeLabel,
+      regionalPayMultiplier: city.payMultiplier
+    });
+  }
+
   return calls;
 }
 
 export function ensureActiveDayCalls(
   profile: CareerProfile,
   carrierFaults: FaultSpec[],
-  pitcoFaults: FaultSpec[]
+  pitcoFaults: FaultSpec[],
+  walkinFaults?: FaultSpec[]
 ): CareerProfile {
   const calendar = profile.calendar;
   if (!calendar) return profile;
@@ -298,9 +380,10 @@ export function ensureActiveDayCalls(
       ? profile.activeWeather
       : rollDailyCityWeather(city, calendar.season, calendar.inGameDay, calendar.year);
 
+  const expectedCount = walkinFaults && walkinFaults.length > 0 ? 4 : 3;
   const hasCurrentDayCalls =
     Array.isArray(profile.activeDayCalls) &&
-    profile.activeDayCalls.length === 3 &&
+    profile.activeDayCalls.length === expectedCount &&
     profile.activeDayCalls.every((c) => c.inGameDay === calendar.inGameDay) &&
     profile.activeDayCalls[0]?.cityId === city.id;
   if (hasCurrentDayCalls && profile.activeWeather === weather && profile.selectedCityId === city.id) {
@@ -309,7 +392,15 @@ export function ensureActiveDayCalls(
 
   const generated = hasCurrentDayCalls
     ? profile.activeDayCalls
-    : generateDailyDispatchCalls(carrierFaults, pitcoFaults, calendar, city.id, weather, profile.masterSeed);
+    : generateDailyDispatchCalls(
+        carrierFaults,
+        pitcoFaults,
+        calendar,
+        city.id,
+        weather,
+        profile.masterSeed,
+        walkinFaults
+      );
   return {
     ...profile,
     selectedCityId: city.id,

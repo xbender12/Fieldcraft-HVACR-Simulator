@@ -1736,6 +1736,7 @@ export function ServiceTabletModal({
                   <div class="dispatch-call-list">
                     {profile.activeDayCalls.map((call) => {
                       const isCallPitco = getApplianceKind(call.ticket.applianceId) === 'pitco_sg14';
+                      const isCallWalkin = getApplianceKind(call.ticket.applianceId) === 'walkin_cooler';
                       const needsSpec = Boolean(call.specialtyToolId);
                       const ownsSpec = needsSpec ? profile.ownedToolIds.includes(call.specialtyToolId!) : true;
                       return (
@@ -1747,8 +1748,13 @@ export function ServiceTabletModal({
                           <div style={{ flex: 1, minWidth: '185px' }}>
                             <div class="dispatch-call-head">
                               <span class={`ticket-id-badge ${isCallPitco ? 'hot' : 'cold'}`}>
-                                {isCallPitco ? 'PITCO' : 'AC'}
+                                {isCallWalkin ? '🧊 Walk-In' : isCallPitco ? 'PITCO' : 'AC'}
                               </span>
+                              {isCallWalkin && call.ticket.refrigerantOverride && (
+                                <span class="chip cyan" style={{ fontSize: '9.5px' }}>
+                                  {call.ticket.refrigerantOverride}
+                                </span>
+                              )}
                               <span class="dispatch-call-title">{call.ticket.title}</span>
                               <span class="chip" style={{ fontSize: '9.5px' }}>{call.difficultyTag}</span>
                               {needsSpec && (
@@ -2148,6 +2154,36 @@ export function ServiceTabletModal({
                 </div>
                 {!isPitco && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '8px', fontSize: '11px' }}>
+                    {isWalkin && (
+                      <>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                          <span style={{ color: '#94a3b8' }}>Condenser:</span>
+                          {(['seed_auto', 'rooftop', 'top_mount'] as const).map((pl) => (
+                            <button
+                              key={pl}
+                              data-testid={`sandbox-placement-${pl}`}
+                              class={(snapshot.environment?.condenserPlacement ?? 'seed_auto') === pl ? 'active' : ''}
+                              onClick={() => onSend({ type: 'SET_SANDBOX_ENVIRONMENT', patch: { condenserPlacement: pl } })}
+                            >
+                              {pl === 'seed_auto' ? 'Seed Auto' : pl === 'rooftop' ? 'Rooftop' : 'Top-Mount'}
+                            </button>
+                          ))}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                          <span style={{ color: '#94a3b8' }}>Ladder:</span>
+                          {(['seed_auto', 'fixed_roof_ladder', 'van_extension_ladder'] as const).map((lt) => (
+                            <button
+                              key={lt}
+                              data-testid={`sandbox-ladder-${lt}`}
+                              class={(snapshot.environment?.ladderType ?? 'seed_auto') === lt ? 'active' : ''}
+                              onClick={() => onSend({ type: 'SET_SANDBOX_ENVIRONMENT', patch: { ladderType: lt } })}
+                            >
+                              {lt === 'seed_auto' ? 'Seed Auto' : lt === 'fixed_roof_ladder' ? 'Fixed Ladder' : 'Van Ext Ladder'}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
                     <label>
                       Elevation: <b>{t.elevationFt} ft</b>
                       <input

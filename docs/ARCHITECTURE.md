@@ -70,7 +70,7 @@ flowchart TD
 ### `packages/catalog` (`@hvac/catalog`)
 - `src/appliances/carrierSplitAc.ts` — `CARRIER_24SCA536_DEF`, `CARRIER_24SCA436_DEF`.
 - `src/appliances/pitcoSg14.ts` — `PITCO_SG14_DEF` (`pitco_sg14_gas_fryer`, 6 OEM parts, 9 `SOCK_TERM_*` sockets, 6 millivolt wires, `DC_MV` rungs, 7 kitchen camera presets).
-- `src/index.ts` — Exports `APPLIANCE_CATALOG` (`[CARRIER_24SCA536_DEF, CARRIER_24SCA436_DEF, PITCO_SG14_DEF]`) and all fault/ticket/tool/quiz registries (including `FRYER_ONBOARDING_TICKETS`).
+- `src/index.ts` — Exports `APPLIANCE_CATALOG` (`[CARRIER_24SCA536_DEF, CARRIER_24SCA436_DEF, PITCO_SG14_DEF, WALKIN_COOLER_DEF]`) and all fault/ticket/tool/quiz registries (including `FRYER_ONBOARDING_TICKETS` and `WALKIN_ONBOARDING_TICKETS`).
 - `src/faults/splitAcFaults.ts` — `SPLIT_AC_FAULTS` (12 realistic electrical, refrigerant, airflow, and mechanical faults).
 - `src/faults/pitcoSg14Faults.ts` — `PITCO_SG14_FAULTS` (8 realistic non-spoiler commercial gas fryer faults).
 - `src/tickets/onboardingTickets.ts` — `ONBOARDING_TICKETS` (`OB-01` through `OB-04`, locked `tutorial_fixed` `open_patio`) and `MISTAKE_LAB_TICKETS` (`LAB-01` through `LAB-04`, zero-penalty safe mistake drills).

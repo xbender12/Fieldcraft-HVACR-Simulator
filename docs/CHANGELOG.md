@@ -2,7 +2,17 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
-## [0.16.0] - 2027-01-01 (Pass 2 WIP — Walk-In Cooler Simulation, Multi-Refrigerant PT, Full Fault Matrix & Physical Swaps)
+## [0.16.0] - 2027-01-01 (Shipped — Commercial Walk-In Cooler, Multi-Refrigerant PT, Rooftop Layouts & Ladder Access)
+
+### Added (Pass 3 — Commercial Restaurant & Rooftop Seed Layouts, Ladder Access, Multi-Unit ID & Career Dispatch)
+- **Procedural Commercial Restaurant & Rooftop Seed Lots (`packages/sim-career/src/lotGenerator.ts`, `packages/schema/src/`)**: Extended the 3-layer deterministic lot generator with `isWalkinCommercial` / `GeneratedWalkinCommercialLayout`: Service Alley → Driveway with `service_van.glb` (carrying `ext_ladder_stowed.glb`) → `clutter_bin_a/b` & 4-digit keypad door → Back-of-House kitchen/storage room containing `walkin_box.glb` → flat TPO roof deck (`y = 3.25 m`) with parapet walls, roof line-set penetration, instanced `roof_curb_exhaust.glb`, and seed-driven **Rooftop (`65%`) vs. Top-Mount (`35%`)** condenser placement plus **Fixed Roof Ladder vs. Van Extension Ladder** access.
+- **Ladder Access Flow & Clear-Once Quick-Jump Unlocks (`simEngine.ts`, `proceduralLotRenderer.ts`, `sceneManager.ts`, `App.tsx`)**: Added `GRAB_EXTENSION_LADDER`, `PLACE_EXTENSION_LADDER`, `CLIMB_TO_ROOF`, and `INSPECT_DECOY_UNIT` commands. Walk-In Camera Rail unlocks indoor buttons on arrival and locks `Roof / Cond`, `Elec Bay`, `Gauges`, and `Meter` until climbing the fixed or deployed extension ladder (`WIC-01`–`WIC-03` stay unlocked zero-soft-lock).
+- **Multi-Unit Rooftop Identification & Decoy Guards (`walkinCooler.ts`, `proceduralLotRenderer.ts`, `simEngine.ts`)**: Rooftop jobs spawn `3–5` units (`decoy_rtu`, `decoy_condenser_a/b` + aligned target `walkin_condenser`) with matching indoor/outdoor brand badges, optional weathered ID tags, live decoy probing, and wrong-unit swap protection.
+- **Strict Indoor Weather Exclusion (`weatherParticles.ts`)**: Added `setIndoorExclusionBox` covering `buildingInteriorRect` up to `roofY` so `rain`, `snow`, and `dust_haze` render outdoors in the alley and on the roof while NEVER leaking inside the restaurant or walk-in cooler box.
+- **Ground Floor ↔ Roof 2D Property Map & Career Dispatch Integration (`PropertyMapPanel.tsx`, `ServiceTabletModal.tsx`, `dailyDispatch.ts`, `faultGenerator.ts`, `usClimateDistricts.ts`)**: Added the **`Ground Floor` | `Roof`** segmented layer toggle showing the dashed `WALK-IN BELOW` outline, line-set penetration, unit IDs, exhaust curbs, and ladder landing point; integrated climate-weighted Walk-In Cooler jobs (`R-404A`/`R-448A`/`R-449A`/`R-134a`, BLS pay scaling, `manifold_fieldpiece_sm482v` specialty calls) into Daily Dispatch across all 6 U.S. climate districts; updated consolidated **`v0.16.0`** milestone card in `patchNotes.ts` and `roadmapData.ts`.
+- **Tests**: Added Walk-In commercial/rooftop lot determinism & alignment tests in `proceduralLot.test.ts`, ladder/decoy tests in `simEngine.test.ts`, and Playwright **`Test 33`** in `tests/e2e/vertical-slice.spec.ts`.
+
+### Added (Pass 2 — Walk-In Cooler Simulation, Multi-Refrigerant PT, Full Fault Matrix & Physical Swaps)
 
 ### Added
 - **Multi-Refrigerant PT Curves (`packages/sim-thermo/src/antoinePt.ts`)**: Added least-squares-fitted Antoine Bubble/Dew saturation curves for **`R-448A`** (`GWP 1387`, `~10.1°F` glide) and **`R-449A`** (`GWP 1397`, `~9.1°F` glide) with liquid-only charging warnings and altitude adjustment.
@@ -11,7 +21,7 @@ All notable changes to FieldCraft 3D are recorded here in reverse chronological 
 - **Worker, 3D Rig & UI Integration (`simEngine.ts`, `walkinCooler.ts`, `applianceRegistry.ts`, `sceneManager.ts`, `manifoldActor.ts`, `meterActor.ts`, `WalkinLadderSchematic.tsx`, `CoolerPocketCardModal.tsx`, `SchematicModal.tsx`, `ServiceTabletModal.tsx`, `App.tsx`)**: Added `walkin_cooler` worker adapter + 10 physical part swaps + Sign-Off Gate + 240V live shock strike, `WalkInCoolerRig` lazy-loading Pass 1 `.glb`s via `ModelRegistry.getSharedGlb(url)` (`SHARED_MODEL_URLS` remains `33`), multi-refrigerant manifold cylinder tints, interactive 2-zone SVG ladder schematic, responsive Cooler Pocket Card (`1280×800` & `390×844` zero overflow), PT Chart `R-448A`/`R-449A` columns, and Sandbox Walk-In launcher.
 - **Automated Tests**: Added `packages/sim-thermo/test/walkinCooler.test.ts`, `R-448A`/`R-449A` PT tests in `thermo.test.ts`, `walkinCircuit` tests in `mna.test.ts`, end-to-end Walk-In tests in `simEngine.test.ts`, and Playwright `Test 32` in `tests/e2e/vertical-slice.spec.ts`.
 
-## [0.16.0] - 2027-01-01 (Pass 1 WIP — Walk-In Cooler & Rooftop 3D Asset Kit)
+### Added (Pass 1 — Walk-In Cooler & Rooftop 3D Asset Kit)
 
 ### Added
 - **Walk-In Cooler, Remote Condensing Unit, Swappable Parts & Rooftop/Ladder `.glb` Pack (`assets/blender/walkin/`, `assets/blender/rooftop/`, `apps/web/public/models/walkin/`, `apps/web/public/models/rooftop/`)**:

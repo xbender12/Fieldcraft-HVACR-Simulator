@@ -114,6 +114,13 @@ export class ProceduralLotRenderer {
   private doorPivot: THREE.Group | null = null;
   private keypadLedMat: THREE.MeshStandardMaterial | null = null;
   private staticSlabMesh: THREE.Mesh | null = null;
+  private fixedLadderMesh: THREE.Object3D | null = null;
+  private vanLadderStowedMesh: THREE.Object3D | null = null;
+  private extLadderDeployedMesh: THREE.Object3D | null = null;
+  private ladderDropZoneMesh: THREE.Mesh | null = null;
+  private walkinExhaustInst: THREE.InstancedMesh | null = null;
+  private walkinDecoyMeshes: THREE.Object3D[] = [];
+  private activeLadderState: 'on_van' | 'carrying' | 'deployed' | 'fixed' = 'fixed';
 
   private lot: GeneratedPropertyLot | null = null;
   private physics = new ClutterBinPhysicsWorld();
@@ -343,10 +350,19 @@ export class ProceduralLotRenderer {
       'commercial_door_keypad',
       'service_van'
     ];
+    const rooftopIds = [
+      'ext_ladder_stowed',
+      'ext_ladder_deployed',
+      'fixed_roof_ladder',
+      'decoy_rtu',
+      'decoy_condenser_a',
+      'decoy_condenser_b',
+      'roof_curb_exhaust'
+    ];
     this.loadingPromise = (async () => {
       let loaded = 0;
-      await Promise.all(
-        allIds.map(async (id) => {
+      await Promise.all([
+        ...allIds.map(async (id) => {
           if (this.glbCache.has(id)) {
             loaded++;
             return;
@@ -359,8 +375,18 @@ export class ProceduralLotRenderer {
           } else {
             asset?.dispose();
           }
+        }),
+        ...rooftopIds.map(async (id) => {
+          if (this.glbCache.has(id)) return;
+          const url = `/models/rooftop/${id}.glb`;
+          const asset = await registry.getSharedGlb(url);
+          if (asset && !this.disposed) {
+            this.glbCache.set(id, { scene: asset.scene, dispose: asset.dispose });
+          } else {
+            asset?.dispose();
+          }
         })
-      );
+      ]);
       this.lastLoadedModularCount = loaded;
       // Rebuild immediately if a lot was queued before preload finished
       if (this.active && this.lot && !this.disposed) {
@@ -440,6 +466,236 @@ export class ProceduralLotRenderer {
     this.doorPivot = null;
     this.keypadLedMat = null;
     this.staticSlabMesh = null;
+    this.fixedLadderMesh = null;
+    this.vanLadderStowedMesh = null;
+    this.extLadderDeployedMesh = null;
+    this.ladderDropZoneMesh = null;
+    this.walkinExhaustInst = null;
+    this.walkinDecoyMeshes.length = 0;
+  }
+
+  public syncWalkinLadderVisuals(ladderState: 'on_van' | 'carrying' | 'deployed' | 'fixed'): void {
+    this.activeLadderState = ladderState;
+    if (this.fixedLadderMesh) this.fixedLadderMesh.visible = ladderState === 'fixed';
+    if (this.vanLadderStowedMesh) this.vanLadderStowedMesh.visible = ladderState === 'on_van';
+    if (this.ladderDropZoneMesh) this.ladderDropZoneMesh.visible = ladderState === 'carrying';
+    if (this.extLadderDeployedMesh) this.extLadderDeployedMesh.visible = ladderState === 'deployed';
+  }
+
+  public getWalkinLadderState(): 'on_van' | 'carrying' | 'deployed' | 'fixed' {
+    return this.activeLadderState;
+  }
+
+  public getRooftopTargetCameraPose(): { pos: [number, number, number]; target: [number, number, number] } | null {
+    const wl = this.lot?.walkinLayout;
+    if (!wl) return null;
+    const tgt = wl.roofUnits.find((u) => u.isTarget);
+    if (!tgt) return null;
+    return {
+      pos: [tgt.x + 1.85, tgt.y + 1.65, tgt.z + 2.35],
+      target: [tgt.x, tgt.y + 0.35, tgt.z]
+    };
+  }
+
+  private buildWalkinRooftopKit(
+    lot: GeneratedPropertyLot,
+    staticParts: VertexColoredPart[],
+    slabTempGeos: THREE.BufferGeometry[]
+  ): void {
+    const wl = lot.walkinLayout;
+    if (!wl) return;
+    const rr = wl.roofRect;
+    const rw = rr.maxX - rr.minX;
+    const rd = rr.maxZ - rr.minZ;
+    const rcx = (rr.minX + rr.maxX) * 0.5;
+    const rcz = (rr.minZ + rr.maxZ) * 0.5;
+
+    const pushBox = (w: number, h: number, d: number, x: number, y: number, z: number, colorHex: number) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      slabTempGeos.push(g);
+      const m = new THREE.Matrix4().makeTranslation(x, y, z);
+      staticParts.push({ geo: g, color: new THREE.Color(colorHex), matrix: m });
+    };
+
+    // Flat TPO membrane roof deck + raised parapet walls (merged into 1 static slab mesh = +0 DC!)
+    pushBox(rw, 0.14, rd, rcx, wl.roofY - 0.07, rcz, 0x9ca3af);
+    pushBox(rw + 0.2, 0.42, 0.18, rcx, wl.roofY + 0.21, rr.minZ, 0x64748b);
+    pushBox(rw + 0.2, 0.42, 0.18, rcx, wl.roofY + 0.21, rr.maxZ, 0x64748b);
+    pushBox(0.18, 0.42, rd, rr.minX, wl.roofY + 0.21, rcz, 0x64748b);
+    pushBox(0.18, 0.42, rd, rr.maxX, wl.roofY + 0.21, rcz, 0x64748b);
+
+    // Line-set roof penetration curb directly above walk-in cooler box
+    pushBox(0.28, 0.34, 0.28, wl.lineSetPenetration.x, wl.roofY + 0.17, wl.lineSetPenetration.z, 0x475569);
+    // Insulated suction & liquid copper chase running toward target condenser
+    const tgt = wl.roofUnits.find((u) => u.isTarget);
+    if (tgt) {
+      const lx = (wl.lineSetPenetration.x + tgt.x) * 0.5;
+      const lz = (wl.lineSetPenetration.z + tgt.z) * 0.5;
+      const len = Math.max(0.15, Math.hypot(tgt.x - wl.lineSetPenetration.x, tgt.z - wl.lineSetPenetration.z));
+      pushBox(len, 0.09, 0.14, lx, wl.roofY + 0.09, lz, 0x1e293b);
+    }
+
+    // Instanced rooftop exhaust curbs (1 DC for all curbs!)
+    const exhaustAsset = this.glbCache.get('roof_curb_exhaust');
+    if (exhaustAsset && wl.roofExhaustCurbs.length > 0) {
+      const collapsed = collapseSceneToSingleMesh(exhaustAsset.scene, {
+        name: 'INST_ROOF_EXHAUST',
+        roughness: 0.48,
+        metalness: 0.52
+      });
+      if (collapsed) {
+        const inst = new THREE.InstancedMesh(collapsed.geometry, collapsed.material, wl.roofExhaustCurbs.length);
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        wl.roofExhaustCurbs.forEach((curb, idx) => {
+          this._tmpPos.set(curb.x, wl.roofY, curb.z);
+          this._tmpQuat.setFromAxisAngle(this._yAxis, curb.rotationY);
+          this._tmpScale.set(1, 1, 1);
+          this._tmpMat.compose(this._tmpPos, this._tmpQuat, this._tmpScale);
+          inst.setMatrixAt(idx, this._tmpMat);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        this.lotGroup.add(inst);
+        this.walkinExhaustInst = inst;
+      }
+    }
+
+    // Decoy rooftop units (non-target RTUs / comfort condensers)
+    for (const u of wl.roofUnits) {
+      if (u.isTarget) continue;
+      const asset = this.glbCache.get(u.assetId);
+      let mesh: THREE.Mesh | null = null;
+      if (asset) {
+        mesh = collapseSceneToSingleMesh(asset.scene, {
+          name: `DECOY_${u.unitIdTag}`,
+          roughness: 0.54,
+          metalness: 0.36
+        });
+      }
+      if (!mesh) {
+        const fbGeo = new THREE.BoxGeometry(u.halfW * 2, 0.9, u.halfD * 2);
+        fbGeo.translate(0, 0.45, 0);
+        mesh = new THREE.Mesh(
+          fbGeo,
+          new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6, metalness: 0.3 })
+        );
+      }
+      mesh.position.set(u.x, u.y, u.z);
+      mesh.rotation.y = u.rotationY;
+      mesh.userData = {
+        kind: 'rooftop_decoy',
+        unitId: `${u.brandName} (${u.unitIdTag})`,
+        label: `${u.brandName} (${u.unitIdTag}) — Inspect / Probe`
+      };
+      this.lotGroup.add(mesh);
+      this.interactiveMeshes.push(mesh);
+      this.walkinDecoyMeshes.push(mesh);
+    }
+
+    // Ladder access meshes (fixed wall ladder vs. van extension ladder flow)
+    const ls = wl.ladderSpot;
+    if (wl.ladderType === 'fixed_roof_ladder') {
+      const fixedAsset = this.glbCache.get('fixed_roof_ladder');
+      let fixedMesh: THREE.Mesh | null = null;
+      if (fixedAsset) {
+        fixedMesh = collapseSceneToSingleMesh(fixedAsset.scene, {
+          name: 'FIXED_ROOF_LADDER',
+          roughness: 0.45,
+          metalness: 0.65
+        });
+      }
+      if (!fixedMesh) {
+        const g = new THREE.BoxGeometry(0.54, 4.2, 0.18);
+        g.translate(0, 2.1, 0);
+        fixedMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.5 }));
+      }
+      fixedMesh.position.set(ls.x, 0, ls.z);
+      fixedMesh.rotation.y = ls.rotationY;
+      fixedMesh.userData = {
+        kind: 'roof_ladder',
+        action: 'climb',
+        label: 'Fixed Roof Ladder — Click / [E] to Climb to Roof'
+      };
+      this.lotGroup.add(fixedMesh);
+      this.interactiveMeshes.push(fixedMesh);
+      this.fixedLadderMesh = fixedMesh;
+    } else {
+      // Stowed extension ladder on Service Van roof rack
+      const stowedAsset = this.glbCache.get('ext_ladder_stowed');
+      let stowedMesh: THREE.Mesh | null = null;
+      if (stowedAsset) {
+        stowedMesh = collapseSceneToSingleMesh(stowedAsset.scene, {
+          name: 'VAN_EXT_LADDER_STOWED',
+          roughness: 0.5,
+          metalness: 0.35
+        });
+      }
+      if (!stowedMesh) {
+        const g = new THREE.BoxGeometry(0.46, 0.14, 2.55);
+        stowedMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 }));
+      }
+      stowedMesh.position.set(lot.vanPose.x, 2.26, lot.vanPose.z);
+      stowedMesh.rotation.y = lot.vanPose.rotationY;
+      stowedMesh.userData = {
+        kind: 'van_ladder_stowed',
+        action: 'grab',
+        label: 'Extension Ladder (Van Rack) — Click / [E] to Grab'
+      };
+      this.lotGroup.add(stowedMesh);
+      this.interactiveMeshes.push(stowedMesh);
+      this.vanLadderStowedMesh = stowedMesh;
+
+      // Grounded placement zone against exterior wall (shown while carrying)
+      const dzGeo = new THREE.BoxGeometry(0.85, 0.04, 0.95);
+      const dzMat = new THREE.MeshStandardMaterial({
+        color: 0x22c55e,
+        emissive: 0x16a34a,
+        emissiveIntensity: 0.85,
+        transparent: true,
+        opacity: 0.6
+      });
+      const dzMesh = new THREE.Mesh(dzGeo, dzMat);
+      dzMesh.position.set(ls.x, 0.03, ls.z + 0.52);
+      dzMesh.userData = {
+        kind: 'ladder_drop_zone',
+        action: 'place',
+        label: 'Roof-Access Wall — Click / [E] to Place Extension Ladder'
+      };
+      this.lotGroup.add(dzMesh);
+      this.interactiveMeshes.push(dzMesh);
+      this.ladderDropZoneMesh = dzMesh;
+
+      // Deployed extension ladder snapped against roofline (OSHA 4:1 pitch)
+      const depAsset = this.glbCache.get('ext_ladder_deployed');
+      let depMesh: THREE.Mesh | null = null;
+      if (depAsset) {
+        depMesh = collapseSceneToSingleMesh(depAsset.scene, {
+          name: 'EXT_LADDER_DEPLOYED',
+          roughness: 0.5,
+          metalness: 0.35
+        });
+      }
+      if (!depMesh) {
+        const g = new THREE.BoxGeometry(0.48, 4.25, 0.16);
+        g.translate(0, 2.12, 0);
+        g.rotateX(-0.24);
+        depMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 }));
+      }
+      depMesh.position.set(ls.x, 0, ls.z + 0.54);
+      depMesh.rotation.y = ls.rotationY;
+      depMesh.userData = {
+        kind: 'roof_ladder',
+        action: 'climb',
+        label: 'Deployed Extension Ladder — Click / [E] to Climb to Roof'
+      };
+      this.lotGroup.add(depMesh);
+      this.interactiveMeshes.push(depMesh);
+      this.extLadderDeployedMesh = depMesh;
+    }
+
+    this.syncWalkinLadderVisuals(
+      wl.ladderType === 'fixed_roof_ladder' ? 'fixed' : this.activeLadderState === 'fixed' ? 'on_van' : this.activeLadderState
+    );
   }
 
   private rebuildMeshes(lot: GeneratedPropertyLot): void {
@@ -481,6 +737,11 @@ export class ProceduralLotRenderer {
       this.buildYardGate(lot);
     } else {
       this.buildCommercialKeypadDoor(lot);
+    }
+
+    // 3b. Walk-In Cooler Restaurant Roof, Parapet, Exhaust Curbs, Decoys & Ladders
+    if (lot.walkinLayout) {
+      this.buildWalkinRooftopKit(lot, staticParts, slabTempGeos);
     }
 
     // 4. Append all static non-foliage modular kit instances into the SAME `ProceduralLotStatic_Matte` mesh (1 DC total!)

@@ -159,4 +159,49 @@ describe('Floaty Clutter Bin Physics World (v0.15.0)', () => {
     expect(first.y).toBeCloseTo(first.halfH, 3);
     expect(Number.isFinite(first.x) && Number.isFinite(first.z)).toBe(true);
   });
+
+  it('generates deterministic Walk-In Cooler commercial restaurant & rooftop lots with spatial alignment and ladder invariants', () => {
+    const a = generatePropertyLot({
+      seed: 'PHX-9012',
+      lotKind: 'commercial',
+      isWalkinCommercial: true,
+      condenserPlacement: 'rooftop',
+      ladderType: 'van_extension_ladder',
+      districtId: 'desert_southwest',
+      season: 'summer'
+    });
+    const b = generatePropertyLot({
+      seed: 'PHX-9012',
+      lotKind: 'commercial',
+      isWalkinCommercial: true,
+      condenserPlacement: 'rooftop',
+      ladderType: 'van_extension_ladder',
+      districtId: 'desert_southwest',
+      season: 'summer'
+    });
+    expect(a.walkinLayout).toBeDefined();
+    expect(a.walkinLayout).toEqual(b.walkinLayout);
+    expect(validateGeneratedLot(a)).toEqual([]);
+    expect(a.walkinLayout!.condenserPlacement).toBe('rooftop');
+    expect(a.walkinLayout!.ladderType).toBe('van_extension_ladder');
+    expect(a.walkinLayout!.roofUnits.length).toBeGreaterThanOrEqual(3);
+    expect(a.walkinLayout!.roofUnits.length).toBeLessThanOrEqual(5);
+    const target = a.walkinLayout!.roofUnits.find((u) => u.isTarget)!;
+    expect(target.brandName).toBe(a.walkinLayout!.targetBrandName);
+
+    const topMount = generatePropertyLot({
+      seed: 'ATL-3301',
+      lotKind: 'commercial',
+      isWalkinCommercial: true,
+      condenserPlacement: 'top_mount',
+      ladderType: 'fixed_roof_ladder',
+      districtId: 'southeast_piedmont',
+      season: 'spring'
+    });
+    expect(validateGeneratedLot(topMount)).toEqual([]);
+    expect(topMount.walkinLayout!.condenserPlacement).toBe('top_mount');
+    expect(topMount.walkinLayout!.ladderType).toBe('fixed_roof_ladder');
+    expect(topMount.walkinLayout!.roofUnits.length).toBe(1);
+    expect(topMount.walkinLayout!.roofUnits[0].y).toBe(2.5);
+  });
 });

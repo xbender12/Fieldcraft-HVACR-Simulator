@@ -23,7 +23,8 @@ import {
   PITCO_SG14_FAULTS,
   QUIZ_BANK,
   SPLIT_AC_FAULTS,
-  TOOL_CATALOG
+  TOOL_CATALOG,
+  WALKIN_COOLER_FAULTS
 } from '@hvac/catalog';
 import {
   applyInvoiceToProfile,
@@ -762,7 +763,7 @@ export function App() {
     simRef.current = sim;
 
     void loadCareerProfile().then((loaded) => {
-      const hydrated = ensureActiveDayCalls(loaded, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+      const hydrated = ensureActiveDayCalls(loaded, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS, WALKIN_COOLER_FAULTS);
       profileRef.current = hydrated;
       setProfile(hydrated);
       if (hydrated !== loaded) {
@@ -920,7 +921,7 @@ export function App() {
           const prior = profileRef.current;
           setPrevInvoiceProfile(prior);
           const applied = applyInvoiceToProfile(prior, snap.ticket, inv);
-          const next = ensureActiveDayCalls(applied, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+          const next = ensureActiveDayCalls(applied, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS, WALKIN_COOLER_FAULTS);
           profileRef.current = next;
           setProfile(next);
           void saveCareerProfile(next);
@@ -1487,6 +1488,19 @@ export function App() {
           } else if (data.kind === 'walkin_staged_part' && typeof data.partKey === 'string') {
             const partKey = data.partKey as import('@hvac/schema').WalkinSwapPartKey;
             send({ type: 'INSTALL_STAGED_PART', part: partKey });
+          } else if (data.kind === 'van_ladder_stowed') {
+            send({ type: 'GRAB_EXTENSION_LADDER' });
+          } else if (data.kind === 'ladder_drop_zone') {
+            send({ type: 'PLACE_EXTENSION_LADDER' });
+          } else if (data.kind === 'roof_ladder') {
+            send({ type: 'CLIMB_TO_ROOF', onRoof: true });
+            sceneRef.current?.setCameraPreset('gauges');
+          } else if (data.kind === 'rooftop_decoy') {
+            send({
+              type: 'INSPECT_DECOY_UNIT',
+              unitId: typeof data.unitId === 'string' ? data.unitId : 'Decoy Unit',
+              action: 'probe'
+            });
           } else if (data.kind === 'gas_valve_union') {
             if (getEffectiveActiveToolId(cur) === 'leak_big_blu') {
               send({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' });
@@ -2080,7 +2094,8 @@ export function App() {
     const updated = ensureActiveDayCalls(
       withSeed,
       SPLIT_AC_FAULTS,
-      PITCO_SG14_FAULTS
+      PITCO_SG14_FAULTS,
+      WALKIN_COOLER_FAULTS
     );
     profileRef.current = updated;
     setProfile(updated);
@@ -2104,7 +2119,7 @@ export function App() {
       flashToast(res.reason);
       return;
     }
-    const updated = ensureActiveDayCalls(res.profile, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+    const updated = ensureActiveDayCalls(res.profile, SPLIT_AC_FAULTS, PITCO_SG14_FAULTS, WALKIN_COOLER_FAULTS);
     profileRef.current = updated;
     setProfile(updated);
     void saveCareerProfile(updated);
@@ -2123,7 +2138,7 @@ export function App() {
 
   const handleResetAllProgress = async () => {
     clearSessionPhotosAndSafety();
-    const fresh = ensureActiveDayCalls(await resetCareerDatabase(), SPLIT_AC_FAULTS, PITCO_SG14_FAULTS);
+    const fresh = ensureActiveDayCalls(await resetCareerDatabase(), SPLIT_AC_FAULTS, PITCO_SG14_FAULTS, WALKIN_COOLER_FAULTS);
     profileRef.current = fresh;
     setProfile(fresh);
     setInvoice(null);
@@ -2377,7 +2392,49 @@ export function App() {
                         🔒 Walk to unit
                       </span>
                     )}
-                    {isPitco ? (
+                    {isWalkin ? (
+                      <>
+                        {arrivalUnlocked && activeLot && (
+                          <button class={camBtnClass('van')} data-testid="cam-btn-van" onClick={() => focusCam('van')}>Van</button>
+                        )}
+                        <button class={camBtnClass('exterior')} disabled={!arrivalUnlocked} onClick={() => focusCam('exterior')}>Box / Evap</button>
+                        <button class={camBtnClass('controls')} disabled={!arrivalUnlocked} onClick={() => focusCam('controls')}>Controls</button>
+                        <button class={camBtnClass('bag')} disabled={!arrivalUnlocked} onClick={() => focusCam('bag')}>Bag</button>
+                        <button
+                          class={camBtnClass('compressor')}
+                          data-testid="cam-btn-roof-cond"
+                          disabled={!arrivalUnlocked || !snapshot?.walkin?.roofReached}
+                          title={!snapshot?.walkin?.roofReached ? 'Climb ladder to unlock rooftop condenser quick-jumps' : 'Jump to Roof / Condenser'}
+                          onClick={() => {
+                            sceneRef.current?.climbToRoof?.(true);
+                            focusCam('gauges');
+                          }}
+                        >
+                          {snapshot?.walkin?.roofReached ? 'Roof / Cond' : '🔒 Roof / Cond'}
+                        </button>
+                        <button
+                          class={camBtnClass('electrical')}
+                          disabled={!arrivalUnlocked || !snapshot?.walkin?.roofReached}
+                          onClick={() => focusCam('electrical')}
+                        >
+                          Elec Bay
+                        </button>
+                        <button
+                          class={camBtnClass('gauges')}
+                          disabled={!arrivalUnlocked || !snapshot?.walkin?.roofReached}
+                          onClick={() => { setManifoldDeployed(true); focusCam('gauges'); }}
+                        >
+                          Gauges
+                        </button>
+                        <button
+                          class={camBtnClass('meter')}
+                          disabled={!arrivalUnlocked || !snapshot?.walkin?.roofReached}
+                          onClick={() => { setMeterDeployed(true); focusCam('meter'); }}
+                        >
+                          Meter
+                        </button>
+                      </>
+                    ) : isPitco ? (
                       <>
                         {arrivalUnlocked && activeLot && (
                           <button class={camBtnClass('van')} onClick={() => focusCam('van')}>Van</button>

@@ -280,10 +280,10 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // Assert v0.15.0 version badge on Main Menu & debug bridge
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.15.0');
+    // Assert v0.16.0 version badge on Main Menu & debug bridge
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.16.0');
     const appVersion = await page.evaluate(() => window.__SIM_DEBUG__?.getAppVersion?.());
-    expect(appVersion).toBe('0.15.0');
+    expect(appVersion).toBe('0.16.0');
 
     // Confirm runtime GLB loader falls back cleanly (null, zero console errors) when .glb is absent
     const glbProbe = await page.evaluate(
@@ -2222,7 +2222,7 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await waitForSimReady(page);
 
     // 1. Default Main Menu soundtrack is upbeat Adventure (Terraria-style)
-    await expect(page.locator('.menu-version-pill')).toContainText('v0.15.0');
+    await expect(page.locator('.menu-version-pill')).toContainText('v0.16.0');
     await page.locator('.menu-music-pill').click();
     await expect(page.locator('.menu-music-pill')).toContainText('Adventure • On');
     await page.waitForTimeout(450);
@@ -5380,7 +5380,7 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await expect(page.locator('.tablet-shell')).toBeVisible();
     await page.locator('.tablet-tabs button', { hasText: /Dispatch/i }).click();
     await expect(page.getByTestId('daily-dispatch-board')).toBeVisible();
-    await expect(page.locator('.dispatch-call-card')).toHaveCount(3);
+    await expect(page.locator('.dispatch-call-card')).toHaveCount(4);
     await expect(page.getByTestId('daily-dispatch-board')).toContainText(/Specialty Tool Required/i);
 
     // Check zero overflow on Dispatch at 390x844 mobile & back to desktop
@@ -5716,12 +5716,12 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
 
     // 1. Consolidated Patch Notes modal check at 1280x800 & 390x844
     await page.locator('.menu-version-pill').click();
-    await expect(page.locator('.pn-hero')).toContainText('v0.15.0');
+    await expect(page.locator('.pn-hero')).toContainText('v0.16.0');
     const cardCount = await page.locator('.pn-card').count();
     expect(cardCount).toBeGreaterThanOrEqual(2);
     await page.getByRole('button', { name: /Show Older Patch Notes/ }).click();
     const totalCards = (await page.locator('.pn-card').count()) + 1; // +1 hero
-    expect(totalCards).toBeLessThanOrEqual(12);
+    expect(totalCards).toBeLessThanOrEqual(13);
     const pnOverflowDesk = await page.evaluate(() => {
       const el = document.querySelector('.pn-body') as HTMLElement | null;
       return el ? el.scrollWidth > el.clientWidth + 2 : false;
@@ -6030,6 +6030,97 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     // Verify draw calls stay within <= 45 ceiling
     const drawCalls = await page.evaluate(() => window.__SIM_DEBUG__?.getRenderStats?.()?.drawCalls ?? 0);
     expect(drawCalls).toBeLessThanOrEqual(45);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('33. v0.16.0 Pass 3 — Commercial Restaurant, Van Extension Ladder, Multi-Unit Roof & Floor/Roof 2D Map', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/?debug=1');
+    await waitForSimReady(page);
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Launch Walk-In Cooler Sandbox (rooftop + van extension ladder by default)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.getByRole('button', { name: 'Walk-In Cooler' }).click();
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.applianceId === 'walkin_cooler_med_temp');
+
+    // Roof/Condenser quick-jump starts locked until climbed
+    await expect(page.getByTestId('cam-btn-roof-cond')).toBeDisabled();
+
+    // Check indoor weather exclusion & initial van ladder state
+    const initialRoof = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getWalkinRooftopState?: () => {
+          condenserPlacement: string;
+          ladderType: string;
+          ladderState: string;
+          roofReached: boolean;
+          roofUnitCount: number;
+          decoyIds: string[];
+          drawCalls: number;
+          weatherIndoorExcluded: boolean;
+        };
+      })?.getWalkinRooftopState?.()
+    );
+    expect(initialRoof?.condenserPlacement).toBe('rooftop');
+    expect(initialRoof?.ladderType).toBe('van_extension_ladder');
+    expect(initialRoof?.ladderState).toBe('on_van');
+    expect(initialRoof?.roofUnitCount).toBeGreaterThanOrEqual(3);
+    expect(initialRoof?.weatherIndoorExcluded).toBe(true);
+    expect(initialRoof?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // Unlock keypad door, grab/place extension ladder, climb onto roof -> quick-jumps unlock!
+    await page.evaluate(() => {
+      const dbg = window.__SIM_DEBUG__ as unknown as {
+        unlockEntryObstacle?: () => void;
+        teleportToUnit?: () => void;
+        climbToRoof?: (onRoof?: boolean) => boolean;
+      };
+      dbg.unlockEntryObstacle?.();
+      dbg.teleportToUnit?.();
+      dbg.climbToRoof?.(true);
+    });
+    await sendAndStep(page, { type: 'GRAB_EXTENSION_LADDER' }, 10);
+    await sendAndStep(page, { type: 'PLACE_EXTENSION_LADDER' }, 10);
+    await sendAndStep(page, { type: 'CLIMB_TO_ROOF', onRoof: true }, 15);
+    await expect(page.getByTestId('cam-btn-roof-cond')).toBeEnabled();
+
+    // Inspect a decoy rooftop unit
+    const decoyId = initialRoof?.decoyIds?.[0] ?? 'RTU-1';
+    await sendAndStep(page, { type: 'INSPECT_DECOY_UNIT', unitId: decoyId, action: 'probe' }, 10);
+    await page.waitForFunction(() => Boolean(window.__SIM_DEBUG__?.getSnapshot?.()?.walkin?.decoyWarningMsg));
+
+    // Check active rain weather still keeps draw calls <= 45 and indoor exclusion active
+    await sendAndStep(page, { type: 'SET_SANDBOX_ENVIRONMENT', patch: { weather: 'rain' } }, 15);
+    const weatherStats = await page.evaluate(() =>
+      (window.__SIM_DEBUG__ as unknown as {
+        getWalkinRooftopState?: () => { drawCalls: number; weatherIndoorExcluded: boolean };
+      })?.getWalkinRooftopState?.()
+    );
+    expect(weatherStats?.weatherIndoorExcluded).toBe(true);
+    expect(weatherStats?.drawCalls ?? 999).toBeLessThanOrEqual(45);
+
+    // Open 2D Property Map -> verify Ground Floor <-> Roof layer toggle & zero overflow at 1280x800 + 390x844
+    await page.getByTestId('open-property-map-btn').click();
+    await expect(page.getByTestId('propmap-walkin-ground')).toBeVisible();
+    await page.getByTestId('propmap-layer-roof').click();
+    await expect(page.getByTestId('propmap-walkin-roof')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
+    await page.keyboard.press('Escape');
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

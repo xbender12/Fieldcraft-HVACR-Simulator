@@ -27,10 +27,11 @@ describe('v0.14.0 Pass 2 — 3D Yard Biomes & Milestone Patch Notes', () => {
   });
 
   it('consolidates player-facing Patch Notes cleanly under milestone cards', () => {
-    expect(APP_VERSION).toBe('0.15.0');
-    expect(PATCH_NOTES[0].version).toBe('0.15.0');
+    expect(APP_VERSION).toBe('0.16.0');
+    expect(PATCH_NOTES[0].version).toBe('0.16.0');
+    expect(PATCH_NOTES.some((p) => p.version === '0.15.0')).toBe(true);
     expect(PATCH_NOTES.some((p) => p.version === '0.14.0')).toBe(true);
-    expect(PATCH_NOTES.length).toBeLessThanOrEqual(12);
+    expect(PATCH_NOTES.length).toBeLessThanOrEqual(13);
     expect(PATCH_NOTES.length).toBeGreaterThanOrEqual(8);
   });
 });

@@ -25,6 +25,7 @@ export function PropertyMapPanel({
   onClose
 }: Props) {
   const [copied, setCopied] = useState(false);
+  const [layer, setLayer] = useState<'ground' | 'roof'>('ground');
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -80,6 +81,8 @@ export function PropertyMapPanel({
   const vbH = lot.streetRect.maxZ - vbMinZ + 0.5;
 
   const isCommercial = lot.lotKind === 'commercial';
+  const wl = lot.walkinLayout;
+  const showingRoof = Boolean(wl && layer === 'roof');
   const entryCleared = isCommercial ? doorUnlocked : gateOpen;
   const px = playerPose?.x ?? lot.spawnPose.x;
   const pz = playerPose?.z ?? lot.spawnPose.z;
@@ -112,6 +115,28 @@ export function PropertyMapPanel({
                   ? 'Gate Open'
                   : 'Gate Latched'}
             </span>
+            {wl && (
+              <div style={{ display: 'inline-flex', gap: '4px', marginLeft: '4px' }}>
+                <button
+                  type="button"
+                  data-testid="propmap-layer-ground"
+                  class={layer === 'ground' ? 'active' : ''}
+                  style={{ fontSize: '10px', padding: '2px 7px' }}
+                  onClick={() => setLayer('ground')}
+                >
+                  Ground Floor
+                </button>
+                <button
+                  type="button"
+                  data-testid="propmap-layer-roof"
+                  class={layer === 'roof' ? 'active' : ''}
+                  style={{ fontSize: '10px', padding: '2px 7px' }}
+                  onClick={() => setLayer('roof')}
+                >
+                  Roof
+                </button>
+              </div>
+            )}
           </div>
         </div>
         {!embedded && onClose && (
@@ -327,6 +352,133 @@ export function PropertyMapPanel({
               stroke-linecap="round"
             />
           </g>
+
+          {/* Walk-In Cooler Ground Floor Footprint + Ladder Location */}
+          {wl && !showingRoof && (
+            <g data-testid="propmap-walkin-ground">
+              <rect
+                x={wl.buildingInteriorRect.minX}
+                y={wl.buildingInteriorRect.minZ}
+                width={wl.buildingInteriorRect.maxX - wl.buildingInteriorRect.minX}
+                height={wl.buildingInteriorRect.maxZ - wl.buildingInteriorRect.minZ}
+                fill="rgba(30, 41, 59, 0.78)"
+                stroke="#64748b"
+                stroke-width="0.08"
+              />
+              <rect
+                x={wl.walkinBoxRect.minX}
+                y={wl.walkinBoxRect.minZ}
+                width={wl.walkinBoxRect.maxX - wl.walkinBoxRect.minX}
+                height={wl.walkinBoxRect.maxZ - wl.walkinBoxRect.minZ}
+                fill="rgba(56, 189, 248, 0.36)"
+                stroke="#38bdf8"
+                stroke-width="0.1"
+                rx="0.08"
+              />
+              <text
+                x={(wl.walkinBoxRect.minX + wl.walkinBoxRect.maxX) * 0.5}
+                y={(wl.walkinBoxRect.minZ + wl.walkinBoxRect.maxZ) * 0.5 + 0.14}
+                fill="#e0f2fe"
+                font-size="0.38"
+                text-anchor="middle"
+                font-weight="800"
+              >
+                WALK-IN
+              </text>
+              <rect
+                x={wl.ladderSpot.x - 0.32}
+                y={wl.ladderSpot.z - 0.25}
+                width={0.64}
+                height={0.5}
+                fill="#f59e0b"
+                stroke="#ffffff"
+                stroke-width="0.06"
+                rx="0.06"
+              />
+              <text
+                x={wl.ladderSpot.x}
+                y={wl.ladderSpot.z + 0.72}
+                fill="#fde68a"
+                font-size="0.28"
+                text-anchor="middle"
+                font-weight="700"
+              >
+                {wl.ladderType === 'fixed_roof_ladder' ? 'FIXED LADDER' : 'LADDER SPOT'}
+              </text>
+            </g>
+          )}
+
+          {/* Walk-In Cooler Roof Layer (Parapet, Dashed Walk-In Below, Line-Set, All Units, Ladder Landing) */}
+          {wl && showingRoof && (
+            <g data-testid="propmap-walkin-roof">
+              <rect
+                x={wl.roofRect.minX}
+                y={wl.roofRect.minZ}
+                width={wl.roofRect.maxX - wl.roofRect.minX}
+                height={wl.roofRect.maxZ - wl.roofRect.minZ}
+                fill="#334155"
+                stroke="#cbd5e1"
+                stroke-width="0.18"
+              />
+              <rect
+                x={wl.walkinBoxRect.minX}
+                y={wl.walkinBoxRect.minZ}
+                width={wl.walkinBoxRect.maxX - wl.walkinBoxRect.minX}
+                height={wl.walkinBoxRect.maxZ - wl.walkinBoxRect.minZ}
+                fill="rgba(56, 189, 248, 0.14)"
+                stroke="#38bdf8"
+                stroke-width="0.1"
+                stroke-dasharray="0.28 0.18"
+              />
+              <text
+                x={(wl.walkinBoxRect.minX + wl.walkinBoxRect.maxX) * 0.5}
+                y={wl.walkinBoxRect.maxZ + 0.36}
+                fill="#7dd3fc"
+                font-size="0.27"
+                text-anchor="middle"
+                font-weight="700"
+              >
+                WALK-IN BELOW
+              </text>
+              <circle cx={wl.lineSetPenetration.x} cy={wl.lineSetPenetration.z} r={0.18} fill="#94a3b8" stroke="#f8fafc" stroke-width="0.06" />
+              {wl.roofExhaustCurbs.map((c) => (
+                <rect key={c.id} x={c.x - 0.32} y={c.z - 0.32} width={0.64} height={0.64} fill="#475569" stroke="#94a3b8" stroke-width="0.05" />
+              ))}
+              {wl.roofUnits.map((u) => (
+                <g key={u.id}>
+                  <rect
+                    x={u.x - u.halfW}
+                    y={u.z - u.halfD}
+                    width={u.halfW * 2}
+                    height={u.halfD * 2}
+                    fill="#1e293b"
+                    stroke="#cbd5e1"
+                    stroke-width="0.08"
+                    rx="0.08"
+                  />
+                  <text
+                    x={u.x}
+                    y={u.z + 0.11}
+                    fill="#f8fafc"
+                    font-size="0.24"
+                    text-anchor="middle"
+                    font-weight="700"
+                  >
+                    {u.unitIdTag}
+                  </text>
+                </g>
+              ))}
+              <rect
+                x={wl.ladderSpot.x - 0.34}
+                y={wl.roofRect.maxZ - 0.25}
+                width={0.68}
+                height={0.48}
+                fill="#f59e0b"
+                stroke="#ffffff"
+                stroke-width="0.06"
+              />
+            </g>
+          )}
         </svg>
       </div>
 

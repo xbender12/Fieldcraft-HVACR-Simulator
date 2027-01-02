@@ -196,5 +196,14 @@ export const WALKIN_SANDBOX_TICKET: JobTicket = {
   isOnboarding: false,
   linkedConceptIds: ['pump_down_sequence', 'off_cycle_defrost', 'superheat_dew', 'subcooling_bubble'],
   epaLeakLogRequired: false,
-  environment: makeWalkinEnv('WIC-SBX', 85)
+  environment: {
+    ...makeWalkinEnv('WIC-SBX', 85),
+    seed: 'WIC-4821',
+    propertySeed: 'WIC-4821',
+    seedSource: 'sandbox_rng',
+    lotKind: 'commercial',
+    accessCode: '4821',
+    condenserPlacement: 'rooftop',
+    ladderType: 'van_extension_ladder'
+  }
 };

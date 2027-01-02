@@ -15,7 +15,11 @@ import type {
   PathStyle,
   PropertyLotKind,
   Season,
-  UsDistrictId
+  UsDistrictId,
+  WalkinCondenserPlacement,
+  WalkinCondenserPlacementPref,
+  WalkinLadderType,
+  WalkinLadderTypePref
 } from '@hvac/schema';
 import {
   createSeededRng,
@@ -107,11 +111,51 @@ export interface LotStaticCollider {
   height: number;
 }
 
+export interface RooftopUnitPlacement {
+  id: string;
+  assetId: 'walkin_condenser' | 'decoy_rtu' | 'decoy_condenser_a' | 'decoy_condenser_b';
+  isTarget: boolean;
+  brandName: string;
+  unitIdTag: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  rotationY: number;
+  halfW: number;
+  halfD: number;
+  /** Healthy decoy specs shown when player probes or checks amps on a non-target unit. */
+  decoySummary?: string;
+}
+
+export interface GeneratedWalkinCommercialLayout {
+  condenserPlacement: WalkinCondenserPlacement;
+  ladderType: WalkinLadderType;
+  roofY: number;
+  buildingInteriorRect: Rect2D;
+  walkinBoxRect: Rect2D;
+  roofRect: Rect2D;
+  ladderSpot: {
+    x: number;
+    z: number;
+    rotationY: number;
+    wallSide: 'south' | 'east' | 'west';
+  };
+  lineSetPenetration: { x: number; z: number };
+  targetBrandName: string;
+  targetUnitIdTag: string;
+  tagWeathered: boolean;
+  roofUnits: RooftopUnitPlacement[];
+  roofExhaustCurbs: Array<{ id: string; x: number; z: number; rotationY: number }>;
+}
+
 export interface GeneratedPropertyLot {
   propertySeed: string;
   seedInt: number;
   lotKind: PropertyLotKind;
   isPitcoInterior: boolean;
+  isWalkinCommercial?: boolean;
+  walkinLayout?: GeneratedWalkinCommercialLayout;
   districtId: UsDistrictId;
   season: Season;
   drivewaySide: DrivewaySide;
@@ -142,9 +186,15 @@ export interface GenerateLotOptions {
   seed: string;
   lotKind: PropertyLotKind;
   isPitcoInterior?: boolean;
+  isWalkinCommercial?: boolean;
+  condenserPlacement?: WalkinCondenserPlacementPref;
+  ladderType?: WalkinLadderTypePref;
   districtId?: UsDistrictId;
   season?: Season;
 }
+
+const WALKIN_BRAND_POOL = ['Kolpak Polar-Pak', 'Heatcraft Bohn', 'True Walk-In', 'Master-Bilt'] as const;
+const DECOY_BRAND_POOL = ['Lennox Prodigy', 'Trane Odyssey', 'York Sunline', 'Carrier Weathermaker', 'Daikin Rebel'] as const;
 
 const RESIDENTIAL_SIDING_PALETTE = ['#d8d4ca', '#c8cfd6', '#dfd5c3', '#c9d1c8', '#d6c7bc'];
 const RESIDENTIAL_TRIM_PALETTE = ['#46505b', '#525962', '#5b4b3d', '#3e4c4a'];
@@ -392,6 +442,7 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
   const districtId: UsDistrictId = opts.districtId ?? 'southeast_piedmont';
   const season: Season = opts.season ?? 'summer';
   const isPitcoInterior = opts.lotKind === 'commercial' && Boolean(opts.isPitcoInterior);
+  const isWalkinCommercial = opts.lotKind === 'commercial' && Boolean(opts.isWalkinCommercial);
 
   const drivewaySide: DrivewaySide = rng() < 0.5 ? 'left' : 'right';
   const pathStyle: PathStyle = rng() < 0.5 ? 'straight' : 'l_turn';
@@ -851,11 +902,182 @@ export function generatePropertyLot(opts: GenerateLotOptions): GeneratedProperty
     })
   ];
 
+  // ── Walk-In Cooler Restaurant Back-of-House & Rooftop Layout ───────────────
+  let walkinLayout: GeneratedWalkinCommercialLayout | undefined;
+  if (isWalkinCommercial) {
+    const roofY = 3.25;
+    const condenserPlacement: WalkinCondenserPlacement =
+      opts.condenserPlacement === 'rooftop' || opts.condenserPlacement === 'top_mount'
+        ? opts.condenserPlacement
+        : rng() < 0.65
+          ? 'rooftop'
+          : 'top_mount';
+    const ladderType: WalkinLadderType =
+      opts.ladderType === 'fixed_roof_ladder' || opts.ladderType === 'van_extension_ladder'
+        ? opts.ladderType
+        : rng() < 0.5
+          ? 'fixed_roof_ladder'
+          : 'van_extension_ladder';
+
+    const targetBrandName = WALKIN_BRAND_POOL[Math.floor(rng() * WALKIN_BRAND_POOL.length)];
+    const targetUnitIdTag = `WIC-${String(100 + Math.floor(rng() * 899))}`;
+    const tagWeathered = rng() < 0.4;
+
+    const buildingInteriorRect: Rect2D = {
+      id: 'walkin_kitchen_room',
+      minX: -4.8,
+      maxX: 4.8,
+      minZ: -3.0,
+      maxZ: entryObstacle.z
+    };
+    const boxCenterX = rng() < 0.5 ? -0.35 : 0.35;
+    const walkinBoxRect: Rect2D = {
+      id: 'walkin_box',
+      minX: Number((boxCenterX - 1.53).toFixed(3)),
+      maxX: Number((boxCenterX + 1.53).toFixed(3)),
+      minZ: -1.45,
+      maxZ: 1.09
+    };
+    const roofRect: Rect2D = {
+      id: 'restaurant_roof',
+      minX: -5.2,
+      maxX: 5.2,
+      minZ: -3.3,
+      maxZ: entryObstacle.z + 0.15
+    };
+
+    // Alley wall ladder spot clear of keypad door & parked van
+    const dir = drivewaySide === 'left' ? -1 : 1;
+    const ladderX = -dir * 2.85;
+    const ladderSpot = {
+      x: Number(ladderX.toFixed(2)),
+      z: Number((entryObstacle.z + 0.22).toFixed(2)),
+      rotationY: 0,
+      wallSide: 'south' as const
+    };
+    const lineSetPenetration = {
+      x: Number((boxCenterX + 0.42).toFixed(2)),
+      z: -0.22
+    };
+
+    const roofUnits: RooftopUnitPlacement[] = [];
+    if (condenserPlacement === 'top_mount') {
+      roofUnits.push({
+        id: 'target_walkin_cond',
+        assetId: 'walkin_condenser',
+        isTarget: true,
+        brandName: targetBrandName,
+        unitIdTag: targetUnitIdTag,
+        label: `${targetBrandName} (${targetUnitIdTag}) — Top-Mount Condenser`,
+        x: boxCenterX,
+        y: 2.5,
+        z: -0.25,
+        rotationY: 0,
+        halfW: 0.58,
+        halfD: 0.46
+      });
+    } else {
+      // Target condensing unit aligned close above walk-in box footprint & line-set penetration
+      const targetX = Number((boxCenterX + (rng() - 0.5) * 0.45).toFixed(2));
+      const targetZ = Number((-0.25 + (rng() - 0.5) * 0.45).toFixed(2));
+      roofUnits.push({
+        id: 'target_walkin_cond',
+        assetId: 'walkin_condenser',
+        isTarget: true,
+        brandName: targetBrandName,
+        unitIdTag: targetUnitIdTag,
+        label: `${targetBrandName} (${targetUnitIdTag}) — Cooler Condenser`,
+        x: targetX,
+        y: roofY,
+        z: targetZ,
+        rotationY: 0,
+        halfW: 0.62,
+        halfD: 0.50
+      });
+
+      // Spawn 2–4 decoy rooftop units (total 3–5 rooftop units) clearly separated from target & ladder
+      const decoyCount = 2 + Math.floor(rng() * 3); // 2..4 decoys => 3..5 total
+      const decoyPool: Array<'decoy_rtu' | 'decoy_condenser_a' | 'decoy_condenser_b'> = [
+        'decoy_rtu',
+        'decoy_condenser_a',
+        'decoy_condenser_b',
+        'decoy_condenser_a'
+      ];
+      const decoySlots: Array<{ x: number; z: number; rot: number }> = [
+        { x: -3.25, z: -1.4, rot: 0 },
+        { x: 3.15, z: -1.3, rot: Math.PI },
+        { x: 2.95, z: 1.4, rot: -Math.PI / 2 },
+        { x: -3.35, z: 1.35, rot: Math.PI / 2 }
+      ];
+      const usedBrands = new Set<string>([targetBrandName]);
+      for (let i = 0; i < decoyCount; i++) {
+        const assetId = decoyPool[i % decoyPool.length];
+        const slot = decoySlots[i];
+        const candidates = DECOY_BRAND_POOL.filter((b) => !usedBrands.has(b));
+        const brand = candidates[Math.floor(rng() * candidates.length)] ?? DECOY_BRAND_POOL[i % DECOY_BRAND_POOL.length];
+        usedBrands.add(brand);
+        const tag = assetId === 'decoy_rtu' ? `RTU-${i + 1}` : `AC-${i + 1}`;
+        const amps = (7.4 + rng() * 6.5).toFixed(1);
+        const specLine =
+          assetId === 'decoy_rtu'
+            ? `208/230V Dining RTU • ${amps}A steady • unaffected by cooler controls`
+            : `Healthy Comfort AC • 118/315 psig • ${amps}A steady • wrong unit`;
+        roofUnits.push({
+          id: `decoy_unit_${i + 1}`,
+          assetId,
+          isTarget: false,
+          brandName: brand,
+          unitIdTag: tag,
+          label: `${brand} (${tag})`,
+          x: slot.x,
+          y: roofY,
+          z: slot.z,
+          rotationY: slot.rot,
+          halfW: assetId === 'decoy_rtu' ? 0.95 : 0.62,
+          halfD: assetId === 'decoy_rtu' ? 0.72 : 0.56,
+          decoySummary: specLine
+        });
+      }
+    }
+
+    const exhaustCount = 2 + Math.floor(rng() * 3); // 2..4 instanced roof exhaust curbs
+    const exhaustCandidates = [
+      { x: -1.85, z: -2.45 },
+      { x: 1.75, z: -2.45 },
+      { x: 0.95, z: 2.0 },
+      { x: -1.35, z: 2.0 }
+    ];
+    const roofExhaustCurbs = exhaustCandidates.slice(0, exhaustCount).map((pos, idx) => ({
+      id: `exhaust_curb_${idx}`,
+      x: pos.x,
+      z: pos.z,
+      rotationY: 0
+    }));
+
+    walkinLayout = {
+      condenserPlacement,
+      ladderType,
+      roofY,
+      buildingInteriorRect,
+      walkinBoxRect,
+      roofRect,
+      ladderSpot,
+      lineSetPenetration,
+      targetBrandName,
+      targetUnitIdTag,
+      tagWeathered,
+      roofUnits,
+      roofExhaustCurbs
+    };
+  }
+
   return {
     propertySeed,
     seedInt,
     lotKind: opts.lotKind,
     isPitcoInterior,
+    isWalkinCommercial,
+    walkinLayout,
     districtId,
     season,
     drivewaySide,
@@ -924,6 +1146,39 @@ export function validateGeneratedLot(lot: GeneratedPropertyLot): string[] {
   // Spawn pose must be outside the service van collider
   if (pointInRect(lot.spawnPose.x, lot.spawnPose.z, lot.vanPose.rect, 0.25)) {
     errors.push(`Player spawnPose overlaps service_van rect`);
+  }
+
+  // Walk-In Cooler commercial restaurant & rooftop invariants
+  if (lot.walkinLayout) {
+    const wl = lot.walkinLayout;
+    const target = wl.roofUnits.find((u) => u.isTarget);
+    if (!target) {
+      errors.push('Walk-In commercial lot missing target condenser unit');
+    } else if (wl.condenserPlacement === 'rooftop') {
+      if (wl.roofUnits.length < 3 || wl.roofUnits.length > 5) {
+        errors.push(`Expected 3..5 rooftop units, got ${wl.roofUnits.length}`);
+      }
+      const boxCx = (wl.walkinBoxRect.minX + wl.walkinBoxRect.maxX) * 0.5;
+      const boxCz = (wl.walkinBoxRect.minZ + wl.walkinBoxRect.maxZ) * 0.5;
+      const dist = Math.hypot(target.x - boxCx, target.z - boxCz);
+      if (dist > 1.2) {
+        errors.push(`Target rooftop condenser too far from walk-in box center (${dist.toFixed(2)}m > 1.2m)`);
+      }
+      for (let i = 0; i < wl.roofUnits.length; i++) {
+        for (let j = i + 1; j < wl.roofUnits.length; j++) {
+          const a = wl.roofUnits[i];
+          const b = wl.roofUnits[j];
+          const ox = Math.abs(a.x - b.x) < a.halfW + b.halfW - 0.05;
+          const oz = Math.abs(a.z - b.z) < a.halfD + b.halfD - 0.05;
+          if (ox && oz) {
+            errors.push(`Rooftop units overlap: ${a.id} and ${b.id}`);
+          }
+        }
+      }
+    }
+    if (pointInRect(wl.ladderSpot.x, wl.ladderSpot.z, lot.vanPose.rect, 0.25)) {
+      errors.push('Walk-in ladder spot overlaps service van');
+    }
   }
 
   return errors;

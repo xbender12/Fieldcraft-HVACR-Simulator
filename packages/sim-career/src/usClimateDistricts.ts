@@ -932,3 +932,37 @@ export function pickWeightedCarrierFault(
   }
   return weighted[weighted.length - 1].fault;
 }
+
+/**
+ * Picks a commercial medium-temp Walk-In Cooler fault weighted by regional climate zone.
+ */
+export function pickWeightedWalkinFault(
+  faults: readonly FaultSpec[],
+  city: UsCityProfile,
+  rng: () => number
+): FaultSpec {
+  const pool = faults.filter((f) => f.applianceId === 'walkin_cooler_med_temp');
+  const active = pool.length > 0 ? pool : faults;
+  const dist = city.districtId;
+  const weighted = active.map((f) => {
+    let w = 1.0;
+    if (dist === 'desert_southwest') {
+      if (f.id === 'wic_dirty_condenser' || f.id === 'wic_hpc_tripped' || f.id === 'wic_cond_fan_failed') w = 3.2;
+      else if (f.id === 'wic_contactor_pitted' || f.id === 'wic_start_kit_failed') w = 1.8;
+    } else if (dist === 'humid_gulf_south' || dist === 'southeast_piedmont') {
+      if (f.id === 'wic_evap_coil_iced' || f.id === 'wic_evap_fan_failed' || f.id === 'wic_solenoid_coil_open') w = 2.8;
+      else if (f.id === 'wic_defrost_clock_dead') w = 1.7;
+    } else if (dist === 'cold_northeast_midwest' || dist === 'high_altitude_rockies') {
+      if (f.id === 'wic_defrost_clock_dead' || f.id === 'wic_txv_starved' || f.id === 'wic_low_charge') w = 2.6;
+      else if (f.id === 'wic_lpc_misadjusted') w = 1.9;
+    }
+    return { fault: f, weight: w };
+  });
+  const total = weighted.reduce((acc, w) => acc + w.weight, 0);
+  let r = rng() * total;
+  for (const item of weighted) {
+    r -= item.weight;
+    if (r <= 0) return item.fault;
+  }
+  return weighted[weighted.length - 1].fault;
+}

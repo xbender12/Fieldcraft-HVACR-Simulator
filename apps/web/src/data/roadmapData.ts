@@ -42,7 +42,7 @@ export const ROADMAP_CATEGORIES: readonly RoadmapCategory[] = [
       { name: 'Carrier 24SCA536 Split AC', detail: '3-ton R-454B / R-410A condenser with 1P+shunt contactor, dual cap, scroll comp & 60A disconnect.', status: 'live' },
       { name: 'Pitco SG14 Commercial Gas Fryer', detail: 'Standing-pilot 110k BTU tube-fired fryer with Robertshaw 7000MVRLC valve & oil vat physics.', status: 'live' },
       { name: 'Thin Appliance Plugin Registry', detail: 'Unified worker & 3D render adapters for adding new equipment classes cleanly.', status: 'live' },
-      { name: 'Walk-In Cooler / Freezer', detail: 'Remote condenser, defrost timer, DTFD, TXV bulb placement & 15-lb EPA leak log workflow.', status: 'planned' },
+      { name: 'Walk-In Cooler / Freezer', detail: 'Two-zone pump-down cooler, R-404A/R-448A/R-449A/R-134a, 21 faults, rooftop decoys, ladders & 20 new GLBs.', status: 'live' },
       { name: 'Reach-In Coolers & R-290 Units', detail: 'Delfield-class freezer, SNAP Rule 26 R-290 reach-in & refrigerated prep table.', status: 'planned' },
       { name: 'Ice Machine, Furnace & 460V RTU', detail: 'Wave 2–3 commercial ice maker, gas furnace IFC/flame rod, 3-phase RTU, electric fryer & patio heater.', status: 'planned' }
     ]
@@ -90,7 +90,7 @@ export const ROADMAP_CATEGORIES: readonly RoadmapCategory[] = [
     title: 'Polish & Optimization',
     summary: 'Smooth mobile-first WebGL 2 performance, realistic sound & accessibility.',
     items: [
-      { name: '49/49 Validated Meshopt GLBs', detail: '33 OEM/unit/tool/kit + 16 modular prop kit GLBs, instanced rendering, <= 45 draw calls, Khronos validation & zero silent fallbacks.', status: 'live' },
+      { name: '80/80 Validated Meshopt GLBs', detail: '33 OEM/unit/tool/kit + 16 modular prop kit + 11 tool pack + 20 walk-in/rooftop GLBs, instanced rendering & <= 45 draw calls.', status: 'live' },
       { name: '4-Tier Graphics, LOD & Leak Guards', detail: 'Auto/Potato/Performance/Balanced/Max presets, centralized disposal & flat GPU memory plateaus.', status: 'live' },
       { name: 'Hybrid Realistic Audio Engine', detail: '5 mixer buses, Adventure/Horizon/Goth House menu music & zero-stacking ambient teardown.', status: 'live' },
       { name: 'PWA Offline Cache & CVD Mode', detail: 'Service Worker asset caching, Okabe-Ito colorblind encoding & mobile 390×844 layout.', status: 'live' },

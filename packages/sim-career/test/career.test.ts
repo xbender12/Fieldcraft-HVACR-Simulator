@@ -45,6 +45,7 @@ import {
   meetsRankRequirement,
   mulberry32,
   pickWeightedCarrierFault,
+  pickWeightedWalkinFault,
   purchaseTool,
   rankFromXp,
   relocateCareerCity,
@@ -1667,5 +1668,61 @@ describe('v0.14.0 Pass 1 — U.S. Climate Districts, Weather Surge & Relocation 
     expect(legacy.completedTicketIds).toEqual(['OB-01']);
     expect(legacy.selectedCityId).toBe(DEFAULT_CAREER_CITY_ID);
     expect(legacy.activeWeather?.cityId).toBe(DEFAULT_CAREER_CITY_ID);
+  });
+
+  it('integrates climate-weighted Walk-In Cooler jobs across districts in Daily Dispatch', () => {
+    const mkFault = (id: string, applianceId: string) => ({
+      id,
+      title: id,
+      applianceId,
+      targetPartId: 'part',
+      severity: 'intermediate' as const,
+      category: 'airflow' as const,
+      parameterMutations: {},
+      visualCueId: 'cue',
+      symptoms: ['Box warming'],
+      rootCauseExplanation: 'root',
+      recommendedRepairAction: 'fix',
+      requiredBaselineTools: ['meter' as const],
+      linkedConceptIds: [],
+      compatibleSecondaryFaultIds: []
+    });
+    const acFaults = [mkFault('ac_dirty_condenser', 'carrier_24sca536_3ton')];
+    const pitcoFaults = [mkFault('pitco_weak_thermopile', PITCO_SG14_APPLIANCE_ID)];
+    const wicFaults = [
+      mkFault('wic_dirty_condenser', 'walkin_cooler_med_temp'),
+      mkFault('wic_hpc_tripped', 'walkin_cooler_med_temp'),
+      mkFault('wic_cond_fan_failed', 'walkin_cooler_med_temp'),
+      mkFault('wic_evap_coil_iced', 'walkin_cooler_med_temp'),
+      mkFault('wic_solenoid_coil_open', 'walkin_cooler_med_temp'),
+      mkFault('wic_defrost_clock_dead', 'walkin_cooler_med_temp')
+    ];
+
+    const phx = getUsCityById('phoenix_az');
+    const mia = getUsCityById('miami_fl');
+    let phxHeatFaults = 0;
+    let miaHumidFaults = 0;
+    let s = 12345;
+    const nextRng = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < 120; i++) {
+      const fP = pickWeightedWalkinFault(wicFaults, phx, nextRng);
+      if (fP.id === 'wic_dirty_condenser' || fP.id === 'wic_hpc_tripped' || fP.id === 'wic_cond_fan_failed') phxHeatFaults++;
+      const fM = pickWeightedWalkinFault(wicFaults, mia, nextRng);
+      if (fM.id === 'wic_evap_coil_iced' || fM.id === 'wic_solenoid_coil_open') miaHumidFaults++;
+    }
+    expect(phxHeatFaults).toBeGreaterThan(60);
+    expect(miaHumidFaults).toBeGreaterThan(35);
+
+    const cal = advanceCareerCalendar(createInitialCareerCalendar('phoenix_az'), 1); // Day 2 => specialty Walk-In
+    const calls = generateDailyDispatchCalls(acFaults, pitcoFaults, cal, 'phoenix_az', undefined, 'WIC-TEST', wicFaults);
+    expect(calls.length).toBe(4);
+    const wicCall = calls[3];
+    expect(wicCall.ticket.applianceId).toBe('walkin_cooler_med_temp');
+    expect(['R-404A', 'R-448A', 'R-449A', 'R-134a']).toContain(wicCall.ticket.refrigerantOverride);
+    expect(wicCall.ticket.requiredSpecialtyToolId).toBe('manifold_fieldpiece_sm482v');
+    expect(wicCall.ticket.basePayoutUsd).toBeGreaterThanOrEqual(165);
   });
 });

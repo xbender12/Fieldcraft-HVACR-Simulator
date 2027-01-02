@@ -286,6 +286,12 @@ export interface CareerCalendarState {
   regionId: string;
 }
 
+export type WalkinCondenserPlacement = 'rooftop' | 'top_mount';
+export type WalkinCondenserPlacementPref = 'seed_auto' | WalkinCondenserPlacement;
+export type WalkinLadderType = 'fixed_roof_ladder' | 'van_extension_ladder';
+export type WalkinLadderTypePref = 'seed_auto' | WalkinLadderType;
+export type WalkinLadderState = 'on_van' | 'carrying' | 'deployed' | 'fixed';
+
 export interface ScenarioEnvironmentConfig {
   seed: string;
   seedSource: EnvironmentSeedSource;
@@ -306,6 +312,8 @@ export interface ScenarioEnvironmentConfig {
   lotKind?: PropertyLotKind;
   propertySeed?: string;
   accessCode?: string;
+  condenserPlacement?: WalkinCondenserPlacementPref;
+  ladderType?: WalkinLadderTypePref;
 }
 
 export type RefrigerantId =
@@ -1260,6 +1268,14 @@ export interface WalkinSnapshot {
   timerCoverOpen: boolean;
   brandName: string;
   unitIdTag: string;
+  condenserPlacement: WalkinCondenserPlacement;
+  ladderType: WalkinLadderType;
+  ladderState: WalkinLadderState;
+  roofReached: boolean;
+  targetBrandName: string;
+  targetUnitIdTag: string;
+  tagWeathered: boolean;
+  decoyWarningMsg?: string | null;
   surfaceTemps: WalkinSurfaceTemps;
 }
 
@@ -1308,6 +1324,8 @@ export type SandboxEnvironmentPatch = Partial<
     | 'lotKind'
     | 'propertySeed'
     | 'accessCode'
+    | 'condenserPlacement'
+    | 'ladderType'
   >
 > & {
   applySeedFault?: boolean;
@@ -1397,7 +1415,11 @@ export type SimCommand =
   | { type: 'RESET_WALKIN_HPC' }
   | { type: 'DEICE_EVAP_COIL' }
   | { type: 'CLEAN_WALKIN_CONDENSER' }
-  | { type: 'REPLACE_WALKIN_PART'; part: WalkinSwapPartKey };
+  | { type: 'REPLACE_WALKIN_PART'; part: WalkinSwapPartKey }
+  | { type: 'GRAB_EXTENSION_LADDER' }
+  | { type: 'PLACE_EXTENSION_LADDER' }
+  | { type: 'CLIMB_TO_ROOF'; onRoof: boolean }
+  | { type: 'INSPECT_DECOY_UNIT'; unitId: string; action: 'probe' | 'swap' };
 
 export interface InvoiceBreakdown {
   ticketId: string;

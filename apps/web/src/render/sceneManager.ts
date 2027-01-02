@@ -590,21 +590,24 @@ export class SceneManager {
     this.hasExplicitEnvironment = true;
     const isPitco = this.activeApplianceKind === 'pitco_sg14';
     const isWalkin = this.activeApplianceKind === 'walkin_cooler';
-    const useProceduralLot = !isWalkin && env.seedSource !== 'tutorial_fixed';
-    const fenceSuppressChanged = this.yardLayout?.setSuppressOuterFences(useProceduralLot && !isPitco) ?? false;
-    this.rig?.setProceduralLotActive(useProceduralLot && !isPitco);
+    const useProceduralLot = env.seedSource !== 'tutorial_fixed';
+    const fenceSuppressChanged = this.yardLayout?.setSuppressOuterFences(useProceduralLot && !isPitco && !isWalkin) ?? false;
+    this.rig?.setProceduralLotActive(useProceduralLot && !isPitco && !isWalkin);
     const layoutChanged = (this.getActiveAdapter()?.applyEnvironment(env) ?? false) || fenceSuppressChanged;
     let lotRebuilt = false;
     if (useProceduralLot && this.proceduralLot) {
-      const lotKind = env.lotKind ?? (isPitco ? 'commercial' : 'residential');
+      const lotKind = isWalkin ? 'commercial' : (env.lotKind ?? (isPitco ? 'commercial' : 'residential'));
       const propSeed = env.propertySeed ?? env.seed;
-      const lotKey = `${lotKind}|${isPitco ? 'pitco' : 'carrier'}|${propSeed}|${env.districtId ?? ''}|${env.season}`;
+      const lotKey = `${lotKind}|${isWalkin ? 'walkin' : isPitco ? 'pitco' : 'carrier'}|${propSeed}|${env.districtId ?? ''}|${env.season}|${env.condenserPlacement ?? 'seed_auto'}|${env.ladderType ?? 'seed_auto'}`;
       if (!this.proceduralLot.isActive() || this.lastSpawnedLotKey !== lotKey) {
         this.lastSpawnedLotKey = lotKey;
         const generated = generatePropertyLot({
           seed: propSeed,
           lotKind,
           isPitcoInterior: isPitco,
+          isWalkinCommercial: isWalkin,
+          condenserPlacement: env.condenserPlacement,
+          ladderType: env.ladderType,
           districtId: env.districtId ?? 'southeast_piedmont',
           season: env.season
         });
@@ -612,6 +615,25 @@ export class SceneManager {
         const palette = resolveYardBiomePalette(env.districtId, env.season, env.weather, env.timeOfDay);
         this.proceduralLot.applyBiomePalette(palette);
         this.callbacks.onLotChanged?.(generated);
+        if (generated.walkinLayout && this.walkinRig) {
+          const wl = generated.walkinLayout;
+          const target = wl.roofUnits.find((u) => u.isTarget);
+          this.walkinRig.setCondenserPlacement(
+            wl.condenserPlacement,
+            wl.condenserPlacement === 'rooftop' && target ? [target.x, target.y, target.z] : undefined
+          );
+          this.walkinRig.applyBrandBadge(wl.targetBrandName, wl.targetUnitIdTag, wl.tagWeathered);
+          this.weatherParticles?.setIndoorExclusionBox({
+            minX: wl.buildingInteriorRect.minX,
+            maxX: wl.buildingInteriorRect.maxX,
+            minY: 0,
+            maxY: wl.roofY,
+            minZ: wl.buildingInteriorRect.minZ,
+            maxZ: wl.buildingInteriorRect.maxZ
+          });
+        } else {
+          this.weatherParticles?.setIndoorExclusionBox(null);
+        }
         if (!isPitco && this.rig) {
           this.rig.root.traverse((obj) => {
             if (obj.name === 'GLB_SERVICE_VAN' || obj.userData?.kind === 'service_van') {
@@ -662,6 +684,8 @@ export class SceneManager {
       }
     } else if (this.proceduralLot?.isActive()) {
       this.proceduralLot.deactivate();
+      this.weatherParticles?.setIndoorExclusionBox(null);
+      this.walkinRig?.setCondenserPlacement('top_mount');
       this.lastSpawnedLotKey = '';
       this.arrivalReached = true;
       this.callbacks.onLotChanged?.(null);
@@ -2542,13 +2566,50 @@ export class SceneManager {
     this.callbacks.onArrivalReached?.();
   }
 
-  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | 'blocked_entry' | null {
+  public climbToRoof(onRoof = true): boolean {
+    const wl = this.proceduralLot?.getLot()?.walkinLayout;
+    if (!wl) {
+      this.setCameraPreset(onRoof ? 'gauges' : 'exterior');
+      return true;
+    }
+    const tgt = wl.roofUnits.find((u) => u.isTarget);
+    this.controlMode = 'work';
+    this.controls.enabled = true;
+    if (onRoof && tgt) {
+      this.camera.position.set(tgt.x + 1.85, tgt.y + 1.65, tgt.z + 2.35);
+      this.controls.target.set(tgt.x, tgt.y + 0.35, tgt.z);
+      this.controls.update();
+    } else {
+      this.setCameraPreset('exterior');
+    }
+    return true;
+  }
+
+  public interactAimedOrEnterWork(): CameraPresetKey | 'service_van' | 'yard_gate' | 'keypad_box' | 'clutter_bin' | 'blocked_entry' | 'van_ladder_stowed' | 'ladder_drop_zone' | 'roof_ladder' | 'rooftop_decoy' | null {
     if (this.controlMode !== 'walk') return null;
     this.updateCenterAim();
     if (this.currentAim?.kind === 'yard_gate' && this.proceduralLot) {
       const open = this.proceduralLot.toggleGate();
       this.callbacks.onGateToggle?.(open);
       return 'yard_gate';
+    }
+    if (
+      (this.currentAim?.kind === 'van_ladder_stowed' ||
+        this.currentAim?.kind === 'ladder_drop_zone' ||
+        this.currentAim?.kind === 'roof_ladder' ||
+        this.currentAim?.kind === 'rooftop_decoy') &&
+      this.currentAim
+    ) {
+      this.callbacks.onClickObject(
+        {
+          kind: this.currentAim.kind,
+          label: this.currentAim.label,
+          unitId: (this.currentAim as { unitId?: string }).unitId
+        },
+        false,
+        0
+      );
+      return this.currentAim.kind;
     }
     if ((this.currentAim?.kind === 'keypad_box' || this.currentAim?.kind === 'commercial_door') && this.proceduralLot) {
       if (!this.proceduralLot.isDoorUnlocked()) {
@@ -2851,6 +2912,30 @@ export class SceneManager {
         };
       },
       unlockEntryObstacle: () => this.unlockEntryObstacle(),
+      getWalkinRooftopState: () => {
+        const lot = this.proceduralLot?.getLot();
+        const wl = lot?.walkinLayout;
+        const w = this.latestSnapshot?.walkin;
+        const tgt = wl?.roofUnits.find((u) => u.isTarget);
+        return {
+          condenserPlacement: w?.condenserPlacement ?? wl?.condenserPlacement ?? 'top_mount',
+          ladderType: w?.ladderType ?? wl?.ladderType ?? 'fixed_roof_ladder',
+          ladderState: w?.ladderState ?? this.proceduralLot?.getWalkinLadderState() ?? 'fixed',
+          roofReached: Boolean(w?.roofReached),
+          roofUnitCount: wl?.roofUnits.length ?? 1,
+          targetUnitPos: tgt ? [tgt.x, tgt.y, tgt.z] : null,
+          decoyIds: (wl?.roofUnits ?? []).filter((u) => !u.isTarget).map((u) => `${u.brandName} (${u.unitIdTag})`),
+          drawCalls: this.renderer.info.render.calls,
+          weatherIndoorExcluded: Boolean(
+            wl && this.weatherParticles?.isIndoorExcluded(
+              (wl.buildingInteriorRect.minX + wl.buildingInteriorRect.maxX) * 0.5,
+              1.5,
+              (wl.buildingInteriorRect.minZ + wl.buildingInteriorRect.maxZ) * 0.5
+            )
+          )
+        };
+      },
+      climbToRoof: (onRoof = true) => this.climbToRoof(onRoof),
       openKeypadForActiveLot: () => {
         if (!this.proceduralLot?.isActive()) return false;
         const lot = this.proceduralLot.getLot();
@@ -3122,6 +3207,9 @@ export class SceneManager {
           this.camera.position,
           effectiveLod
         );
+        if (this.activeApplianceKind === 'walkin_cooler' && this.latestSnapshot.walkin && this.proceduralLot?.isActive()) {
+          this.proceduralLot.syncWalkinLadderVisuals(this.latestSnapshot.walkin.ladderState);
+        }
         this.bagActor.update(
           dt,
           this.elapsedSec,

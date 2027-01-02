@@ -23,12 +23,12 @@ const CLOSE_UP_WORK_ZONES = new Set<string>([
   'compressor'
 ]);
 
-const YARD_MIN_X = -4.2;
-const YARD_MAX_X = 4.2;
+const YARD_MIN_X = -5.4;
+const YARD_MAX_X = 5.4;
 const YARD_MIN_Y = 0.05;
-const YARD_MAX_Y = 4.35;
-const YARD_MIN_Z = -0.45;
-const YARD_MAX_Z = 4.4;
+const YARD_MAX_Y = 6.8;
+const YARD_MIN_Z = -3.4;
+const YARD_MAX_Z = 10.6;
 
 // Strict Carrier AC cabinet & open electrical bay exclusion volume
 const BAY_EX_MIN_X = -0.58;
@@ -99,6 +99,26 @@ export class OutdoorWeatherParticles {
   private activeMode: ActiveWeatherParticleMode = 'none';
   private densityFactor = 1.0;
   private elapsedSec = 0;
+  private indoorExclusionBox: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  } | null = null;
+
+  public setIndoorExclusionBox(
+    box: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } | null
+  ): void {
+    this.indoorExclusionBox = box;
+  }
+
+  public isIndoorExcluded(x: number, y: number, z: number): boolean {
+    const b = this.indoorExclusionBox;
+    if (!b) return false;
+    return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY && z >= b.minZ && z <= b.maxZ;
+  }
 
   constructor() {
     this.root.name = 'OutdoorWeatherParticles';
@@ -251,6 +271,19 @@ export class OutdoorWeatherParticles {
     camPos: THREE.Vector3,
     isCloseUp: boolean
   ): [number, number, number] {
+    // Strictly exclude restaurant back-of-house kitchen & walk-in cooler box interior
+    const indoor = this.indoorExclusionBox;
+    if (
+      indoor &&
+      x >= indoor.minX &&
+      x <= indoor.maxX &&
+      y >= indoor.minY &&
+      y <= indoor.maxY &&
+      z >= indoor.minZ &&
+      z <= indoor.maxZ
+    ) {
+      y = indoor.maxY + 0.25;
+    }
     // Keep open Carrier electrical bay & immediate unit cavity clear of streaks/flakes
     if (
       x > BAY_EX_MIN_X &&
@@ -275,6 +308,16 @@ export class OutdoorWeatherParticles {
 
   public update(dtRaw: number, camPos: THREE.Vector3, activeWorkZone: string | null): void {
     if (this.activeMode === 'none' || !this.root.visible) return;
+    // Hide all outdoor particles while camera is strictly inside restaurant/walk-in box
+    if (this.isIndoorExcluded(camPos.x, camPos.y, camPos.z)) {
+      this.rainLines.visible = false;
+      this.snowPoints.visible = false;
+      this.dustPoints.visible = false;
+      return;
+    }
+    this.rainLines.visible = this.activeMode === 'rain';
+    this.snowPoints.visible = this.activeMode === 'snow';
+    this.dustPoints.visible = this.activeMode === 'dust_haze';
     const dt = Math.min(0.05, Math.max(0, dtRaw));
     if (dt === 0) return;
     this.elapsedSec += dt;
