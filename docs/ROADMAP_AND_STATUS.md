@@ -1,8 +1,14 @@
 # Roadmap & Implementation Status (`ROADMAP_AND_STATUS.md`)
 
-Honest status tracker distinguishing what is **live and verified** today (`v0.15.0`) from what is **planned next**.
+Honest status tracker distinguishing what is **live and verified** today (`v0.15.0` shipped; `v0.16.0` Pass 1 WIP assets added) from what is **planned next**.
 
 > **Milestone Versioning Convention:** Group multi-pass feature work under a single milestone version (e.g., `v0.14.0` covers both Pass 1 Territory Map/Economy and Pass 2 3D Biomes/Active Weather) instead of issuing micro-patch numbers per pass. Player-facing Patch Notes roll older micro-patches into crisp milestone cards while `docs/CHANGELOG.md` and git tags retain full history.
+
+## In Progress (`v0.16.0` — Commercial Walk-In Cooler, 3-Pass Rollout)
+
+- [x] **Pass 1 — Blender 3D Asset Kit & Manifest (WIP)**: 20 scalar-PBR Meshopt `.glb` assets (`~271 KB` total, `0` embedded images, **`80/80` validated GLBs**) covering `walkin_box`, `walkin_evap`, 5 indoor swappable parts, `walkin_condenser`, 5 outdoor swappable parts, 3 access ladders, 3 rooftop decoy units, and `roof_curb_exhaust`, registered in `apps/web/src/data/walkinAssetManifest.ts` with exact measured footprints, sockets, material hooks, and clearance envelopes.
+- [ ] **Pass 2 — Physics, Electrical/Defrost Loop & Faults**: Planned next.
+- [ ] **Pass 3 — Two-Zone Scene Integration, Ladder/Roof Access & UI**: Planned next.
 
 ## Implemented & Verified (`v0.15.0` — Modular Prop Kit, Seeded Procedural Lots, Arrival Obstacles, Floaty Clutter Bins & 2D Property Map)
 

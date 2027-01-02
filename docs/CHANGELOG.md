@@ -2,6 +2,20 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.16.0] - 2027-01-01 (Pass 1 WIP — Walk-In Cooler & Rooftop 3D Asset Kit)
+
+### Added
+- **Walk-In Cooler, Remote Condensing Unit, Swappable Parts & Rooftop/Ladder `.glb` Pack (`assets/blender/walkin/`, `assets/blender/rooftop/`, `apps/web/public/models/walkin/`, `apps/web/public/models/rooftop/`)**:
+  - Authored via `blender_blender`, Meshopt-optimized (only the 2 new directories so existing 60 GLBs stayed untouched), and validated **20 low-poly scalar-PBR `.glb` assets** (`~271 KB` total, `0` embedded images, **`80/80` validated GLBs**, all strictly under per-asset triangle ceilings):
+    - **Walk-In Enclosure & Evaporator (2)**: `walkin_box.glb` (`1,216` tris, hinged `WALKIN_DOOR` w/ `SAFETY_RELEASE_ROD`, semi-transparent `STRIP_CURTAIN`, `CEILING_LIGHT`, shelving/kegs, `6` `SOCK_*`), `walkin_evap.glb` (`1,544` tris, ADT090 dual-fan unit cooler w/ removable `EVAP_FAN_GUARD`, hinged `EVAP_ELEC_PANEL`, toggleable `EVAP_FROST_ICE`, `EVAP_BRAND_BADGE`, `9` `SOCK_*`).
+    - **Swappable Indoor Parts (5)**: `evap_fan_motor` (`228`), `txv_valve` (`304`), `solenoid_valve` (`220`), `room_thermostat` (`240`), `defrost_timer` (`428`, Paragon 8145, hinged `TIMER_COVER` + `6` terminals).
+    - **Remote Condensing Unit (1)**: `walkin_condenser.glb` (`940` tris, `COND_WEATHER_HOOD`, `COND_ELEC_COVER`, `COND_COIL`, `SIGHT_GLASS_INDICATOR`, `COND_BRAND_BADGE`, `COND_ID_TAG`, `8` `SOCK_*`).
+    - **Swappable Outdoor Parts (5)**: `walkin_compressor` (`492`), `condenser_fan_motor` (`284`), `walkin_contactor` (`232`), `walkin_start_kit` (`204`), `dual_pressure_control` (`232`, Johnson P70).
+    - **Rooftop Access & Multi-Unit Decoy Kit (7)**: `ext_ladder_stowed` (`288`), `ext_ladder_deployed` (`276`), `fixed_roof_ladder` (`604`), `decoy_rtu` (`556`), `decoy_condenser_a` (`396`), `decoy_condenser_b` (`404`), `roof_curb_exhaust` (`228`, instancing-friendly).
+  - Visually inspected Blender thumbnails for `walkin_box` (exterior & open-door interior sightlines), `walkin_evap`, `walkin_condenser`, `fixed_roof_ladder`, and `decoy_rtu`.
+- **Asset Manifest & Binary Verification Tests (`apps/web/src/data/walkinAssetManifest.ts`, `walkinAssetManifest.test.ts`)**:
+  - Exported typed `WALKIN_ROOFTOP_ASSETS`, `WALKIN_ASSET_BY_ID`, and `WALKIN_LAYOUT_CLEARANCES` with exact measured glTF footprints, triangle budgets, interactive/toggleable nodes, material hooks, and `SOCK_*` coordinates for Pass 2 & Pass 3. Added Vitest binary GLB check verifying all 20 files exist and every declared node/socket matches the exported `.glb` JSON chunk.
+
 ## [0.15.0] - 2027-01-01
 
 ### Added
