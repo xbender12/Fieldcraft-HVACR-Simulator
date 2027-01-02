@@ -13,9 +13,11 @@ import { getAppliancePlugin } from '@hvac/catalog';
 import { CarrierSplitAcRig } from './appliances/carrierSplitAc.js';
 import type { SwapColliderOptions } from './appliances/partSwapController.js';
 import { PitcoSg14Rig } from './appliances/pitcoSg14.js';
+import { WalkInCoolerRig } from './appliances/walkinCooler.js';
 import {
   createCarrierRenderAdapter,
   createPitcoRenderAdapter,
+  createWalkInRenderAdapter,
   type RenderApplianceAdapter
 } from './appliances/applianceRegistry.js';
 import {
@@ -169,6 +171,7 @@ export class SceneManager {
   private sunLight!: THREE.DirectionalLight;
   private rig: CarrierSplitAcRig | null = null;
   private pitcoRig: PitcoSg14Rig | null = null;
+  private walkinRig: WalkInCoolerRig | null = null;
   private kitchenLayout: KitchenLayout | null = null;
   private yardLayout: YardLayout | null = null;
   private applianceAdapters = new Map<ApplianceKind, RenderApplianceAdapter>();
@@ -480,6 +483,26 @@ export class SceneManager {
     this.rebuildRaycastPool();
   }
 
+  private ensureWalkInReady(): void {
+    if (this.walkinRig) return;
+    this.walkinRig = new WalkInCoolerRig();
+    const walkinAdapter = createWalkInRenderAdapter(this.walkinRig);
+    this.applianceAdapters.set('walkin_cooler', walkinAdapter);
+    walkinAdapter.setVisible(this.activeApplianceKind === 'walkin_cooler');
+    this.jobsiteGroup.add(this.walkinRig.root);
+
+    if (this.resolvedConfig) {
+      walkinAdapter.applyGraphicsTier(this.resolvedConfig, this.lightingRig.getMicroMaps());
+    }
+    if (this.modelRegistry) {
+      void this.walkinRig.loadGlbAssets(this.modelRegistry).then(() => {
+        this.rebuildRaycastPool();
+        this.renderer.shadowMap.needsUpdate = true;
+      });
+    }
+    this.rebuildRaycastPool();
+  }
+
   private getActiveAdapter(): RenderApplianceAdapter | null {
     return this.applianceAdapters.get(this.activeApplianceKind) ?? null;
   }
@@ -500,6 +523,9 @@ export class SceneManager {
     this.activeApplianceKind = kind;
     if (kind === 'pitco_sg14') {
       this.ensureKitchenReady();
+    } else if (kind === 'walkin_cooler') {
+      this.ensureWalkInReady();
+      this.proceduralLot?.deactivate();
     }
     for (const [adapterKind, adapter] of this.applianceAdapters.entries()) {
       adapter.setVisible(adapterKind === kind);
@@ -518,8 +544,13 @@ export class SceneManager {
         );
         this.meterActor.root.rotation.y = meterPose.rotationY;
       }
-      if (this.manifoldActor && !active.supportsManifold) {
-        this.manifoldActor.root.visible = false;
+      if (this.manifoldActor) {
+        this.manifoldActor.root.visible = active.supportsManifold && this.toolDeploy.manifold;
+        if (kind === 'walkin_cooler') {
+          this.manifoldActor.root.position.set(0.05, 2.5, -0.2);
+        } else {
+          this.manifoldActor.root.position.set(0, 0, 0);
+        }
       }
     }
     if (this.hasExplicitEnvironment) {
@@ -558,7 +589,8 @@ export class SceneManager {
   public applyScenarioEnvironment(env: ScenarioEnvironmentConfig): void {
     this.hasExplicitEnvironment = true;
     const isPitco = this.activeApplianceKind === 'pitco_sg14';
-    const useProceduralLot = env.seedSource !== 'tutorial_fixed';
+    const isWalkin = this.activeApplianceKind === 'walkin_cooler';
+    const useProceduralLot = !isWalkin && env.seedSource !== 'tutorial_fixed';
     const fenceSuppressChanged = this.yardLayout?.setSuppressOuterFences(useProceduralLot && !isPitco) ?? false;
     this.rig?.setProceduralLotActive(useProceduralLot && !isPitco);
     const layoutChanged = (this.getActiveAdapter()?.applyEnvironment(env) ?? false) || fenceSuppressChanged;
@@ -816,6 +848,9 @@ export class SceneManager {
     if (this.activeApplianceKind === 'pitco_sg14') {
       return (this.pitcoRig?.partSwapController ?? null) as ReturnType<SceneManager['getActiveSwapController']>;
     }
+    if (this.activeApplianceKind === 'walkin_cooler') {
+      return null;
+    }
     return (this.rig?.partSwapController ?? null) as ReturnType<SceneManager['getActiveSwapController']>;
   }
 
@@ -834,6 +869,7 @@ export class SceneManager {
   }
 
   private getActiveWireRig() {
+    if (this.activeApplianceKind === 'walkin_cooler') return null;
     return this.activeApplianceKind === 'pitco_sg14' ? this.pitcoRig : this.rig;
   }
 
@@ -1007,9 +1043,11 @@ export class SceneManager {
     this.beaconTargetKey = spec.kind === 'macro' ? targetId : null;
 
     this.rig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
-    this.rig?.setHighlightTarget(spec.kind === 'micro' && this.activeApplianceKind !== 'pitco_sg14' ? targetId : null);
+    this.rig?.setHighlightTarget(spec.kind === 'micro' && this.activeApplianceKind === 'carrier_24sca536' ? targetId : null);
     this.pitcoRig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
     this.pitcoRig?.setHighlightTarget(spec.kind === 'micro' && this.activeApplianceKind === 'pitco_sg14' ? targetId : null);
+    this.walkinRig?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
+    this.walkinRig?.setHighlightTarget(spec.kind === 'micro' && this.activeApplianceKind === 'walkin_cooler' ? targetId : null);
     this.meterActor?.setHighlightConfig(this.highlightColorHex, this.highlightBrightness);
     this.meterActor?.setDirectHighlight(spec.kind === 'micro' && targetId === 'meter_dial');
     this.bagActor?.setHighlightTarget(
@@ -3090,8 +3128,8 @@ export class SceneManager {
           ws,
           this.camera.position,
           effectiveLod,
-          isPitco ? 0 : this.rig.getSettledTrayMask(),
-          isPitco ? [] : this.rig.getTraySlotScrewIds(),
+          this.activeApplianceKind === 'carrier_24sca536' ? this.rig.getSettledTrayMask() : 0,
+          this.activeApplianceKind === 'carrier_24sca536' ? this.rig.getTraySlotScrewIds() : [],
           { meter: this.toolDeploy.meter, manifold: supportsManifold && this.toolDeploy.manifold }
         );
         this.meterActor.update(
@@ -3165,6 +3203,9 @@ export class SceneManager {
             this.partOverlay?.hide();
             anchorMode = 'above';
             hasProjPos = activeAdapter?.getBeaconWorldPos('bag_body', this.beaconVec) ?? false;
+          } else if (this.activeApplianceKind === 'walkin_cooler' && this.walkinRig) {
+            this.partOverlay?.hide();
+            hasProjPos = this.walkinRig.getBeaconWorldPos(tid, this.beaconVec);
           } else if (isPitco && this.pitcoRig) {
             const ov = this.pitcoRig.resolveOverlayTarget(tid, this.beaconVec, this.overlayMat);
             if (ov.mode === 'overlay') {
@@ -3338,6 +3379,7 @@ export class SceneManager {
     this.yardLayout = null;
     this.pitcoRig = null;
     this.kitchenLayout = null;
+    this.walkinRig = null;
     this.bagActor?.dispose();
     this.meterActor?.dispose();
     this.manifoldActor?.dispose();

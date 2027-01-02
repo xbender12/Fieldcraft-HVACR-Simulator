@@ -631,3 +631,28 @@ describe('Pitco SG14 Oil Vat Thermal & Runaway Model', () => {
     }
   });
 });
+
+describe('R-448A & R-449A High-Glide Multi-Refrigerant PT Curves', () => {
+  it('matches sea-level Bubble/Dew pressures and ~9–10°F temperature glide', () => {
+    // R-448A reference points (25°F & 105°F)
+    expect(satPsigFromTempF('R-448A', 25, 'bubble', 0)).toBeCloseTo(64.8, 0);
+    expect(satPsigFromTempF('R-448A', 25, 'dew', 0)).toBeCloseTo(50.7, 0);
+    expect(satPsigFromTempF('R-448A', 105, 'bubble', 0)).toBeCloseTo(262.0, 0);
+    expect(satPsigFromTempF('R-448A', 105, 'dew', 0)).toBeCloseTo(231.0, 0);
+    expect(
+      satPsigFromTempF('R-448A', 25, 'bubble', 0) - satPsigFromTempF('R-448A', 25, 'dew', 0)
+    ).toBeGreaterThan(10);
+
+    // R-449A reference points
+    expect(satPsigFromTempF('R-449A', 25, 'bubble', 0)).toBeCloseTo(64.0, 0);
+    expect(satPsigFromTempF('R-449A', 25, 'dew', 0)).toBeCloseTo(50.4, 0);
+    expect(satPsigFromTempF('R-449A', 105, 'bubble', 0)).toBeCloseTo(259.0, 0);
+    expect(satPsigFromTempF('R-449A', 105, 'dew', 0)).toBeCloseTo(229.0, 0);
+  });
+
+  it('shifts gauge pressure upward by ~2.6 psig at 5,280 ft Denver elevation', () => {
+    const sea = satPsigFromTempF('R-448A', 25, 'dew', 0);
+    const denver = satPsigFromTempF('R-448A', 25, 'dew', 5280);
+    expect(denver - sea).toBeCloseTo(2.6, 0);
+  });
+});

@@ -14,6 +14,7 @@ import {
   SimSnapshot,
   SwappablePartKey,
   TimeOfDay,
+  WALKIN_SWAP_PART_KEYS,
   WeatherMood,
   YardLayoutPreset
 } from '@hvac/schema';
@@ -25,7 +26,10 @@ import {
   PITCO_SANDBOX_TICKET,
   PITCO_SG14_FAULTS,
   QUIZ_BANK,
-  SPLIT_AC_FAULTS
+  SPLIT_AC_FAULTS,
+  WALKIN_COOLER_FAULTS,
+  WALKIN_ONBOARDING_TICKETS,
+  WALKIN_SANDBOX_TICKET
 } from '@hvac/catalog';
 import {
   createFollowUpResumeTicket,
@@ -58,6 +62,7 @@ import {
   TabletTargetTab
 } from './tutorialGuidance.js';
 import { HotSidePocketCardContent } from './HotSidePocketCardModal.js';
+import { CoolerPocketCardContent } from './CoolerPocketCardModal.js';
 
 export type TabletTab =
   | 'workorder'
@@ -78,7 +83,7 @@ export interface SessionPhoto {
 }
 
 const PT_TEMPS = [-20, 0, 20, 32, 40, 50, 60, 75, 85, 95, 105, 115, 120];
-const PT_REFS: Array<Exclude<RefrigerantId, 'NONE'>> = ['R-454B', 'R-410A', 'R-32', 'R-404A', 'R-134a', 'R-290'];
+const PT_REFS: Array<Exclude<RefrigerantId, 'NONE'>> = ['R-454B', 'R-410A', 'R-32', 'R-404A', 'R-448A', 'R-449A', 'R-134a', 'R-290'];
 const SEASON_OPTIONS: Array<{ id: Season; label: string }> = [
   { id: 'spring', label: 'Spring' },
   { id: 'summer', label: 'Summer' },
@@ -212,12 +217,16 @@ export function ServiceTabletModal({
   const t = snapshot.thermo;
   const f = snapshot.fryer;
   const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
-  const [trainingTrack, setTrainingTrack] = useState<'cold' | 'hot'>(isPitco ? 'hot' : 'cold');
+  const isWalkin = getApplianceKind(snapshot.applianceId) === 'walkin_cooler';
+  const wSnap = snapshot.walkin;
+  const [trainingTrack, setTrainingTrack] = useState<'cold' | 'hot' | 'walkin'>(
+    isWalkin ? 'walkin' : isPitco ? 'hot' : 'cold'
+  );
   const [dispatchSubTab, setDispatchSubTab] = useState<'today' | 'followups'>('today');
   const [shopSubTab, setShopSubTab] = useState<'studio' | 'quiz'>('studio');
   useEffect(() => {
-    setTrainingTrack(isPitco ? 'hot' : 'cold');
-  }, [isPitco]);
+    setTrainingTrack(isWalkin ? 'walkin' : isPitco ? 'hot' : 'cold');
+  }, [isPitco, isWalkin]);
   const rankProgress = getRankProgress(profile.xp);
   const manometerUnlocked =
     snapshot.mode === 'sandbox' || profile.ownedToolIds.includes('manometer_dual_port_digital');
@@ -231,6 +240,7 @@ export function ServiceTabletModal({
   const clickHereBadge = <span class="tut-click-badge">Click Here</span>;
   const coldDoneCount = ONBOARDING_TICKETS.filter((tk) => profile.completedTicketIds.includes(tk.ticketId)).length;
   const hotDoneCount = FRYER_ONBOARDING_TICKETS.filter((tk) => profile.completedTicketIds.includes(tk.ticketId)).length;
+  const walkinDoneCount = WALKIN_ONBOARDING_TICKETS.filter((tk) => profile.completedTicketIds.includes(tk.ticketId)).length;
   const baseEnv: ScenarioEnvironmentConfig = snapshot.environment ?? {
     seed: snapshot.ticket.ticketId,
     seedSource: snapshot.mode === 'sandbox' ? 'sandbox_rng' : 'career_calendar',
@@ -992,7 +1002,105 @@ export function ServiceTabletModal({
           )}
 
           {tab === 'parts' && (
-            isPitco ? (
+            isWalkin ? (
+              <>
+                <div class="card">
+                  <h4>Walk-In Cooler — Enclosures, Safety &amp; Service Controls</h4>
+                  <div class="btn-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+                    <button onClick={() => onSend({ type: 'TOGGLE_WALKIN_DOOR', open: !(wSnap?.doorOpen ?? false) })}>
+                      {wSnap?.doorOpen ? 'Close Walk-In Door' : 'Open Walk-In Door'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_WALKIN_PANEL', panel: 'cond_hood', open: !(wSnap?.condHoodRemoved ?? false) })}>
+                      {wSnap?.condHoodRemoved ? 'Fit Condenser Hood' : 'Remove Cond. Hood'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_WALKIN_PANEL', panel: 'cond_elec', open: !(wSnap?.condElecOpen ?? false) })}>
+                      {wSnap?.condElecOpen ? 'Close Cond. Elec' : 'Open Cond. Elec'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_WALKIN_PANEL', panel: 'evap_guard', open: !(wSnap?.evapGuardRemoved ?? false) })}>
+                      {wSnap?.evapGuardRemoved ? 'Fit Evap Guard' : 'Remove Evap Guard'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_WALKIN_PANEL', panel: 'timer_cover', open: !(wSnap?.timerCoverOpen ?? false) })}>
+                      {wSnap?.timerCoverOpen ? 'Close Timer Cover' : 'Open Timer Cover'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_DISCONNECT', closed: !e.disconnectClosed })}>
+                      {e.disconnectClosed ? 'Pull Disconnect OFF' : 'Close Disconnect ON'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'TOGGLE_LOTO', installed: !e.lotoInstalled })}>
+                      {e.lotoInstalled ? 'Remove LOTO Lock' : 'Install LOTO Lock'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'DEICE_EVAP_COIL' })}>
+                      De-Ice Evap Coil
+                    </button>
+                    <button onClick={() => onSend({ type: 'CLEAN_WALKIN_CONDENSER' })}>
+                      Clean Condenser Coil
+                    </button>
+                    <button onClick={() => onSend({ type: 'RESET_WALKIN_HPC' })}>
+                      Reset P70 HPC Switch
+                    </button>
+                    <button onClick={() => onSend({ type: 'SET_WALKIN_DEFROST_MODE', defrostActive: !(wSnap?.defrostActive ?? false) })}>
+                      {wSnap?.defrostActive ? 'Exit Defrost' : 'Force Defrost'}
+                    </button>
+                    <button onClick={() => onSend({ type: 'ADD_REFRIGERANT', oz: 8, asLiquid: true })}>
+                      +8 oz Liquid {snapshot.refrigerant}
+                    </button>
+                    <button onClick={() => onSend({ type: 'ADD_REFRIGERANT', oz: 16, asLiquid: true })}>
+                      +16 oz Liquid {snapshot.refrigerant}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '10px', fontSize: '11px' }}>
+                    <label>
+                      Box Setpoint: <b>{wSnap?.roomStatSetpointF ?? 36}°F</b>
+                      <input
+                        type="range"
+                        min={28}
+                        max={48}
+                        step={1}
+                        value={wSnap?.roomStatSetpointF ?? 36}
+                        onInput={(ev) => onSend({ type: 'SET_WALKIN_SETPOINT', tempF: Number((ev.target as HTMLInputElement).value) })}
+                        style={{ marginLeft: '6px' }}
+                      />
+                    </label>
+                    <label>
+                      TXV SH Offset: <b>{(wSnap?.txvSuperheatOffsetF ?? 0).toFixed(1)}°F</b>
+                      <input
+                        type="range"
+                        min={-4}
+                        max={8}
+                        step={0.5}
+                        value={wSnap?.txvSuperheatOffsetF ?? 0}
+                        onInput={(ev) => onSend({ type: 'ADJUST_WALKIN_TXV', superheatOffsetF: Number((ev.target as HTMLInputElement).value) })}
+                        style={{ marginLeft: '6px' }}
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div class="card">
+                  <h4>Walk-In Cooler Physical Part Swaps (Pull → Stage → Install)</h4>
+                  <p style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px' }}>
+                    Pull disconnect OFF + install LOTO padlock before removing 240V electrical parts.
+                  </p>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '6px' }}>
+                    {WALKIN_SWAP_PART_KEYS.map((key) => {
+                      const pp = snapshot.workspace.physicalParts[key];
+                      const label = key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                      return (
+                        <div key={key} style={{ padding: '7px', background: '#0f172a', border: '1px solid #334155', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <div style={{ fontSize: '11px', fontWeight: 700, color: '#e2e8f0' }}>{label}</div>
+                          <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                            State: {pp?.mountedState ?? 'original'}{pp?.stagedNew ? ' • New in Box' : ''}
+                          </div>
+                          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                            <button class="btn-mini" onClick={() => onStagePart(key)}>Stage New</button>
+                            <button class="btn-mini" disabled={pp?.mountedState === 'removed'} onClick={() => onSend({ type: 'REMOVE_MOUNTED_PART', part: key })}>Pull Old</button>
+                            <button class="btn-mini success" disabled={!pp?.stagedNew || pp?.mountedState !== 'removed'} onClick={() => onSend({ type: 'INSTALL_STAGED_PART', part: key })}>Install</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : isPitco ? (
               <>
                 <div class="card">
                   <h4>Pitco SG14 Gas Fryer — Quick Control Bay Actions</h4>
@@ -1547,6 +1655,15 @@ export function ServiceTabletModal({
                     </div>
                     <HotSidePocketCardContent compact fryer={f} />
                   </div>
+
+                  {/* 7. Med-Temp Commercial Walk-In Cooler Reference */}
+                  <div class="pocket-card pocket-card-wide">
+                    <div class="pocket-card-head">
+                      <span>7. Commercial Walk-In Cooler (Pump-Down)</span>
+                      <span class="chip green">MED-TEMP</span>
+                    </div>
+                    <CoolerPocketCardContent compact walkin={wSnap} refrigerant={snapshot.refrigerant} />
+                  </div>
                 </div>
               </>
             )
@@ -1767,10 +1884,51 @@ export function ServiceTabletModal({
                     >
                       🔥 Hot-Side: Fryer ({hotDoneCount}/{FRYER_ONBOARDING_TICKETS.length})
                     </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={trainingTrack === 'walkin'}
+                      class={`track-toggle-btn ${trainingTrack === 'walkin' ? 'active' : ''}`}
+                      onClick={() => setTrainingTrack('walkin')}
+                    >
+                      🧊 Walk-In ({walkinDoneCount}/{WALKIN_ONBOARDING_TICKETS.length})
+                    </button>
                   </div>
                 </div>
 
-                {trainingTrack === 'cold' ? (
+                {trainingTrack === 'walkin' ? (
+                  <>
+                    <h4 style={{ fontSize: '11.5px', color: '#7dd3fc', marginBottom: '6px' }}>
+                      Commercial Walk-In Cooler — Guided Onboarding (WIC-01–WIC-03)
+                    </h4>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {WALKIN_ONBOARDING_TICKETS.map((tk) => {
+                        const done = profile.completedTicketIds.includes(tk.ticketId);
+                        return (
+                          <div class="track-ticket-row" key={tk.ticketId}>
+                            <div style={{ flex: 1, minWidth: '180px' }}>
+                              <div class="track-ticket-title">
+                                {done ? '✅ ' : '🧊 '}
+                                <span class="ticket-id-badge cold">{tk.ticketId}</span>
+                                {' '}{tk.title}
+                              </div>
+                              <div class="track-ticket-desc">{tk.customerComplaint}</div>
+                            </div>
+                            <button
+                              class="primary"
+                              onClick={() => {
+                                onLoadTicket(tk, 'career');
+                                onClose();
+                              }}
+                            >
+                              {done ? 'Replay' : 'Start'} (${tk.basePayoutUsd})
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : trainingTrack === 'cold' ? (
                   <>
                     <h4 style={{ fontSize: '11.5px', color: '#93c5fd', marginBottom: '6px' }}>
                       Carrier 24SCA536 Split AC — Guided Onboarding (OB-01–OB-04)
@@ -1978,6 +2136,14 @@ export function ServiceTabletModal({
                     >
                       Pitco SG14 Fryer
                     </button>
+                    <button
+                      class={isWalkin && snapshot.mode === 'sandbox' ? 'active' : ''}
+                      onClick={() => {
+                        onLoadTicket(WALKIN_SANDBOX_TICKET, 'sandbox');
+                      }}
+                    >
+                      Walk-In Cooler
+                    </button>
                   </div>
                 </div>
                 {!isPitco && (
@@ -1995,14 +2161,28 @@ export function ServiceTabletModal({
                       />
                     </label>
                     <div>
-                      <button class={snapshot.refrigerant === 'R-454B' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-454B' })}>R-454B (A2L)</button>
-                      {' '}
-                      <button class={snapshot.refrigerant === 'R-410A' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-410A' })}>R-410A (A1)</button>
+                      {isWalkin ? (
+                        <>
+                          <button class={snapshot.refrigerant === 'R-404A' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-404A' })}>R-404A</button>
+                          {' '}
+                          <button class={snapshot.refrigerant === 'R-448A' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-448A' })}>R-448A</button>
+                          {' '}
+                          <button class={snapshot.refrigerant === 'R-449A' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-449A' })}>R-449A</button>
+                          {' '}
+                          <button class={snapshot.refrigerant === 'R-134a' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-134a' })}>R-134a</button>
+                        </>
+                      ) : (
+                        <>
+                          <button class={snapshot.refrigerant === 'R-454B' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-454B' })}>R-454B (A2L)</button>
+                          {' '}
+                          <button class={snapshot.refrigerant === 'R-410A' ? 'active' : ''} onClick={() => onSend({ type: 'SET_REFRIGERANT', refrigerant: 'R-410A' })}>R-410A (A1)</button>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '8px', marginTop: '10px' }}>
-                  {(isPitco ? PITCO_SG14_FAULTS : SPLIT_AC_FAULTS).map((fItem) => {
+                  {(isWalkin ? WALKIN_COOLER_FAULTS : isPitco ? PITCO_SG14_FAULTS : SPLIT_AC_FAULTS).map((fItem) => {
                     const active = snapshot.activeFaultIds.includes(fItem.id);
                     return (
                       <div class="card" key={fItem.id} style={{ borderColor: active ? '#ef4444' : '#334155' }}>

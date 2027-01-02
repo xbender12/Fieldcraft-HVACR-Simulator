@@ -12,7 +12,9 @@ import {
   MISTAKE_LAB_TICKETS,
   ONBOARDING_TICKETS,
   PITCO_DISPATCH_TICKETS,
-  PITCO_SANDBOX_TICKET
+  PITCO_SANDBOX_TICKET,
+  WALKIN_ONBOARDING_TICKETS,
+  WALKIN_SANDBOX_TICKET
 } from '@hvac/catalog';
 import { PITCO_PART_WIRES, PITCO_WIRE_ENDPOINT_SPECS } from '@hvac/sim-electrical';
 import { isDateLabelConsistentWithSeason } from '@hvac/sim-career';
@@ -611,5 +613,63 @@ describe('Pitco SG14 Physical Swap Lifecycle, Safety Guards & NFPA 54 Sign-Off G
     const submitRes = engine.dispatch({ type: 'SUBMIT_DIAGNOSIS', difficulty: 'apprentice' });
     expect(submitRes.invoice?.integrityBlocked).toBe(false);
     expect(submitRes.invoice?.totalPayoutUsd).toBeGreaterThan(0);
+  });
+
+  it('runs Walk-In Cooler WIC-01..03, refrigerant switch, live shock strike, physical swap & Sign-Off Gate', () => {
+    const engine = createSimEngine();
+
+    // Load WIC-01 (solenoid open coil)
+    const s1 = engine.dispatch({ type: 'LOAD_TICKET', ticket: WALKIN_ONBOARDING_TICKETS[0], mode: 'career' }).snapshot;
+    expect(s1.walkin).toBeDefined();
+    expect(s1.refrigerant).toBe('R-404A');
+    expect(s1.signOffGate.canSignOff).toBe(false);
+
+    // Reject Carrier-only / Pitco-only commands safely
+    const beforeFaults = s1.activeFaultIds.length;
+    const blocked = engine.dispatch({ type: 'TOGGLE_FRYER_DOOR', open: true }).snapshot;
+    expect(blocked.activeFaultIds.length).toBe(beforeFaults);
+
+    // Live 240V removal triggers safety strike
+    const shockSnap = engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'solenoid_valve' }).snapshot;
+    expect(shockSnap.safetyStrikes).toBe(1);
+    expect(shockSnap.workspace.physicalParts.solenoid_valve.mountedState).toBe('original');
+
+    // Proper workflow: bag -> schematic -> probe SOL_1/SOL_2 -> LOTO -> photo -> swap solenoid -> RTS
+    engine.dispatch({ type: 'PLACE_BAG' });
+    engine.dispatch({ type: 'MARK_SCHEMATIC_OPENED' });
+    engine.dispatch({ type: 'SET_METER_MODE', mode: 'VAC_600' });
+    engine.dispatch({ type: 'SET_METER_PROBES', redNode: 'SOL_1', blackNode: 'SOL_2' });
+    engine.dispatch({ type: 'TOGGLE_DISCONNECT', closed: false });
+    engine.dispatch({ type: 'TOGGLE_LOTO', installed: true });
+    engine.dispatch({ type: 'MARK_PHOTO_TAKEN' });
+    engine.dispatch({ type: 'STAGE_PART', part: 'solenoid_valve' });
+    engine.dispatch({ type: 'REMOVE_MOUNTED_PART', part: 'solenoid_valve' });
+    engine.dispatch({ type: 'INSTALL_STAGED_PART', part: 'solenoid_valve' });
+    engine.dispatch({ type: 'TOGGLE_LOTO', installed: false });
+    engine.dispatch({ type: 'TOGGLE_DISCONNECT', closed: true });
+    engine.dispatch({ type: 'STOW_TOOL' });
+    const wicDone = engine.getSnapshot();
+    expect(wicDone.activeFaultIds).toEqual([]);
+    expect(wicDone.signOffGate.canSignOff).toBe(true);
+
+    // WIC-03 R-448A at 5,280 ft Denver elevation
+    const wic3 = engine.dispatch({ type: 'LOAD_TICKET', ticket: WALKIN_ONBOARDING_TICKETS[2], mode: 'career' }).snapshot;
+    expect(wic3.refrigerant).toBe('R-448A');
+    expect(wic3.thermo.elevationFt).toBe(5280);
+    engine.dispatch({ type: 'MANIFOLD_CONNECT', side: 'suction', connected: true });
+    engine.dispatch({ type: 'MANIFOLD_CONNECT', side: 'liquid', connected: true });
+    engine.dispatch({ type: 'CLEAN_WALKIN_CONDENSER' });
+    engine.dispatch({ type: 'ADD_REFRIGERANT', oz: 48, asLiquid: true });
+    const wic3Done = engine.getSnapshot();
+    expect(wic3Done.activeFaultIds).toEqual([]);
+
+    // Sandbox multi-refrigerant switching
+    engine.dispatch({ type: 'LOAD_TICKET', ticket: WALKIN_SANDBOX_TICKET, mode: 'sandbox' });
+    const s449 = engine.dispatch({ type: 'SET_REFRIGERANT', refrigerant: 'R-449A' }).snapshot;
+    expect(s449.refrigerant).toBe('R-449A');
+    expect(s449.walkin?.lpcCutOutPsig).toBe(22);
+    const s134 = engine.dispatch({ type: 'SET_REFRIGERANT', refrigerant: 'R-134a' }).snapshot;
+    expect(s134.refrigerant).toBe('R-134a');
+    expect(s134.walkin?.lpcCutOutPsig).toBe(14);
   });
 });

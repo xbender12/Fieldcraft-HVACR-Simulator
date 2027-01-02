@@ -2,6 +2,15 @@
 
 All notable changes to FieldCraft 3D are recorded here in reverse chronological order. Format follows Keep a Changelog.
 
+## [0.16.0] - 2027-01-01 (Pass 2 WIP — Walk-In Cooler Simulation, Multi-Refrigerant PT, Full Fault Matrix & Physical Swaps)
+
+### Added
+- **Multi-Refrigerant PT Curves (`packages/sim-thermo/src/antoinePt.ts`)**: Added least-squares-fitted Antoine Bubble/Dew saturation curves for **`R-448A`** (`GWP 1387`, `~10.1°F` glide) and **`R-449A`** (`GWP 1397`, `~9.1°F` glide) with liquid-only charging warnings and altitude adjustment.
+- **Walk-In Cooler Physics & Two-Zone Electrical Kernel (`packages/sim-thermo/src/walkinCoolerModel.ts`, `packages/sim-electrical/src/walkinCircuit.ts`, `packages/schema/src/`)**: Implemented full medium-temp pump-down cycle (`cooling` / `pumping_down` / `pumped_down` / `defrost` / `hpc_lockout` / `off`), Paragon 8145 off-cycle defrost (`360 min` / `25 min`), refrigerant-specific Johnson P70 LPC/HPC limits (`R-404A` / `R-448A` / `R-449A` / `R-134a`), sight-glass flashing, filter-drier ΔT (`> 5°F`), FLIR surface temperatures, and 208/240 VAC two-zone MNA solver (live-Ω meter fuse blow, pitted contactor drop, cold Ω continuity, LRA start kit amp draw).
+- **Walk-In Catalog, Fault Matrix & Onboarding (`packages/catalog/src/appliances/walkinCooler.ts`, `faults/walkinCoolerFaults.ts`, `tickets/walkinOnboardingTickets.ts`)**: Registered `WALKIN_COOLER_DEF` (11 parts, 2 `hex_5_16` evap fasteners, 32 terminal IDs), `WALKIN_COOLER_FAULTS` (21 faults), `WIC-01`–`WIC-03` guided onboarding calls, and `WALKIN_SANDBOX_TICKET`.
+- **Worker, 3D Rig & UI Integration (`simEngine.ts`, `walkinCooler.ts`, `applianceRegistry.ts`, `sceneManager.ts`, `manifoldActor.ts`, `meterActor.ts`, `WalkinLadderSchematic.tsx`, `CoolerPocketCardModal.tsx`, `SchematicModal.tsx`, `ServiceTabletModal.tsx`, `App.tsx`)**: Added `walkin_cooler` worker adapter + 10 physical part swaps + Sign-Off Gate + 240V live shock strike, `WalkInCoolerRig` lazy-loading Pass 1 `.glb`s via `ModelRegistry.getSharedGlb(url)` (`SHARED_MODEL_URLS` remains `33`), multi-refrigerant manifold cylinder tints, interactive 2-zone SVG ladder schematic, responsive Cooler Pocket Card (`1280×800` & `390×844` zero overflow), PT Chart `R-448A`/`R-449A` columns, and Sandbox Walk-In launcher.
+- **Automated Tests**: Added `packages/sim-thermo/test/walkinCooler.test.ts`, `R-448A`/`R-449A` PT tests in `thermo.test.ts`, `walkinCircuit` tests in `mna.test.ts`, end-to-end Walk-In tests in `simEngine.test.ts`, and Playwright `Test 32` in `tests/e2e/vertical-slice.spec.ts`.
+
 ## [0.16.0] - 2027-01-01 (Pass 1 WIP — Walk-In Cooler & Rooftop 3D Asset Kit)
 
 ### Added

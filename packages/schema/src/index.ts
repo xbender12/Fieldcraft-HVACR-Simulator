@@ -8,9 +8,9 @@ export type TradeCategory =
   | 'comfort_hvac'
   | 'hot_side_kitchen';
 
-export type ApplianceKind = 'carrier_24sca536' | 'pitco_sg14';
+export type ApplianceKind = 'carrier_24sca536' | 'pitco_sg14' | 'walkin_cooler';
 
-export type ApplianceSchematicType = 'ac_240v_24v' | 'dc_millivolt';
+export type ApplianceSchematicType = 'ac_240v_24v' | 'dc_millivolt' | 'ac_208v_pumpdown';
 
 export interface AppliancePluginMeta {
   kind: ApplianceKind;
@@ -26,12 +26,74 @@ export interface AppliancePluginMeta {
 }
 
 export const PITCO_SG14_APPLIANCE_ID = 'pitco_sg14_gas_fryer';
+export const WALKIN_COOLER_APPLIANCE_ID = 'walkin_cooler_med_temp';
 
 export function getApplianceKind(applianceId: string): ApplianceKind {
-  return applianceId === PITCO_SG14_APPLIANCE_ID || applianceId.startsWith('pitco_')
-    ? 'pitco_sg14'
-    : 'carrier_24sca536';
+  if (applianceId === PITCO_SG14_APPLIANCE_ID || applianceId.startsWith('pitco_')) {
+    return 'pitco_sg14';
+  }
+  if (applianceId === WALKIN_COOLER_APPLIANCE_ID || applianceId.startsWith('walkin_')) {
+    return 'walkin_cooler';
+  }
+  return 'carrier_24sca536';
 }
+
+export const WALKIN_TERMINAL_IDS = [
+  'DISC_L1',
+  'DISC_L2',
+  'CON_L1',
+  'CON_L2',
+  'CON_T1',
+  'CON_T2',
+  'CON_COIL_A',
+  'CON_COIL_B',
+  'HPC_IN',
+  'HPC_OUT',
+  'LPC_IN',
+  'LPC_OUT',
+  'COMP_C',
+  'COMP_S',
+  'COMP_R',
+  'START_CAP_1',
+  'START_CAP_2',
+  'CFAN_1',
+  'CFAN_2',
+  'TIMER_1',
+  'TIMER_2',
+  'TIMER_N',
+  'TIMER_4',
+  'TIMER_3',
+  'TIMER_X',
+  'TSTAT_1',
+  'TSTAT_2',
+  'SOL_1',
+  'SOL_2',
+  'EFAN_1',
+  'EFAN_2',
+  'GND'
+] as const;
+
+export type WalkinTerminalId = (typeof WALKIN_TERMINAL_IDS)[number];
+
+/**
+ * Single source of truth for commercial medium-temp walk-in cooler diagnostic targets.
+ * Consumed by @hvac/sim-thermo, @hvac/sim-electrical, worker simEngine, and CoolerPocketCardModal.
+ */
+export const WALKIN_DIAGNOSTIC_THRESHOLDS = {
+  boxTempRangeF: [34, 38] as readonly [number, number],
+  evapTdTargetF: 10,
+  superheatRangeF: [6, 10] as readonly [number, number],
+  subcoolingRangeF: [8, 12] as readonly [number, number],
+  drierDeltaTWarnF: 5.0,
+  defrostIntervalMin: 360,
+  defrostDurationMin: 25,
+  lpcHpcPsig: {
+    'R-404A': { cutOut: 24, cutIn: 52, hpcCutOut: 385, hpcReset: 280 },
+    'R-448A': { cutOut: 22, cutIn: 48, hpcCutOut: 405, hpcReset: 295 },
+    'R-449A': { cutOut: 22, cutIn: 48, hpcCutOut: 400, hpcReset: 290 },
+    'R-134a': { cutOut: 14, cutIn: 34, hpcCutOut: 235, hpcReset: 170 }
+  } as const
+} as const;
 
 export const PITCO_TERMINAL_IDS = [
   'TP',
@@ -251,6 +313,8 @@ export type RefrigerantId =
   | 'R-454B'
   | 'R-32'
   | 'R-404A'
+  | 'R-448A'
+  | 'R-449A'
   | 'R-134a'
   | 'R-290'
   | 'NONE';
@@ -433,6 +497,7 @@ export type CameraPresetKey =
   | 'valves'
   | 'gauges'
   | 'evaporator'
+  | 'controls'
   | 'top_fan'
   | 'rear'
   | 'vat'
@@ -601,6 +666,7 @@ export interface JobTicket {
   ambientTempF: number;
   elevationFt: number;
   applianceId: string;
+  refrigerantOverride?: RefrigerantId;
   activeFaultIds: string[];
   customerComplaint: string;
   basePayoutUsd: number;
@@ -776,7 +842,22 @@ export const PITCO_SWAP_PART_KEYS = [
 
 export type PitcoSwapPartKey = (typeof PITCO_SWAP_PART_KEYS)[number];
 
-export type SwappablePartKey = CarrierSwapPartKey | PitcoSwapPartKey;
+export const WALKIN_SWAP_PART_KEYS = [
+  'evap_fan_motor',
+  'txv_valve',
+  'solenoid_valve',
+  'room_thermostat',
+  'defrost_timer',
+  'walkin_compressor',
+  'condenser_fan_motor',
+  'walkin_contactor',
+  'walkin_start_kit',
+  'dual_pressure_control'
+] as const;
+
+export type WalkinSwapPartKey = (typeof WALKIN_SWAP_PART_KEYS)[number];
+
+export type SwappablePartKey = CarrierSwapPartKey | PitcoSwapPartKey | WalkinSwapPartKey;
 
 export interface PhysicalPartState {
   mountedState: 'original' | 'removed' | 'new_installed';
@@ -1132,6 +1213,56 @@ export interface FryerSnapshot {
   surfaceTemps: FryerSurfaceTemps;
 }
 
+export type WalkinPanelId = 'evap_guard' | 'evap_elec' | 'cond_hood' | 'cond_elec' | 'timer_cover';
+
+export interface WalkinSurfaceTemps {
+  evapCoilF: number;
+  condCoilF: number;
+  compShellF: number;
+  drierInF: number;
+  drierOutF: number;
+  suctionLineF: number;
+  liquidLineF: number;
+  solenoidCoilF: number;
+  contactorF: number;
+}
+
+export interface WalkinSnapshot {
+  boxTempF: number;
+  coilTempF: number;
+  evapTdF: number;
+  evapFrostPct: number;
+  condCoilDirtyPct: number;
+  roomStatSetpointF: number;
+  roomStatCalling: boolean;
+  defrostActive: boolean;
+  defrostClockMin: number;
+  defrostMotorRunning: boolean;
+  solenoidEnergized: boolean;
+  solenoidOpen: boolean;
+  pumpDownState: 'cooling' | 'pumping_down' | 'pumped_down' | 'defrost' | 'hpc_lockout' | 'off';
+  lpcClosed: boolean;
+  hpcClosed: boolean;
+  lpcCutInPsig: number;
+  lpcCutOutPsig: number;
+  hpcCutOutPsig: number;
+  sightGlassState: 'clear' | 'occasional_bubbles' | 'flashing';
+  txvSuperheatOffsetF: number;
+  evapFanRunning: boolean;
+  condFanRunning: boolean;
+  compressorRunning: boolean;
+  compressorOverloadTripped: boolean;
+  doorOpen: boolean;
+  evapGuardRemoved: boolean;
+  evapElecOpen: boolean;
+  condHoodRemoved: boolean;
+  condElecOpen: boolean;
+  timerCoverOpen: boolean;
+  brandName: string;
+  unitIdTag: string;
+  surfaceTemps: WalkinSurfaceTemps;
+}
+
 export interface SimSnapshot {
   mode: 'career' | 'sandbox';
   ticket: JobTicket;
@@ -1143,6 +1274,7 @@ export interface SimSnapshot {
   electrical: ElectricalSnapshot;
   thermo: ThermoSnapshot;
   fryer?: FryerSnapshot;
+  walkin?: WalkinSnapshot;
   workspace: WorkspaceSnapshot;
   pendingBlackBox: BlackBoxEvent | null;
   safetyStrikes: number;
@@ -1255,7 +1387,17 @@ export type SimCommand =
         | 'pilot_orifice'
         | 'drain_switch'
         | 'clean_spades';
-    };
+    }
+  | { type: 'TOGGLE_WALKIN_DOOR'; open: boolean }
+  | { type: 'TOGGLE_WALKIN_PANEL'; panel: WalkinPanelId; open: boolean }
+  | { type: 'SET_WALKIN_SETPOINT'; tempF: number }
+  | { type: 'SET_WALKIN_DEFROST_MODE'; defrostActive: boolean }
+  | { type: 'ADJUST_WALKIN_TXV'; superheatOffsetF: number }
+  | { type: 'ADJUST_WALKIN_PRESSURE_CTRL'; lpcCutOutPsig: number; lpcCutInPsig: number }
+  | { type: 'RESET_WALKIN_HPC' }
+  | { type: 'DEICE_EVAP_COIL' }
+  | { type: 'CLEAN_WALKIN_CONDENSER' }
+  | { type: 'REPLACE_WALKIN_PART'; part: WalkinSwapPartKey };
 
 export interface InvoiceBreakdown {
   ticketId: string;

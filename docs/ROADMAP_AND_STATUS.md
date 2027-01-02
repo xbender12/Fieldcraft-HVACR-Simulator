@@ -7,7 +7,7 @@ Honest status tracker distinguishing what is **live and verified** today (`v0.15
 ## In Progress (`v0.16.0` — Commercial Walk-In Cooler, 3-Pass Rollout)
 
 - [x] **Pass 1 — Blender 3D Asset Kit & Manifest (WIP)**: 20 scalar-PBR Meshopt `.glb` assets (`~271 KB` total, `0` embedded images, **`80/80` validated GLBs**) covering `walkin_box`, `walkin_evap`, 5 indoor swappable parts, `walkin_condenser`, 5 outdoor swappable parts, 3 access ladders, 3 rooftop decoy units, and `roof_curb_exhaust`, registered in `apps/web/src/data/walkinAssetManifest.ts` with exact measured footprints, sockets, material hooks, and clearance envelopes.
-- [ ] **Pass 2 — Physics, Electrical/Defrost Loop & Faults**: Planned next.
+- [x] **Pass 2 — Physics, Electrical/Defrost Loop & Faults (WIP)**: Added `R-448A` & `R-449A` Antoine Bubble/Dew PT curves, `walkinCoolerModel.ts` (pump-down, off-cycle defrost, sight glass, drier ΔT, FLIR), `walkinCircuit.ts` (208/240 VAC two-zone MNA + live-Ω fuse blow), `WALKIN_COOLER_FAULTS` (21 faults), `WIC-01`–`WIC-03` + `WALKIN_SANDBOX_TICKET`, `simEngine.ts` `walkin_cooler` adapter & physical part swaps, `WalkInCoolerRig` + `createWalkInRenderAdapter()`, `WalkinLadderSchematic`, `CoolerPocketCardModal`, and Tablet PT/Training/Sandbox/Van Parts integration (unit tests + Playwright `Test 32`).
 - [ ] **Pass 3 — Two-Zone Scene Integration, Ladder/Roof Access & UI**: Planned next.
 
 ## Implemented & Verified (`v0.15.0` — Modular Prop Kit, Seeded Procedural Lots, Arrival Obstacles, Floaty Clutter Bins & 2D Property Map)

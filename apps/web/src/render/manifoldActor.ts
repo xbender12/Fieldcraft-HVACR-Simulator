@@ -307,10 +307,21 @@ export class ManifoldActor {
     addWorld(new THREE.BoxGeometry(0.22, 0.025, 0.22), 0x334155, 0.92, baseY + 0.0125, -0.28);
     addWorld(new THREE.BoxGeometry(0.11, 0.018, 0.04), 0x0f172a, 1.02, baseY + 0.022, -0.28);
     // Domed Refrigerant Cylinder + shoulder ring + collar handle + brass handwheel
-    const cylColor = refrigerant === 'R-410A' ? 0xc06384 : 0x94a3b8;
+    const cylColor =
+      refrigerant === 'R-410A'
+        ? 0xc06384
+        : refrigerant === 'R-404A'
+          ? 0xf97316
+          : refrigerant === 'R-448A'
+            ? 0xd97706
+            : refrigerant === 'R-449A'
+              ? 0xb4976b
+              : refrigerant === 'R-134a'
+                ? 0x38bdf8
+                : 0x94a3b8;
     addWorld(new THREE.CylinderGeometry(0.085, 0.085, 0.20, 16), cylColor, 0.92, baseY + 0.125, -0.28);
     addWorld(new THREE.SphereGeometry(0.085, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), cylColor, 0.92, baseY + 0.222, -0.28);
-    if (refrigerant !== 'R-410A') {
+    if (refrigerant === 'R-454B' || refrigerant === 'R-32') {
       addWorld(new THREE.CylinderGeometry(0.086, 0.086, 0.036, 16), 0xdc2626, 0.92, baseY + 0.215, -0.28);
     }
     addWorld(new THREE.CylinderGeometry(0.056, 0.062, 0.055, 12), 0x475569, 0.92, baseY + 0.305, -0.28);
@@ -855,7 +866,19 @@ export class ManifoldActor {
             : 0x64748b
       );
       this.rigBtnInst.setColorAt(2, col);
-      col.setHex(t.refrigerant === 'R-410A' ? 0xf472b6 : 0xef4444);
+      col.setHex(
+        t.refrigerant === 'R-410A'
+          ? 0xf472b6
+          : t.refrigerant === 'R-404A'
+            ? 0xf97316
+            : t.refrigerant === 'R-448A'
+              ? 0xf59e0b
+              : t.refrigerant === 'R-449A'
+                ? 0xcab286
+                : t.refrigerant === 'R-134a'
+                  ? 0x38bdf8
+                  : 0xef4444
+      );
       this.rigBtnInst.setColorAt(3, col);
       col.setHex(t.manifoldConnected.suction ? 0x3b82f6 : 0x94a3b8);
       this.rigBtnInst.setColorAt(4, col);
@@ -1066,10 +1089,18 @@ export class ManifoldActor {
     const col = this.padRigMergedMesh.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
     if (!col) return;
     const { start, count } = this.padRigCylRange;
-    const is410a = refrigerant === 'R-410A';
-    const tr = is410a ? 0.96 : 1.0;
-    const tg = is410a ? 0.80 : 1.0;
-    const tb = is410a ? 0.87 : 1.0;
+    const [tr, tg, tb] =
+      refrigerant === 'R-410A'
+        ? [0.96, 0.80, 0.87]
+        : refrigerant === 'R-404A'
+          ? [1.0, 0.72, 0.42]
+          : refrigerant === 'R-448A'
+            ? [0.98, 0.78, 0.46]
+            : refrigerant === 'R-449A'
+              ? [0.92, 0.85, 0.70]
+              : refrigerant === 'R-134a'
+                ? [0.58, 0.86, 1.0]
+                : [1.0, 1.0, 1.0];
     for (let i = 0; i < count; i++) {
       col.setXYZ(
         start + i,

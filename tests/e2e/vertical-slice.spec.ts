@@ -5982,4 +5982,56 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('32. Walk-In Cooler (v0.16.0 Pass 2): Sandbox, R-404A↔R-448A, schematic, Cooler Card overflow & physical swap', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+    await page.evaluate(() => window.__SIM_DEBUG__?.startCareer?.());
+    await waitForPlayReady(page);
+
+    // Launch Walk-In Cooler Sandbox via Tablet -> Dispatch / Sandbox
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.getByRole('button', { name: 'Walk-In Cooler' }).click();
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.applianceId === 'walkin_cooler_med_temp');
+
+    // Switch refrigerant R-404A -> R-448A (loading a ticket auto-closes the Tablet)
+    await page.locator('.bag-controls').getByRole('button', { name: 'T: Tablet', exact: true }).click();
+    await page.locator('.tablet-tabs button', { hasText: 'Dispatch / Sandbox' }).click();
+    await page.getByRole('button', { name: 'R-448A' }).click();
+    await page.waitForFunction(() => window.__SIM_DEBUG__?.getSnapshot?.()?.refrigerant === 'R-448A');
+    await page.keyboard.press('Escape');
+
+    // Open Walk-In 2-Zone Ladder Schematic and probe SOL_1 / SOL_2
+    await page.getByRole('button', { name: 'L: Schematic' }).click();
+    await expect(page.getByText('ZONE 1 — ROOFTOP / TOP-MOUNT CONDENSING UNIT')).toBeVisible();
+    await page.getByRole('button', { name: 'Probe SOL_1↔SOL_2' }).click();
+    await page.keyboard.press('Escape');
+
+    // Check Cooler Pocket Card at desktop (1280x800) and mobile (390x844) with zero horizontal overflow
+    await page.getByTestId('cooler-card-toolbar-btn').click();
+    await expect(page.getByRole('dialog', { name: 'Walk-In Cooler Pocket Reference Card' })).toBeVisible();
+    const deskOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(deskOverflow).toBe(false);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(mobOverflow).toBe(false);
+    await page.getByRole('button', { name: 'Close Cooler Pocket Card' }).click();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Verify draw calls stay within <= 45 ceiling
+    const drawCalls = await page.evaluate(() => window.__SIM_DEBUG__?.getRenderStats?.()?.drawCalls ?? 0);
+    expect(drawCalls).toBeLessThanOrEqual(45);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

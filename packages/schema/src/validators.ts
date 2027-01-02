@@ -5,6 +5,8 @@ export const RefrigerantIdSchema = z.enum([
   'R-454B',
   'R-32',
   'R-404A',
+  'R-448A',
+  'R-449A',
   'R-134a',
   'R-290',
   'NONE'
@@ -25,9 +27,9 @@ export const WireColorSchema = z.enum([
   'GY'
 ]);
 
-export const ApplianceKindSchema = z.enum(['carrier_24sca536', 'pitco_sg14']);
+export const ApplianceKindSchema = z.enum(['carrier_24sca536', 'pitco_sg14', 'walkin_cooler']);
 
-export const ApplianceSchematicTypeSchema = z.enum(['ac_240v_24v', 'dc_millivolt']);
+export const ApplianceSchematicTypeSchema = z.enum(['ac_240v_24v', 'dc_millivolt', 'ac_208v_pumpdown']);
 
 export const PitcoGasKnobStateSchema = z.enum(['OFF', 'PILOT', 'ON']);
 
@@ -46,9 +48,23 @@ export const PitcoSwapPartKeySchema = z.enum([
   'drain_switch'
 ]);
 
+export const WalkinSwapPartKeySchema = z.enum([
+  'evap_fan_motor',
+  'txv_valve',
+  'solenoid_valve',
+  'room_thermostat',
+  'defrost_timer',
+  'walkin_compressor',
+  'condenser_fan_motor',
+  'walkin_contactor',
+  'walkin_start_kit',
+  'dual_pressure_control'
+]);
+
 export const SwappablePartKeySchema = z.union([
   CarrierSwapPartKeySchema,
-  PitcoSwapPartKeySchema
+  PitcoSwapPartKeySchema,
+  WalkinSwapPartKeySchema
 ]);
 
 export const PhysicalPartStateSchema = z.object({
@@ -321,6 +337,7 @@ export const CameraPresetKeySchema = z.enum([
   'valves',
   'gauges',
   'evaporator',
+  'controls',
   'top_fan',
   'rear',
   'vat',

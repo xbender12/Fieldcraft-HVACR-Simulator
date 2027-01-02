@@ -7,7 +7,10 @@ import {
   evaluatePitcoMeter,
   solveCondenserElectrical,
   solveMillivoltLoop,
-  solvePitcoMillivoltCircuit
+  solvePitcoMillivoltCircuit,
+  createDefaultWalkinElectricalParams,
+  solveWalkinElectrical,
+  evaluateWalkinMeter
 } from '../src/index.js';
 
 describe('Complex MNA Condenser Circuit Benchmarks (Blueprint Section 6B)', () => {
@@ -643,5 +646,37 @@ describe('Pitco SG14 9-Node Millivolt MNA Circuit & Meter', () => {
         expect(sol.mainValvePullsIn).toBe(false);
       }
     }
+  });
+});
+
+describe('Walk-In Cooler Two-Zone 208/240 VAC MNA Circuit', () => {
+  it('runs healthy condensing unit, evap fans & solenoid with low contactor pole drop', () => {
+    const p = createDefaultWalkinElectricalParams();
+    const res = solveWalkinElectrical(p);
+    expect(res.contactorPulledIn).toBe(true);
+    expect(res.compAmps).toBeGreaterThan(5);
+    expect(res.condFanAmps).toBeGreaterThan(0.5);
+    expect(res.evapFanAmps).toBeGreaterThan(0.5);
+    expect(res.solenoidAmps).toBeGreaterThan(0.1);
+    expect(res.contactorPoleDropV).toBeLessThan(0.5);
+  });
+
+  it('shows elevated contactor drop when pitted, OL ohms on open solenoid, and blows fuse on live ohms', () => {
+    const pitted = createDefaultWalkinElectricalParams();
+    pitted.contactorPitted = true;
+    const resPitted = solveWalkinElectrical(pitted);
+    expect(resPitted.contactorPoleDropV).toBeGreaterThan(10);
+
+    const openSol = createDefaultWalkinElectricalParams();
+    openSol.disconnectClosed = false;
+    openSol.solenoidCoilOpen = true;
+    const resOpen = solveWalkinElectrical(openSol);
+    expect(resOpen.coldOhms('SOL_1', 'SOL_2')).toBe(Infinity);
+
+    const liveParams = createDefaultWalkinElectricalParams();
+    const liveRes = solveWalkinElectrical(liveParams);
+    const blown = evaluateWalkinMeter(liveRes, liveParams, 'OHMS_200', 'DISC_L1', 'DISC_L2', null, false);
+    expect(blown.fuseJustBlew).toBe(true);
+    expect(blown.reading.fuseBlown).toBe(true);
   });
 });

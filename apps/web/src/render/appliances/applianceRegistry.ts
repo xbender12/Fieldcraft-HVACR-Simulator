@@ -10,6 +10,7 @@ import {
 import { getAppliancePlugin } from '@hvac/catalog';
 import { CarrierSplitAcRig } from './carrierSplitAc.js';
 import { PitcoSg14Rig } from './pitcoSg14.js';
+import { WalkInCoolerRig } from './walkinCooler.js';
 import {
   KITCHEN_LAYOUT_SPECS,
   KitchenLayout
@@ -183,6 +184,60 @@ export function createPitcoRenderAdapter(
     dispose(protectedTextures?: Set<THREE.Texture>) {
       pitcoRig.dispose(protectedTextures);
       kitchenLayout.dispose(protectedTextures);
+    }
+  };
+}
+
+const WALKIN_RENDER_CAMERA_PRESETS: Partial<Record<CameraPresetKey, [number, number, number, number, number, number]>> = {
+  ...getAppliancePlugin('walkin_cooler').cameraPresets,
+  exterior: [3.2, 2.5, 4.8, 0.0, 1.4, 0.0],
+  controls: [0.95, 1.72, 2.55, 0.65, 1.56, 1.15],
+  electrical: [1.15, 3.25, 1.55, 0.36, 2.95, 0.08],
+  gauges: [1.55, 2.95, 0.55, 0.52, 2.65, -0.15],
+  bag: [-0.85, 1.15, 2.95, -1.35, 0.25, 1.55],
+  meter: [0.95, 3.15, 1.15, 0.55, 2.92, 0.14]
+};
+
+export function createWalkInRenderAdapter(walkinRig: WalkInCoolerRig): RenderApplianceAdapter {
+  const plugin = getAppliancePlugin('walkin_cooler');
+  return {
+    kind: 'walkin_cooler',
+    supportsManifold: plugin.supportsManifold,
+    getCameraPresets: () => WALKIN_RENDER_CAMERA_PRESETS,
+    getMeterMountPose: () => ({
+      position: [0.58, 2.92, 0.18],
+      rotationY: 0.28
+    }),
+    getWalkSpawnPose: () => ({
+      position: [2.8, 1.62, 4.2],
+      yaw: 0.58,
+      pitch: -0.14
+    }),
+    getDefaultBgHex: () => 0xcde2f3,
+    setVisible(visible: boolean) {
+      walkinRig.root.visible = visible;
+    },
+    getInteractiveMeshes: () => [...walkinRig.interactiveMeshes],
+    getOccluderMeshes: () => [...walkinRig.occluderMeshes],
+    getTerminalAnchors: () => walkinRig.terminalAnchors,
+    getWalkBounds: () => ({ x: [-4.5, 4.5], z: [-3.5, 5.5] }),
+    applyEnvironment() {
+      return false;
+    },
+    applyGraphicsTier(config: ResolvedGraphicsConfig, microMaps: MicroMapSet) {
+      walkinRig.applyGraphicsTier(config, microMaps);
+    },
+    updateFromSnapshot(dt, elapsedSec, snap, visualOptions, cameraPos, lodScale) {
+      walkinRig.updateFromSnapshot(dt, elapsedSec, snap, visualOptions, cameraPos, lodScale);
+    },
+    getBeaconWorldPos(key: string, out: THREE.Vector3): boolean {
+      return walkinRig.getBeaconWorldPos(key, out);
+    },
+    resetForNewTicket() {
+      walkinRig.resetWorkspaceVisuals();
+    },
+    dispose(protectedTextures?: Set<THREE.Texture>) {
+      walkinRig.dispose(protectedTextures);
     }
   };
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getApplianceKind, MeterMode, SimSnapshot } from '@hvac/schema';
+import { ApplianceKind, getApplianceKind, MeterMode, SimSnapshot } from '@hvac/schema';
 import { mergeVertexColoredParts, VertexColoredPart } from './meshBatcher.js';
 import { MicroMapSet, ResolvedGraphicsConfig } from './graphicsPresets.js';
 import { collapseGlbNodeToTwoBucketMeshes, type LoadedGlbAsset } from './gltfLoader.js';
@@ -88,7 +88,7 @@ export class MeterActor {
   private lastRedNodeCache: string | null = null;
   private lastBlackNodeCache: string | null = null;
   private lastColorblindCache = false;
-  private lastApplianceKind: 'carrier_24sca536' | 'pitco_sg14' = 'carrier_24sca536';
+  private lastApplianceKind: ApplianceKind = 'carrier_24sca536';
   private readonly _cabMin = new THREE.Vector3(-0.435, 0.01, -0.435);
   private readonly _cabMax = new THREE.Vector3(0.435, 0.775, 0.435);
   private dialAngle = modeToAngleRad('VAC_600');

@@ -23,6 +23,11 @@ import {
   SimSnapshot,
   SwappablePartKey,
   ToolCategory,
+  WALKIN_DIAGNOSTIC_THRESHOLDS,
+  WALKIN_SWAP_PART_KEYS,
+  WALKIN_TERMINAL_IDS,
+  WalkinSnapshot,
+  WalkinSwapPartKey,
   WorkmanshipManifest,
   YardLayoutPreset
 } from '@hvac/schema';
@@ -32,7 +37,8 @@ import {
   ONBOARDING_TICKETS,
   PITCO_SG14_FAULTS,
   SPLIT_AC_FAULTS,
-  TOOL_CATALOG
+  TOOL_CATALOG,
+  WALKIN_COOLER_FAULTS
 } from '@hvac/catalog';
 import {
   calculateJobInvoice,
@@ -51,8 +57,10 @@ import {
   CondenserElectricalParams,
   createDefaultCondenserElectricalParams,
   createDefaultPitcoWireStates,
+  createDefaultWalkinElectricalParams,
   evaluateMeter,
   evaluatePitcoMeter,
+  evaluateWalkinMeter,
   PITCO_PART_TERMINALS,
   PITCO_PART_WIRES,
   PITCO_WIRE_ENDPOINT_SPECS,
@@ -63,30 +71,64 @@ import {
   PitcoWireState,
   solveCondenserElectrical,
   solvePitcoMillivoltCircuit,
+  solveWalkinElectrical,
+  WalkinElectricalParams,
+  WalkinElectricalResult,
   WIRE_ENDPOINT_SPECS
 } from '@hvac/sim-electrical';
 import {
+  asWalkinRefrigerant,
   canResetHiLimit,
+  createDefaultWalkinFaults,
   createInitialOilVatState,
   createInitialVaporCycleState,
+  createInitialWalkinCoolerState,
   HI_LIMIT_RESET_TEMP_F,
   OilVatState,
   OilVatStepResult,
   stepOilVat,
   stepVaporCycle,
+  stepWalkinCooler,
   VaporCycleFaults,
-  VaporCycleState
+  VaporCycleState,
+  WalkinCoolerFaults,
+  WalkinCoolerState
 } from '@hvac/sim-thermo';
 
 const FAULT_MAP = new Map(SPLIT_AC_FAULTS.map((f) => [f.id, f]));
 const PITCO_FAULT_MAP = new Map(PITCO_SG14_FAULTS.map((f) => [f.id, f]));
+const WALKIN_FAULT_MAP = new Map(WALKIN_COOLER_FAULTS.map((f) => [f.id, f]));
 const TOOL_MAP = new Map(TOOL_CATALOG.map((t) => [t.id, t]));
 
 const CARRIER_FAULT_ID_SET = new Set(SPLIT_AC_FAULTS.map((f) => f.id));
 const PITCO_FAULT_ID_SET = new Set(PITCO_SG14_FAULTS.map((f) => f.id));
+const WALKIN_FAULT_ID_SET = new Set(WALKIN_COOLER_FAULTS.map((f) => f.id));
 const PITCO_WIRE_ID_SET = new Set<string>(PITCO_WIRE_IDS);
 const CARRIER_SWAP_PART_SET = new Set<string>(CARRIER_SWAP_PART_KEYS_LIST);
 const PITCO_SWAP_PART_SET = new Set<string>(PITCO_SWAP_PART_KEYS);
+const WALKIN_SWAP_PART_SET = new Set<string>(WALKIN_SWAP_PART_KEYS);
+const WALKIN_VALID_NODE_SET = new Set<string>(WALKIN_TERMINAL_IDS);
+const WALKIN_WIRE_ID_SET = new Set<string>([
+  'WIRE_COMP',
+  'WIRE_CFAN',
+  'WIRE_EFAN',
+  'WIRE_SOL',
+  'WIRE_L1',
+  'WIRE_BUNDLE_L1_L2'
+]);
+const WALKIN_PART_DISPLAY_NAMES: Record<WalkinSwapPartKey, string> = {
+  evap_fan_motor: 'Evaporator Fan Motor (208/230V)',
+  txv_valve: 'Sporlan Medium-Temp TXV Valve',
+  solenoid_valve: 'Liquid-Line Solenoid Valve (240V Coil)',
+  room_thermostat: 'Ranco Medium-Temp Room Thermostat',
+  defrost_timer: 'Paragon 8145 Defrost Time Clock',
+  walkin_compressor: 'Scroll Condensing Compressor (208/230V)',
+  condenser_fan_motor: 'Outdoor Condenser Fan Motor',
+  walkin_contactor: '3-Pole 30A Definite-Purpose Contactor',
+  walkin_start_kit: 'Compressor Hard-Start Kit (25 µF)',
+  dual_pressure_control: 'Johnson P70 Dual Pressure Control (HPC/LPC)'
+};
+const WALKIN_BRAND_NAMES = ['Kolpak Polar-Pak', 'Heatcraft Bohn', 'True Walk-In', 'Master-Bilt'];
 const PITCO_FUEL_SIDE_PARTS = new Set<PitcoSwapPartKey>(['thermopile', 'gas_valve']);
 const PITCO_PART_DISPLAY_NAMES: Record<PitcoSwapPartKey, string> = {
   thermopile: 'Pitco 60125501 750 mV Thermopile',
@@ -155,6 +197,19 @@ const PITCO_ONLY_COMMANDS = new Set<SimCommand['type']>([
   'RESET_HI_LIMIT',
   'TOGGLE_DRAIN_VALVE',
   'REPLACE_FRYER_PART'
+]);
+
+const WALKIN_ONLY_COMMANDS = new Set<SimCommand['type']>([
+  'TOGGLE_WALKIN_DOOR',
+  'TOGGLE_WALKIN_PANEL',
+  'SET_WALKIN_SETPOINT',
+  'SET_WALKIN_DEFROST_MODE',
+  'ADJUST_WALKIN_TXV',
+  'ADJUST_WALKIN_PRESSURE_CTRL',
+  'RESET_WALKIN_HPC',
+  'DEICE_EVAP_COIL',
+  'CLEAN_WALKIN_CONDENSER',
+  'REPLACE_WALKIN_PART'
 ]);
 
 export interface WorkerCommandCheck {
@@ -235,6 +290,12 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
       return isToolAllowedForKind('carrier_24sca536', toolId);
     },
     isCommandAllowed(cmd) {
+      if (WALKIN_ONLY_COMMANDS.has(cmd.type)) {
+        return {
+          allowed: false,
+          reason: `Command ${cmd.type} is only supported on the commercial walk-in cooler.`
+        };
+      }
       if (PITCO_ONLY_COMMANDS.has(cmd.type)) {
         return {
           allowed: false,
@@ -339,6 +400,12 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
       return isToolAllowedForKind('pitco_sg14', toolId);
     },
     isCommandAllowed(cmd) {
+      if (WALKIN_ONLY_COMMANDS.has(cmd.type)) {
+        return {
+          allowed: false,
+          reason: `Command ${cmd.type} is only supported on the commercial walk-in cooler.`
+        };
+      }
       if (CARRIER_ONLY_COMMANDS.has(cmd.type)) {
         return {
           allowed: false,
@@ -408,15 +475,355 @@ const WORKER_APPLIANCE_ADAPTERS: Record<ApplianceKind, WorkerApplianceAdapter> =
       }
       return { allowed: true };
     }
+  },
+  walkin_cooler: {
+    kind: 'walkin_cooler',
+    leadCheckNode: 'DISC_L1',
+    resetForTicket(s) {
+      resetCommonWorkspaceState(s);
+      s.meterMode = 'VAC_600';
+      s.fryer = null;
+      s.elec.activeJumpers = [];
+      s.elec.disconnectClosed = true;
+      s.lotoInstalled = false;
+      s.physicalParts = createDefaultPhysicalParts();
+      s.walkin = createInitialWalkinRuntime(s.ticket, s.activeFaultIds, s.environment.ambientTempF, s.thermoState.elevationFt ?? 0);
+      s.thermoState.refrigerant = s.walkin.state.refrigerant;
+      s.thermoState.factoryChargeOz = s.walkin.state.factoryChargeOz;
+      s.thermoState.chargeOz = s.walkin.state.chargeOz;
+    },
+    initState(s) {
+      s.lastMnaRes = solveCondenserElectrical({ ...s.elec, disconnectClosed: false, thermostatCallY: false });
+      s.lastThermoSnap = stepVaporCycle(s.thermoState, {
+        dtSec: 0.1,
+        compRunning: false,
+        compCurrentAmps: 0,
+        contactorClosed: false,
+        contactorResistanceOhm: 0.02,
+        fanRunning: false,
+        capHermUf: 45,
+        faults: s.faultsThermo,
+        hasActiveLeak: false
+      });
+      if (s.walkin) {
+        applyWalkinFaultMutations(s, s.walkin);
+        recomputeWalkin(s, 0.2, true);
+      }
+    },
+    recompute(s, dtSec, immediateThermo) {
+      recomputeWalkin(s, dtSec, immediateThermo);
+    },
+    getFaultLabel(faultId) {
+      return WALKIN_FAULT_MAP.get(faultId)?.title ?? faultId;
+    },
+    isToolAllowed(toolId) {
+      return isToolAllowedForKind('walkin_cooler', toolId);
+    },
+    isCommandAllowed(cmd) {
+      if (PITCO_ONLY_COMMANDS.has(cmd.type)) {
+        return {
+          allowed: false,
+          reason: `Command ${cmd.type} is only supported on the Pitco SG14 gas fryer.`
+        };
+      }
+      if (cmd.type === 'EQUIP_TOOL' && !isToolAllowedForKind('walkin_cooler', cmd.toolId)) {
+        return {
+          allowed: false,
+          reason: `Tool ${cmd.toolId} is not supported on ${getAppliancePlugin('walkin_cooler').displayName}.`
+        };
+      }
+      if (cmd.type === 'SET_METER_PROBES') {
+        if (
+          (cmd.redNode !== null && !WALKIN_VALID_NODE_SET.has(cmd.redNode)) ||
+          (cmd.blackNode !== null && !WALKIN_VALID_NODE_SET.has(cmd.blackNode))
+        ) {
+          return {
+            allowed: false,
+            reason: `Terminal node (${cmd.redNode ?? ''}/${cmd.blackNode ?? ''}) does not exist on the Walk-In Cooler.`
+          };
+        }
+      }
+      if (cmd.type === 'CLAMP_WIRE' && cmd.wireId !== null && !WALKIN_WIRE_ID_SET.has(cmd.wireId)) {
+        return {
+          allowed: false,
+          reason: `Wire ${cmd.wireId} does not exist on the Walk-In Cooler.`
+        };
+      }
+      if (cmd.type === 'TOGGLE_FAULT' && cmd.enabled && !WALKIN_FAULT_ID_SET.has(cmd.faultId)) {
+        return {
+          allowed: false,
+          reason: `Fault ${cmd.faultId} does not apply to the Walk-In Cooler.`
+        };
+      }
+      if (
+        (cmd.type === 'STAGE_PART' ||
+          cmd.type === 'TOGGLE_MOUNT_SCREW' ||
+          cmd.type === 'REMOVE_MOUNTED_PART' ||
+          cmd.type === 'INSTALL_STAGED_PART') &&
+        !WALKIN_SWAP_PART_SET.has(cmd.part)
+      ) {
+        return {
+          allowed: false,
+          reason: `Part ${cmd.part} is not a Walk-In Cooler component.`
+        };
+      }
+      return { allowed: true };
+    }
   }
 };
 
 export function getWorkerApplianceAdapter(applianceIdOrKind: string): WorkerApplianceAdapter {
   const kind: ApplianceKind =
-    applianceIdOrKind === 'carrier_24sca536' || applianceIdOrKind === 'pitco_sg14'
+    applianceIdOrKind === 'carrier_24sca536' ||
+    applianceIdOrKind === 'pitco_sg14' ||
+    applianceIdOrKind === 'walkin_cooler'
       ? applianceIdOrKind
       : getApplianceKind(applianceIdOrKind);
   return WORKER_APPLIANCE_ADAPTERS[kind];
+}
+
+interface WalkinRuntimeState {
+  faults: WalkinCoolerFaults;
+  state: WalkinCoolerState;
+  elecParams: WalkinElectricalParams;
+  lastElec: WalkinElectricalResult;
+  doorOpen: boolean;
+  evapGuardRemoved: boolean;
+  evapElecOpen: boolean;
+  condHoodRemoved: boolean;
+  condElecOpen: boolean;
+  timerCoverOpen: boolean;
+  coilDeiced: boolean;
+  condenserCleaned: boolean;
+  chargeAddedOz: number;
+  brandName: string;
+  unitIdTag: string;
+  lastVacuumMicrons: number;
+}
+
+function isWalkinState(s: WorkerState): boolean {
+  return getApplianceKind(s.ticket.applianceId) === 'walkin_cooler' && s.walkin !== null;
+}
+
+function isWalkinSwapPartKey(part: string): part is WalkinSwapPartKey {
+  return WALKIN_SWAP_PART_SET.has(part);
+}
+
+function createInitialWalkinRuntime(
+  ticket: JobTicket,
+  activeFaultIds: Set<string>,
+  ambientTempF: number,
+  elevationFt: number
+): WalkinRuntimeState {
+  const ref = asWalkinRefrigerant(ticket.refrigerantOverride ?? 'R-404A');
+  const rng = createSeededRng(`${ticket.ticketId}-${ticket.environment?.seed ?? 'WIC'}`);
+  const brandName = WALKIN_BRAND_NAMES[Math.floor(rng() * WALKIN_BRAND_NAMES.length)] ?? 'Kolpak Polar-Pak';
+  const unitIdTag = `WIC-${String(100 + Math.floor(rng() * 899))}`;
+  const state = createInitialWalkinCoolerState(ref, ambientTempF, elevationFt);
+  const elecParams = createDefaultWalkinElectricalParams();
+  const faults = createDefaultWalkinFaults();
+  const lastElec = solveWalkinElectrical(elecParams);
+  if (activeFaultIds.has('wic_evap_coil_iced')) {
+    state.evapFrostPct = 88;
+  }
+  if (activeFaultIds.has('wic_dirty_condenser')) {
+    state.condCoilDirtyPct = 82;
+  }
+  return {
+    faults,
+    state,
+    elecParams,
+    lastElec,
+    doorOpen: false,
+    evapGuardRemoved: false,
+    evapElecOpen: false,
+    condHoodRemoved: false,
+    condElecOpen: false,
+    timerCoverOpen: false,
+    coilDeiced: false,
+    condenserCleaned: false,
+    chargeAddedOz: 0,
+    brandName,
+    unitIdTag,
+    lastVacuumMicrons: 760000
+  };
+}
+
+function applyWalkinFaultMutations(s: WorkerState, w: WalkinRuntimeState): void {
+  const f = createDefaultWalkinFaults();
+  for (const id of s.activeFaultIds) {
+    const spec = WALKIN_FAULT_MAP.get(id);
+    if (!spec) continue;
+    const m = spec.parameterMutations;
+    if (m.evapFanFailed) f.evapFanFailed = true;
+    if (m.evapCoilIced) f.evapCoilIced = true;
+    if (m.roomStatStuckOpen) f.roomStatStuckOpen = true;
+    if (m.roomStatStuckClosed) f.roomStatStuckClosed = true;
+    if (m.defrostClockDead) f.defrostClockDead = true;
+    if (m.defrostStuckActive) f.defrostStuckActive = true;
+    if (m.solenoidCoilOpen) f.solenoidCoilOpen = true;
+    if (m.solenoidSeatLeaking) f.solenoidSeatLeaking = true;
+    if (m.txvStarved) f.txvStarved = true;
+    if (m.txvFlooding) f.txvFlooding = true;
+    if (m.condenserDirty) f.condenserDirty = true;
+    if (m.condFanFailed) f.condFanFailed = true;
+    if (m.contactorPitted) f.contactorPitted = true;
+    if (m.contactorWelded) f.contactorWelded = true;
+    if (m.contactorOpen) f.contactorOpen = true;
+    if (m.startKitFailed) f.startKitFailed = true;
+    if (m.compressorLocked) f.compressorLocked = true;
+    if (m.compressorOpenWinding) f.compressorOpenWinding = true;
+    if (m.compressorGrounded) f.compressorGrounded = true;
+    if (m.lpcStuckOpen) f.lpcStuckOpen = true;
+    if (m.lpcMisadjusted) f.lpcMisadjusted = true;
+    if (m.hpcTripped) f.hpcTripped = true;
+    if (typeof m.lowChargeOz === 'number') f.lowChargeOz = m.lowChargeOz;
+    if (m.drierRestricted) f.drierRestricted = true;
+  }
+  w.faults = f;
+  if (f.hpcTripped) {
+    w.state.hpcClosed = false;
+  }
+  if (!f.evapCoilIced && w.coilDeiced) {
+    w.state.evapFrostPct = Math.min(w.state.evapFrostPct, 6);
+  }
+  if (!f.condenserDirty && w.condenserCleaned) {
+    w.state.condCoilDirtyPct = 4;
+  }
+}
+
+function recomputeWalkin(s: WorkerState, dtSec: number, immediate = false): void {
+  const w = s.walkin!;
+  const pp = s.physicalParts;
+  const evapFanMounted = pp.evap_fan_motor.mountedState !== 'removed';
+  const solenoidMounted = pp.solenoid_valve.mountedState !== 'removed';
+  const roomStatMounted = pp.room_thermostat.mountedState !== 'removed';
+  const timerMounted = pp.defrost_timer.mountedState !== 'removed';
+  const compMounted = pp.walkin_compressor.mountedState !== 'removed';
+  const condFanMounted = pp.condenser_fan_motor.mountedState !== 'removed';
+  const contactorMounted = pp.walkin_contactor.mountedState !== 'removed';
+  const startKitMounted = pp.walkin_start_kit.mountedState !== 'removed';
+  const dualPressureMounted = pp.dual_pressure_control.mountedState !== 'removed';
+
+  stepWalkinCooler(w.state, {
+    dtSec,
+    ambientTempF: s.environment.ambientTempF,
+    elevationFt: s.thermoState.elevationFt ?? 0,
+    disconnectClosed: s.elec.disconnectClosed,
+    doorOpen: w.doorOpen,
+    faults: w.faults,
+    evapFanPowered: evapFanMounted,
+    condFanPowered: condFanMounted,
+    compressorPowered: compMounted && contactorMounted && dualPressureMounted,
+    solenoidCoilIntact: solenoidMounted,
+    timerAvailable: timerMounted,
+    roomStatAvailable: roomStatMounted,
+    immediate
+  });
+
+  w.elecParams = {
+    disconnectClosed: s.elec.disconnectClosed,
+    contactorCoilEnergized: w.state.hpcClosed && w.state.lpcClosed,
+    contactorPitted: w.faults.contactorPitted,
+    contactorWelded: w.faults.contactorWelded,
+    contactorOpen: w.faults.contactorOpen,
+    hpcClosed: w.state.hpcClosed,
+    lpcClosed: w.state.lpcClosed,
+    defrostActive: w.state.defrostActive,
+    defrostClockDead: w.faults.defrostClockDead,
+    roomStatCalling: w.state.roomStatCalling,
+    solenoidCoilOpen: w.faults.solenoidCoilOpen,
+    startKitFailed: w.faults.startKitFailed,
+    compressorLocked: w.faults.compressorLocked,
+    compressorOpenWinding: w.faults.compressorOpenWinding,
+    compressorGrounded: w.faults.compressorGrounded,
+    compressorLoadFactor: w.state.compressorLoadFactor,
+    condFanFailed: w.faults.condFanFailed,
+    evapFanFailed: w.faults.evapFanFailed,
+    evapFanMounted,
+    solenoidMounted,
+    roomStatMounted,
+    timerMounted,
+    compressorMounted: compMounted,
+    condFanMounted,
+    contactorMounted,
+    startKitMounted,
+    dualPressureMounted
+  };
+  w.lastElec = solveWalkinElectrical(w.elecParams);
+
+  // Mirror walk-in thermo values onto shared ThermoSnapshot so ManifoldActor/PT tools stay unified
+  s.thermoState.refrigerant = w.state.refrigerant;
+  s.thermoState.chargeOz = Math.max(0, w.state.chargeOz - w.faults.lowChargeOz);
+  s.thermoState.factoryChargeOz = w.state.factoryChargeOz;
+  const effVac = s.thermoState.manifoldConnected.vacuumRunning
+    ? Math.max(250, s.thermoState.manifoldConnected.vacuumMicrons - dtSec * 45000)
+    : w.state.vacuumMicrons;
+  s.thermoState.manifoldConnected.vacuumMicrons = effVac;
+  w.state.vacuumMicrons = effVac;
+
+  const evalRes = evaluateWalkinMeter(
+    w.lastElec,
+    w.elecParams,
+    s.meterMode,
+    s.redNode,
+    s.blackNode,
+    s.clampedWireId,
+    s.meterFuseBlown
+  );
+  s.lastMeterRes = evalRes;
+  if (evalRes.fuseJustBlew) {
+    s.meterFuseBlown = true;
+    s.pendingBlackBox = evalRes.blackBoxEvent;
+    s.safetyViolations.push('Live-Ω meter fuse rupture (Walk-In 240V)');
+    pushMsg(s, 'POP! Ceramic meter fuse ruptured on live 240V walk-in circuit!');
+  }
+
+  checkOnboardingMilestones(s);
+}
+
+function buildWalkinSnapshot(s: WorkerState, w: WalkinRuntimeState): WalkinSnapshot {
+  const solEnergized =
+    s.elec.disconnectClosed &&
+    !w.state.defrostActive &&
+    w.state.roomStatCalling &&
+    !w.faults.solenoidCoilOpen &&
+    s.physicalParts.solenoid_valve.mountedState !== 'removed';
+  return {
+    boxTempF: Math.round(w.state.boxTempF * 10) / 10,
+    coilTempF: Math.round(w.state.coilTempF * 10) / 10,
+    evapTdF: Math.round((w.state.boxTempF - w.state.coilTempF) * 10) / 10,
+    evapFrostPct: Math.round(w.state.evapFrostPct),
+    condCoilDirtyPct: Math.round(w.faults.condenserDirty ? Math.max(w.state.condCoilDirtyPct, 78) : w.state.condCoilDirtyPct),
+    roomStatSetpointF: w.state.roomStatSetpointF,
+    roomStatCalling: w.state.roomStatCalling,
+    defrostActive: w.state.defrostActive,
+    defrostClockMin: Math.round(w.state.defrostClockMin),
+    defrostMotorRunning: s.elec.disconnectClosed && !w.faults.defrostClockDead && s.physicalParts.defrost_timer.mountedState !== 'removed',
+    solenoidEnergized: solEnergized,
+    solenoidOpen: solEnergized || w.faults.solenoidSeatLeaking,
+    pumpDownState: w.state.pumpDownState,
+    lpcClosed: w.state.lpcClosed,
+    hpcClosed: w.state.hpcClosed,
+    lpcCutInPsig: w.state.lpcCutInPsig,
+    lpcCutOutPsig: w.state.lpcCutOutPsig,
+    hpcCutOutPsig: w.state.hpcCutOutPsig,
+    sightGlassState: w.state.sightGlassState,
+    txvSuperheatOffsetF: w.state.txvSuperheatOffsetF,
+    evapFanRunning: w.lastElec.evapFanAmps > 0.05,
+    condFanRunning: w.lastElec.condFanAmps > 0.05,
+    compressorRunning: w.lastElec.compAmps > 0.5 && !w.state.compressorOverloadTripped,
+    compressorOverloadTripped: w.state.compressorOverloadTripped,
+    doorOpen: w.doorOpen,
+    evapGuardRemoved: w.evapGuardRemoved,
+    evapElecOpen: w.evapElecOpen,
+    condHoodRemoved: w.condHoodRemoved,
+    condElecOpen: w.condElecOpen,
+    timerCoverOpen: w.timerCoverOpen,
+    brandName: w.brandName,
+    unitIdTag: w.unitIdTag,
+    surfaceTemps: { ...w.state.surfaceTemps }
+  };
 }
 
 interface FryerRuntimeState {
@@ -887,6 +1294,7 @@ interface WorkerState {
   lastMnaRes: ReturnType<typeof solveCondenserElectrical>;
   lastMeterRes: ReturnType<typeof evaluateMeter>;
   fryer: FryerRuntimeState | null;
+  walkin: WalkinRuntimeState | null;
   pendingInvoice: InvoiceBreakdown | null;
 }
 
@@ -952,6 +1360,66 @@ function createDefaultPhysicalParts(): Record<SwappablePartKey, PhysicalPartStat
       stagedNew: false,
       mountingScrewsRemoved: [],
       requiredMountingScrews: []
+    },
+    evap_fan_motor: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    txv_valve: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    solenoid_valve: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    room_thermostat: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    defrost_timer: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    walkin_compressor: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    condenser_fan_motor: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    walkin_contactor: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    walkin_start_kit: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
+    },
+    dual_pressure_control: {
+      mountedState: 'original',
+      stagedNew: false,
+      mountingScrewsRemoved: [],
+      requiredMountingScrews: []
     }
   };
 }
@@ -974,7 +1442,17 @@ function clonePhysicalParts(
     hi_limit: cloneOne(parts.hi_limit),
     operating_tstat: cloneOne(parts.operating_tstat),
     gas_valve: cloneOne(parts.gas_valve),
-    drain_switch: cloneOne(parts.drain_switch)
+    drain_switch: cloneOne(parts.drain_switch),
+    evap_fan_motor: cloneOne(parts.evap_fan_motor),
+    txv_valve: cloneOne(parts.txv_valve),
+    solenoid_valve: cloneOne(parts.solenoid_valve),
+    room_thermostat: cloneOne(parts.room_thermostat),
+    defrost_timer: cloneOne(parts.defrost_timer),
+    walkin_compressor: cloneOne(parts.walkin_compressor),
+    condenser_fan_motor: cloneOne(parts.condenser_fan_motor),
+    walkin_contactor: cloneOne(parts.walkin_contactor),
+    walkin_start_kit: cloneOne(parts.walkin_start_kit),
+    dual_pressure_control: cloneOne(parts.dual_pressure_control)
   };
 }
 
@@ -993,7 +1471,17 @@ function stageSwappablePart(s: WorkerState, part: SwappablePartKey): void {
     hi_limit: PITCO_PART_DISPLAY_NAMES.hi_limit,
     operating_tstat: PITCO_PART_DISPLAY_NAMES.operating_tstat,
     gas_valve: PITCO_PART_DISPLAY_NAMES.gas_valve,
-    drain_switch: PITCO_PART_DISPLAY_NAMES.drain_switch
+    drain_switch: PITCO_PART_DISPLAY_NAMES.drain_switch,
+    evap_fan_motor: WALKIN_PART_DISPLAY_NAMES.evap_fan_motor,
+    txv_valve: WALKIN_PART_DISPLAY_NAMES.txv_valve,
+    solenoid_valve: WALKIN_PART_DISPLAY_NAMES.solenoid_valve,
+    room_thermostat: WALKIN_PART_DISPLAY_NAMES.room_thermostat,
+    defrost_timer: WALKIN_PART_DISPLAY_NAMES.defrost_timer,
+    walkin_compressor: WALKIN_PART_DISPLAY_NAMES.walkin_compressor,
+    condenser_fan_motor: WALKIN_PART_DISPLAY_NAMES.condenser_fan_motor,
+    walkin_contactor: WALKIN_PART_DISPLAY_NAMES.walkin_contactor,
+    walkin_start_kit: WALKIN_PART_DISPLAY_NAMES.walkin_start_kit,
+    dual_pressure_control: WALKIN_PART_DISPLAY_NAMES.dual_pressure_control
   };
   if (part === 'fan_motor') {
     pushMsg(s, `Fetched fresh ${names[part]} into 3D Staging Holder beside top shroud.`);
@@ -1261,6 +1749,10 @@ function createWorkerState(
 
   const activeFaultIds = new Set(ticket.activeFaultIds);
   const fryer = isPitco ? createInitialFryerState(ticket, activeFaultIds, effectiveAmbientF) : null;
+  const walkin =
+    getApplianceKind(ticket.applianceId) === 'walkin_cooler'
+      ? createInitialWalkinRuntime(ticket, activeFaultIds, effectiveAmbientF, effectiveElevationFt ?? 0)
+      : null;
 
   const s: WorkerState = {
     mode,
@@ -1352,6 +1844,7 @@ function createWorkerState(
     lastMnaRes: null as unknown as ReturnType<typeof solveCondenserElectrical>,
     lastMeterRes: null as unknown as ReturnType<typeof evaluateMeter>,
     fryer,
+    walkin,
     pendingInvoice: null
   };
 
@@ -1436,6 +1929,54 @@ function checkOnboardingMilestones(s: WorkerState): void {
   if (s.thermoState.chargeOz <= 0.5) s.completedSteps.add('recovered_zero');
   if (s.coreReplaced) s.completedSteps.add('core_replaced');
   if (s.activeFaultIds.size === 0) s.completedSteps.add('faults_cleared');
+
+  // Walk-In Cooler onboarding milestones (WIC-01 .. WIC-03)
+  if (isWalkinState(s)) {
+    const w = s.walkin!;
+    if (w.doorOpen) s.completedSteps.add('wic_door_opened');
+    if (w.coilDeiced) s.completedSteps.add('wic_coil_deiced');
+    if (w.condenserCleaned) s.completedSteps.add('wic_condenser_cleaned');
+    if (s.thermoState.manifoldConnected.suction && s.thermoState.manifoldConnected.liquid) {
+      s.completedSteps.add('wic_gauges_connected');
+    }
+    const wicPair = [s.redNode, s.blackNode].sort().join('|');
+    if (s.meterMode.startsWith('VAC') && wicPair === 'SOL_1|SOL_2') {
+      s.completedSteps.add('wic_probed_solenoid');
+    }
+    if (!s.activeFaultIds.has('wic_solenoid_coil_open') && s.physicalParts.solenoid_valve.mountedState !== 'removed') {
+      s.completedSteps.add('wic_solenoid_repaired');
+    }
+    if (!s.activeFaultIds.has('wic_evap_fan_failed') && s.physicalParts.evap_fan_motor.mountedState !== 'removed') {
+      s.completedSteps.add('wic_evap_fan_repaired');
+    }
+    if (!s.activeFaultIds.has('wic_low_charge') && w.faults.lowChargeOz <= 4) {
+      s.completedSteps.add('wic_charge_restored');
+    }
+    const allWicPartsMounted = WALKIN_SWAP_PART_KEYS.every(
+      (k) => s.physicalParts[k].mountedState !== 'removed'
+    );
+    const wicPanelsClosed =
+      !w.doorOpen &&
+      !w.evapGuardRemoved &&
+      !w.evapElecOpen &&
+      !w.condHoodRemoved &&
+      !w.condElecOpen &&
+      !w.timerCoverOpen;
+    if (
+      s.activeFaultIds.size === 0 &&
+      allWicPartsMounted &&
+      wicPanelsClosed &&
+      !s.lotoInstalled &&
+      s.elec.disconnectClosed &&
+      !s.activeToolId &&
+      !s.redNode &&
+      !s.blackNode &&
+      !s.thermoState.manifoldConnected.suction &&
+      !s.thermoState.manifoldConnected.liquid
+    ) {
+      s.completedSteps.add('wic_returned_to_service');
+    }
+  }
 
   // Pitco SG14 tutorial milestones (FRY-01 .. FRY-03)
   if (isPitcoState(s)) {
@@ -1709,6 +2250,7 @@ function collectActiveUnstowedTools(s: WorkerState): string[] {
 function evaluateSignOffGate(s: WorkerState): SignOffGate {
   const items: SignOffGateItem[] = [];
   const isPitco = isPitcoState(s);
+  const isWalkin = isWalkinState(s);
   const adapter = getWorkerApplianceAdapter(s.ticket.applianceId);
 
   // Safe Mistake Labs (LAB-01..LAB-04): gate strictly on the lab's learning steps (no closeout lockout)
@@ -1846,6 +2388,54 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
           : `Stow active tools cleanly (${leftTools.length} remaining)`,
       passed: leftTools.length === 0
     });
+  } else if (isWalkin) {
+    const w = s.walkin!;
+    const uninstalledWalkinParts = WALKIN_SWAP_PART_KEYS.filter(
+      (k) => s.physicalParts[k].mountedState === 'removed'
+    );
+    if (uninstalledWalkinParts.length > 0) {
+      items.push({
+        id: 'walkin_parts_mounted',
+        label: `Install removed cooler component(s): ${uninstalledWalkinParts.join(', ')}`,
+        passed: false
+      });
+    }
+    const openEnclosures: string[] = [];
+    if (w.doorOpen) openEnclosures.push('walk-in door');
+    if (w.evapGuardRemoved) openEnclosures.push('evap fan guard');
+    if (w.evapElecOpen) openEnclosures.push('evap control cover');
+    if (w.condHoodRemoved) openEnclosures.push('condenser weather hood');
+    if (w.condElecOpen) openEnclosures.push('condenser electrical cover');
+    if (w.timerCoverOpen) openEnclosures.push('defrost timer cover');
+    items.push({
+      id: 'walkin_enclosures_closed',
+      label:
+        openEnclosures.length === 0
+          ? 'Walk-in door, guards & covers closed'
+          : `Close open enclosures: ${openEnclosures.join(', ')}`,
+      passed: openEnclosures.length === 0
+    });
+    const pwrIssues: string[] = [];
+    if (s.lotoInstalled) pwrIssues.push('remove red LOTO padlock');
+    if (!s.elec.disconnectClosed) pwrIssues.push('close 208/240V disconnect (ON)');
+    if (!w.state.hpcClosed) pwrIssues.push('reset tripped HPC safety switch');
+    items.push({
+      id: 'walkin_power_ready',
+      label:
+        pwrIssues.length === 0
+          ? 'LOTO removed, disconnect ON & safeties closed'
+          : `Restore cooler operation: ${pwrIssues.join(', ')}`,
+      passed: pwrIssues.length === 0
+    });
+    const leftTools = collectActiveUnstowedTools(s);
+    items.push({
+      id: 'tools_stowed',
+      label:
+        leftTools.length === 0
+          ? 'Tools & gauges stowed cleanly'
+          : `Stow active tools/gauges (${leftTools.length} remaining)`,
+      passed: leftTools.length === 0
+    });
   } else {
     const elecScrewsInstalled = 4 - s.elecScrewsRemoved.size;
     const topScrewsInstalled = 4 - s.topScrewsRemoved.size;
@@ -1937,6 +2527,159 @@ function evaluateSignOffGate(s: WorkerState): SignOffGate {
 function buildSnapshot(s: WorkerState): SimSnapshot {
   const signOffGate = evaluateSignOffGate(s);
   const requireManualDoorOpen = computeRequireManualDoorOpen(s);
+  if (isWalkinState(s)) {
+    const w = s.walkin!;
+    const walkinSnap = buildWalkinSnapshot(s, w);
+    const elec = w.lastElec;
+    const wires: SimSnapshot['electrical']['wires'] = {};
+    for (const [id, amps] of Object.entries(elec.branchCurrents)) {
+      wires[id] = {
+        id,
+        status: 'seated',
+        partialResistanceOhm: 0,
+        currentAmpsRms: amps,
+        energized: amps > 0.05,
+        voltageToGndRms: 120,
+        domain: 'high_voltage'
+      };
+    }
+    const sucPsig = Math.round(w.state.suctionPsig * 10) / 10;
+    const liqPsig = Math.round(w.state.liquidPsig * 10) / 10;
+    const satDewF = w.state.coilTempF;
+    const satBubF = w.state.liquidLineTempF + w.state.subcoolingF;
+    const thermoSnap: SimSnapshot['thermo'] = {
+      ...s.lastThermoSnap,
+      refrigerant: w.state.refrigerant,
+      ambientTempF: s.environment.ambientTempF,
+      elevationFt: s.thermoState.elevationFt ?? 0,
+      suctionPsig: sucPsig,
+      liquidPsig: liqPsig,
+      suctionLineTempF: Math.round(w.state.suctionLineTempF * 10) / 10,
+      liquidLineTempF: Math.round(w.state.liquidLineTempF * 10) / 10,
+      evapSatDewF: Math.round(satDewF * 10) / 10,
+      condSatBubbleF: Math.round(satBubF * 10) / 10,
+      superheatF: Math.round(w.state.superheatF * 10) / 10,
+      subcoolingF: Math.round(w.state.subcoolingF * 10) / 10,
+      chargeOz: Math.max(0, Math.round((w.state.chargeOz - w.faults.lowChargeOz) * 10) / 10),
+      factoryChargeOz: w.state.factoryChargeOz,
+      condenserBlockagePct: walkinSnap.condCoilDirtyPct,
+      drierDeltaTF: Math.round(w.state.drierDeltaTF * 10) / 10,
+      hpsTripped: !w.state.hpcClosed,
+      lpsTripped: !w.state.lpcClosed,
+      frostThicknessMm: Math.round((w.state.evapFrostPct / 100) * 18 * 10) / 10,
+      manifoldConnected: {
+        ...s.thermoState.manifoldConnected,
+        vacuumMicrons: Math.round(w.state.vacuumMicrons)
+      },
+      surfaceTemps: {
+        ...s.lastThermoSnap.surfaceTemps,
+        condenserTopF: Math.round(w.state.surfaceTemps.condCoilF * 10) / 10,
+        compressorShellF: Math.round(w.state.surfaceTemps.compShellF * 10) / 10,
+        suctionValveF: Math.round(w.state.surfaceTemps.suctionLineF * 10) / 10,
+        liquidValveF: Math.round(w.state.surfaceTemps.liquidLineF * 10) / 10,
+        contactorL1F: Math.round(w.state.surfaceTemps.contactorF * 10) / 10,
+        contactorT1F: Math.round(w.state.surfaceTemps.contactorF * 10) / 10,
+        drierInF: Math.round(w.state.surfaceTemps.drierInF * 10) / 10,
+        drierOutF: Math.round(w.state.surfaceTemps.drierOutF * 10) / 10
+      }
+    };
+    return {
+      mode: s.mode,
+      ticket: s.ticket,
+      environment: { ...s.environment },
+      applianceId: s.ticket.applianceId,
+      refrigerant: w.state.refrigerant,
+      elapsedSimSec: s.elapsedSimSec,
+      timeLapse: s.timeLapse,
+      activeFaultIds: Array.from(s.activeFaultIds),
+      electrical: {
+        disconnectClosed: s.elec.disconnectClosed,
+        lotoInstalled: s.lotoInstalled,
+        thermostatCallY: w.state.roomStatCalling,
+        hpsClosed: w.state.hpcClosed,
+        lpsClosed: w.state.lpcClosed,
+        fuseIntact: true,
+        contactorClosed: elec.contactorPulledIn,
+        contactorChattering: false,
+        contactorResistanceOhm: w.faults.contactorPitted ? 1.8 : 0.02,
+        contactorDropVac: elec.contactorPoleDropV,
+        contactorArcFlash: false,
+        coilVoltsVac: elec.coilVoltageV,
+        loadVoltsT1T2: elec.contactorPulledIn ? 240 : 0,
+        capHermUf: 0,
+        capFanUf: 0,
+        capHermVolts: 0,
+        capStoredVolts: 0,
+        capDischargeLegs: { hermDischarged: true, fanDischarged: true },
+        verifiedPowerOff0v: s.verifiedPowerOff0v,
+        capBulgeFactor: 0,
+        capSmokeActive: false,
+        compPhaseShiftDeg: 0,
+        compCurrentAmps: elec.compAmps,
+        compRunning: walkinSnap.compressorRunning,
+        compLockedRotor: (w.faults.compressorLocked || w.faults.startKitFailed) && elec.contactorPulledIn,
+        compOverloadTripped: w.state.compressorOverloadTripped,
+        compGrounded: w.faults.compressorGrounded,
+        fanCurrentAmps: elec.condFanAmps,
+        fanRunning: walkinSnap.condFanRunning,
+        fanRpm: walkinSnap.condFanRunning ? 850 : 0,
+        fanWobble: false,
+        transformerSecVac: 0,
+        ghostNodeVac10M: 0,
+        ghostNodeVacLoZ: 0,
+        nodeVoltagesToGnd: { ...elec.nodeVoltagesMag },
+        wires,
+        meterReading: s.lastMeterRes.reading,
+        liveDeadLive: { ...s.liveDeadLive },
+        activeJumpers: [],
+        meterFuseBlown: s.meterFuseBlown
+      },
+      thermo: thermoSnap,
+      walkin: walkinSnap,
+      workspace: {
+        bagPlaced: s.bagPlaced,
+        bagOpen: s.bagOpen,
+        activeToolId: s.activeToolId,
+        quickPocketToolIds: [...s.quickPocketToolIds],
+        elecPanelRemoved: w.condElecOpen || w.evapElecOpen,
+        topGrilleRemoved: w.condHoodRemoved,
+        fusiteCoverRemoved: false,
+        disconnectDoorOpen: w.condElecOpen,
+        elecScrewsRemoved: [],
+        topScrewsRemoved: [],
+        trayScrewCount: 0,
+        leftInUnitToolIds: Array.from(s.leftInUnitToolIds),
+        soapAppliedOnPort: s.soapAppliedOnPort,
+        soapBubblesVisible: s.soapBubblesVisible,
+        condenserCleaned: w.condenserCleaned,
+        coreReplaced: false,
+        drierReplaced: s.drierReplaced,
+        capReplaced: false,
+        contactorReplaced: s.contactorReplaced,
+        fuseReplaced: false,
+        hpsReset: w.state.hpcClosed,
+        tightenedSpades: s.tightenedSpades,
+        installedPartIds: [...s.installedPartIds],
+        heldWireId: s.heldWireId,
+        heldWireEnd: s.heldWireEnd,
+        physicalParts: clonePhysicalParts(s.physicalParts),
+        miswiredWireIds: [],
+        requireManualDoorOpen: false,
+        diagnosisInspected: s.diagnosisInspected,
+        thermalInspected: s.thermalInspected
+      },
+      pendingBlackBox: s.pendingBlackBox,
+      safetyStrikes: s.safetyStrikes,
+      lastSafetyStrike: s.lastSafetyStrike ? { ...s.lastSafetyStrike } : null,
+      safetyGameOver: s.safetyGameOver,
+      statusMessages: [...s.statusMessages],
+      completedOnboardingSteps: Array.from(s.completedSteps),
+      toolCallCounts: { ...s.toolCallCounts },
+      wastedParts: [...s.wastedParts],
+      safetyViolations: [...s.safetyViolations],
+      signOffGate
+    };
+  }
   if (isPitcoState(s)) {
     const f = s.fryer!;
     const nodeVoltagesToGnd: Record<string, number> = {};
@@ -2378,6 +3121,23 @@ function createSimEngineImpl(
       return emitSnapshot();
 
     case 'SET_REFRIGERANT':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        const ref = asWalkinRefrigerant(cmd.refrigerant);
+        const limits = WALKIN_DIAGNOSTIC_THRESHOLDS.lpcHpcPsig[ref];
+        w.state.refrigerant = ref;
+        w.state.lpcCutInPsig = limits.cutIn;
+        w.state.lpcCutOutPsig = limits.cutOut;
+        w.state.hpcCutOutPsig = limits.hpcCutOut;
+        w.state.hpcResetPsig = limits.hpcReset;
+        state.thermoState.refrigerant = ref;
+        pushMsg(
+          state,
+          `Switched walk-in refrigerant to ${ref} (LPC ${limits.cutOut}/${limits.cutIn} psig, HPC ${limits.hpcCutOut} psig)`
+        );
+        recomputeSimulation(state, 0.2, true);
+        return emitSnapshot();
+      }
       if (cmd.refrigerant !== 'NONE') {
         state.thermoState.refrigerant = cmd.refrigerant;
         state.thermoState.factoryChargeOz = cmd.refrigerant === 'R-410A' ? 109 : 104;
@@ -2389,6 +3149,19 @@ function createSimEngineImpl(
 
     case 'TOGGLE_FAULT': {
       const activeAdapter = getWorkerApplianceAdapter(state.ticket.applianceId);
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (cmd.enabled) {
+          state.activeFaultIds.add(cmd.faultId);
+          pushMsg(state, `Injected fault: ${activeAdapter.getFaultLabel(cmd.faultId)}`);
+        } else {
+          state.activeFaultIds.delete(cmd.faultId);
+          pushMsg(state, `Cleared fault: ${activeAdapter.getFaultLabel(cmd.faultId)}`);
+        }
+        applyWalkinFaultMutations(state, w);
+        recomputeSimulation(state, 0.2, true);
+        return emitSnapshot();
+      }
       if (isPitcoState(state)) {
         const f = state.fryer!;
         if (cmd.enabled) {
@@ -2521,6 +3294,20 @@ function createSimEngineImpl(
       break;
 
     case 'TOGGLE_DISCONNECT':
+      if (isWalkinState(state)) {
+        if (cmd.closed && state.lotoInstalled) {
+          pushMsg(state, 'Blocked by personal LOTO padlock! Remove padlock first.');
+        } else {
+          state.elec.disconnectClosed = cmd.closed;
+          pushMsg(
+            state,
+            cmd.closed
+              ? 'Walk-In 208/240V disconnect CLOSED (ON — energized!).'
+              : 'Walk-In 208/240V disconnect pulled OFF.'
+          );
+        }
+        break;
+      }
       if (!state.disconnectDoorOpen) {
         pushMsg(state, 'Open the 60A disconnect door before operating the pull-out block.');
       } else if (cmd.closed && state.lotoInstalled) {
@@ -2532,6 +3319,16 @@ function createSimEngineImpl(
       break;
 
     case 'TOGGLE_LOTO':
+      if (isWalkinState(state)) {
+        if (cmd.installed && state.elec.disconnectClosed) {
+          pushMsg(state, 'Pull 208/240V disconnect OFF before installing LOTO padlock!');
+        } else {
+          state.lotoInstalled = cmd.installed;
+          if (cmd.installed) state.lotoUsedProperly = true;
+          pushMsg(state, cmd.installed ? 'Personal red LOTO padlock installed on walk-in disconnect.' : 'LOTO padlock removed.');
+        }
+        break;
+      }
       if (cmd.installed && !state.disconnectDoorOpen) {
         pushMsg(state, 'Open the 60A disconnect door and pull the block OUT before applying LOTO.');
       } else if (cmd.installed && state.elec.disconnectClosed) {
@@ -2891,6 +3688,25 @@ function createSimEngineImpl(
     case 'REMOVE_MOUNTED_PART': {
       const pp = state.physicalParts[cmd.part];
       if (!pp || pp.mountedState === 'removed') break;
+      if (isWalkinState(state) && isWalkinSwapPartKey(cmd.part)) {
+        if (
+          !checkBareHandSafety(state, {
+            highVoltage: true,
+            touchesCap: false,
+            contextText: `removed ${WALKIN_PART_DISPLAY_NAMES[cmd.part]}`
+          })
+        ) {
+          break;
+        }
+        pp.mountedState = 'removed';
+        pushMsg(
+          state,
+          pp.stagedNew
+            ? `Pulled old ${WALKIN_PART_DISPLAY_NAMES[cmd.part]} to salvage mat — click/drag new part into the glowing socket!`
+            : `Pulled old ${WALKIN_PART_DISPLAY_NAMES[cmd.part]} — order replacement from Tablet [T] → Van Parts.`
+        );
+        break;
+      }
       if (isPitcoState(state) && isPitcoSwapPartKey(cmd.part)) {
         const f = state.fryer!;
         if (!f.doorOpen) {
@@ -3015,6 +3831,75 @@ function createSimEngineImpl(
       pp.mountedState = 'new_installed';
       pp.stagedNew = false;
       state.installedPartIds.push(cmd.part);
+
+      if (isWalkinState(state) && isWalkinSwapPartKey(cmd.part)) {
+        const w = state.walkin!;
+        const clearFault = (fid: string, msg: string) => {
+          if (state.activeFaultIds.has(fid)) {
+            state.activeFaultIds.delete(fid);
+            pushMsg(state, msg);
+            return true;
+          }
+          return false;
+        };
+        let resolved = false;
+        switch (cmd.part) {
+          case 'evap_fan_motor':
+            resolved = clearFault('wic_evap_fan_failed', 'Installed new Evaporator Fan Motor — airflow restored!');
+            break;
+          case 'txv_valve':
+            resolved =
+              clearFault('wic_txv_starved', 'Installed new Sporlan TXV — superheat control restored!') ||
+              clearFault('wic_txv_flooding', 'Installed new Sporlan TXV — floodback resolved!');
+            break;
+          case 'solenoid_valve':
+            resolved =
+              clearFault('wic_solenoid_coil_open', 'Installed new Liquid-Line Solenoid Valve — pump-down active!') ||
+              clearFault('wic_solenoid_leaking', 'Installed new Liquid-Line Solenoid Valve — seat leak fixed!');
+            break;
+          case 'room_thermostat':
+            resolved =
+              clearFault('wic_room_stat_open', 'Installed new Room Thermostat — cooling call restored!') ||
+              clearFault('wic_room_stat_closed', 'Installed new Room Thermostat — setpoint cycle restored!');
+            break;
+          case 'defrost_timer':
+            resolved =
+              clearFault('wic_defrost_clock_dead', 'Installed new Paragon 8145 Defrost Timer — clock motor running!') ||
+              clearFault('wic_defrost_stuck_on', 'Installed new Paragon 8145 Defrost Timer — cooling output restored!');
+            break;
+          case 'walkin_compressor':
+            resolved =
+              clearFault('wic_compressor_locked', 'Installed new Scroll Compressor — pump-down running!') ||
+              clearFault('wic_compressor_open', 'Installed new Scroll Compressor — windings healthy!');
+            w.state.compressorOverloadTripped = false;
+            break;
+          case 'condenser_fan_motor':
+            resolved = clearFault('wic_cond_fan_failed', 'Installed new Condenser Fan Motor — head pressure dropping!');
+            break;
+          case 'walkin_contactor':
+            resolved =
+              clearFault('wic_contactor_pitted', 'Installed new 3-Pole Contactor — clean < 0.1 V pole drop!') ||
+              clearFault('wic_contactor_open', 'Installed new 3-Pole Contactor — poles pulling in!');
+            state.contactorReplaced = true;
+            break;
+          case 'walkin_start_kit':
+            resolved = clearFault('wic_start_kit_failed', 'Installed new Hard-Start Kit (25 µF healthy)!');
+            break;
+          case 'dual_pressure_control':
+            resolved =
+              clearFault('wic_hpc_tripped', 'Installed new Johnson P70 Dual Pressure Control — safeties closed!') ||
+              clearFault('wic_lpc_misadjusted', 'Installed new Dual Pressure Control — LPC calibrated!');
+            w.state.hpcClosed = true;
+            w.state.lpcClosed = true;
+            break;
+        }
+        if (!resolved) {
+          state.wastedParts.push(cmd.part);
+          pushMsg(state, `Installed new ${WALKIN_PART_DISPLAY_NAMES[cmd.part]} (old part was still healthy).`);
+        }
+        applyWalkinFaultMutations(state, w);
+        break;
+      }
 
       if (isPitcoState(state) && isPitcoSwapPartKey(cmd.part)) {
         const f = state.fryer!;
@@ -3145,7 +4030,9 @@ function createSimEngineImpl(
         cmd.blackNode &&
         (isPitcoState(state)
           ? Boolean(state.fryer?.doorOpen)
-          : state.elecPanelRemoved || state.disconnectDoorOpen)
+          : isWalkinState(state)
+            ? Boolean(state.walkin?.doorOpen || state.walkin?.condElecOpen || state.walkin?.evapElecOpen)
+            : state.elecPanelRemoved || state.disconnectDoorOpen)
       ) {
         state.diagnosisInspected = true;
       }
@@ -3263,6 +4150,21 @@ function createSimEngineImpl(
       break;
 
     case 'START_RECOVERY':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (cmd.running && w.lastElec.contactorPulledIn && state.elec.disconnectClosed) {
+          pushMsg(state, 'Pull walk-in disconnect OFF before starting refrigerant recovery!');
+        } else {
+          state.thermoState.manifoldConnected.recoveryRunning = cmd.running;
+          if (cmd.running) {
+            state.usedLoanerRecovery = (state.equippedByCat.recovery ?? 'recovery_loaner') === 'recovery_loaner';
+            w.state.chargeOz = 0;
+            w.faults.lowChargeOz = 0;
+            pushMsg(state, `Recovering ${w.state.refrigerant} to 0 psig with EPA-certified machine...`);
+          }
+        }
+        break;
+      }
       if (cmd.running && state.lastMnaRes.compRunning) {
         pushMsg(state, 'Shut off condenser disconnect before starting refrigerant recovery!');
       } else {
@@ -3275,6 +4177,21 @@ function createSimEngineImpl(
       break;
 
     case 'START_VACUUM':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (w.state.chargeOz > 0.5) {
+          pushMsg(state, 'Recover refrigerant to 0 psig BEFORE starting vacuum pump!');
+        } else {
+          state.thermoState.manifoldConnected.vacuumRunning = cmd.running;
+          state.thermoState.manifoldConnected.vacuumDecayActive = false;
+          if (cmd.running) {
+            w.state.vacuumMicrons = Math.min(w.state.vacuumMicrons, 420);
+            state.thermoState.manifoldConnected.vacuumMicrons = w.state.vacuumMicrons;
+            pushMsg(state, 'Walk-in vacuum pump pulling down below 500 µm...');
+          }
+        }
+        break;
+      }
       if (state.thermoState.chargeOz > 0.5) {
         pushMsg(state, 'Recover refrigerant to 0 psig BEFORE starting vacuum pump!');
       } else {
@@ -3289,10 +4206,39 @@ function createSimEngineImpl(
       state.thermoState.manifoldConnected.vacuumDecayActive = true;
       state.thermoState.manifoldConnected.vacuumDecayStartMicrons = state.thermoState.manifoldConnected.vacuumMicrons;
       state.thermoState.manifoldConnected.vacuumDecayElapsedSec = 0;
+      if (isWalkinState(state)) {
+        state.walkin!.lastVacuumMicrons = state.walkin!.state.vacuumMicrons;
+      }
       pushMsg(state, 'Vacuum isolated — monitoring decay hold (use 4× Time-Lapse to accelerate!).');
       break;
 
     case 'ADD_REFRIGERANT':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        const ref = w.state.refrigerant;
+        if ((ref === 'R-448A' || ref === 'R-449A' || ref === 'R-404A') && !cmd.asLiquid) {
+          state.chargeMethodViolation = true;
+          state.safetyViolations.push(`Vapor-charged zeotropic ${ref} blend`);
+          pushMsg(state, `WARNING: ${ref} MUST be charged as LIQUID to prevent glide fractionation!`);
+        }
+        const added = Math.max(0, Math.min(64, cmd.oz));
+        w.chargeAddedOz += added;
+        if (w.faults.lowChargeOz > 0) {
+          w.faults.lowChargeOz = Math.max(0, w.faults.lowChargeOz - added);
+          if (w.faults.lowChargeOz <= 4) {
+            state.activeFaultIds.delete('wic_low_charge');
+            w.faults.lowChargeOz = 0;
+            pushMsg(state, `Added ${added} oz liquid ${ref} — sight glass clear & low-charge fault resolved!`);
+          } else {
+            pushMsg(state, `Added ${added} oz liquid ${ref} (${w.faults.lowChargeOz.toFixed(0)} oz short of clear glass).`);
+          }
+        } else {
+          w.state.chargeOz = Math.min(w.state.factoryChargeOz + 32, w.state.chargeOz + added);
+          pushMsg(state, `Added ${added} oz ${cmd.asLiquid ? 'LIQUID' : 'VAPOR'} ${ref}.`);
+        }
+        state.refrigerantAddedLbs += added / 16;
+        break;
+      }
       if (state.thermoState.refrigerant === 'R-454B' && !cmd.asLiquid) {
         state.chargeMethodViolation = true;
         state.thermoState.chargeWarning = 'R-454B MUST be charged strictly as LIQUID to prevent blend fractionation!';
@@ -3335,6 +4281,18 @@ function createSimEngineImpl(
 
     case 'APPLY_SOAP_BUBBLES':
       state.diagnosisInspected = true;
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        state.soapAppliedOnPort = true;
+        state.soapBubblesVisible = w.faults.lowChargeOz > 0 || state.activeFaultIds.has('wic_low_charge');
+        pushMsg(
+          state,
+          state.soapBubblesVisible
+            ? 'Big Blu bubbles forming at flare/Schrader fitting!'
+            : 'Zero bubbles — fittings leak-tight.'
+        );
+        break;
+      }
       if (isPitcoState(state)) {
         const f = state.fryer!;
         if (state.physicalParts.gas_valve.mountedState === 'removed') {
@@ -3363,6 +4321,19 @@ function createSimEngineImpl(
       break;
 
     case 'CLEAN_CONDENSER':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        w.condenserCleaned = true;
+        w.state.condCoilDirtyPct = 4;
+        if (state.activeFaultIds.has('wic_dirty_condenser')) {
+          state.activeFaultIds.delete('wic_dirty_condenser');
+          applyWalkinFaultMutations(state, w);
+          pushMsg(state, 'Walk-in rooftop condenser coil washed clean — head pressure dropping!');
+        } else {
+          pushMsg(state, 'Walk-in condenser coil was already clean.');
+        }
+        break;
+      }
       state.condenserCleaned = true;
       if (state.activeFaultIds.has('ac_dirty_condenser')) {
         state.activeFaultIds.delete('ac_dirty_condenser');
@@ -3721,6 +4692,136 @@ function createSimEngineImpl(
       }
       break;
 
+    case 'TOGGLE_WALKIN_DOOR':
+      if (isWalkinState(state)) {
+        state.walkin!.doorOpen = cmd.open;
+        if (cmd.open) state.diagnosisInspected = true;
+        pushMsg(state, cmd.open ? 'Walk-in cooler door swung open.' : 'Walk-in cooler door latched closed.');
+      }
+      break;
+
+    case 'TOGGLE_WALKIN_PANEL':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (cmd.panel === 'evap_guard') w.evapGuardRemoved = cmd.open;
+        else if (cmd.panel === 'evap_elec') w.evapElecOpen = cmd.open;
+        else if (cmd.panel === 'cond_hood') w.condHoodRemoved = cmd.open;
+        else if (cmd.panel === 'cond_elec') w.condElecOpen = cmd.open;
+        else if (cmd.panel === 'timer_cover') w.timerCoverOpen = cmd.open;
+        if (cmd.open) state.diagnosisInspected = true;
+        pushMsg(state, `Walk-in panel ${cmd.panel.replace(/_/g, ' ')} ${cmd.open ? 'opened' : 'closed'}.`);
+      }
+      break;
+
+    case 'SET_WALKIN_SETPOINT':
+      if (isWalkinState(state) && Number.isFinite(cmd.tempF)) {
+        const clamped = Math.max(28, Math.min(48, Math.round(cmd.tempF)));
+        state.walkin!.state.roomStatSetpointF = clamped;
+        pushMsg(state, `Walk-in room thermostat setpoint adjusted to ${clamped}°F.`);
+      }
+      break;
+
+    case 'SET_WALKIN_DEFROST_MODE':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        w.state.defrostActive = cmd.defrostActive;
+        if (!cmd.defrostActive && state.activeFaultIds.has('wic_defrost_stuck_on')) {
+          pushMsg(state, 'Timer cam is jammed in defrost — replace the Paragon 8145 defrost timer.');
+        } else {
+          pushMsg(
+            state,
+            cmd.defrostActive
+              ? 'Forced Paragon 8145 into off-cycle defrost (solenoid de-energized, fans clearing coil).'
+              : 'Returned Paragon 8145 defrost timer to cooling cycle.'
+          );
+        }
+      }
+      break;
+
+    case 'ADJUST_WALKIN_TXV':
+      if (isWalkinState(state) && Number.isFinite(cmd.superheatOffsetF)) {
+        const w = state.walkin!;
+        w.state.txvSuperheatOffsetF = Math.max(-6, Math.min(12, Math.round(cmd.superheatOffsetF * 10) / 10));
+        pushMsg(state, `TXV superheat stem adjusted (offset ${w.state.txvSuperheatOffsetF > 0 ? '+' : ''}${w.state.txvSuperheatOffsetF.toFixed(1)}°F).`);
+      }
+      break;
+
+    case 'ADJUST_WALKIN_PRESSURE_CTRL':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        const out = Math.max(5, Math.min(45, Math.round(cmd.lpcCutOutPsig)));
+        const inn = Math.max(out + 10, Math.min(80, Math.round(cmd.lpcCutInPsig)));
+        w.state.lpcCutOutPsig = out;
+        w.state.lpcCutInPsig = inn;
+        if (state.activeFaultIds.has('wic_lpc_misadjusted')) {
+          const spec = WALKIN_DIAGNOSTIC_THRESHOLDS.lpcHpcPsig[w.state.refrigerant];
+          if (Math.abs(out - spec.cutOut) <= 6 && Math.abs(inn - spec.cutIn) <= 8) {
+            state.activeFaultIds.delete('wic_lpc_misadjusted');
+            applyWalkinFaultMutations(state, w);
+            pushMsg(state, `LPC calibrated to ${out}/${inn} psig (${w.state.refrigerant} spec) — fault cleared!`);
+            break;
+          }
+        }
+        pushMsg(state, `LPC adjusted to cut-out ${out} psig / cut-in ${inn} psig.`);
+      }
+      break;
+
+    case 'RESET_WALKIN_HPC':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        if (w.state.liquidPsig >= w.state.hpcResetPsig && !w.faults.condenserDirty && !w.faults.condFanFailed) {
+          w.state.liquidPsig = w.state.hpcResetPsig - 20;
+        }
+        if (w.state.liquidPsig > w.state.hpcResetPsig) {
+          pushMsg(
+            state,
+            `Cannot reset HPC while head pressure is high (${w.state.liquidPsig.toFixed(0)} > ${w.state.hpcResetPsig} psig) — fix airflow first!`
+          );
+        } else {
+          w.state.hpcClosed = true;
+          state.activeFaultIds.delete('wic_hpc_tripped');
+          applyWalkinFaultMutations(state, w);
+          pushMsg(state, 'Johnson P70 High-Pressure Control manual reset clicked CLOSED!');
+        }
+      }
+      break;
+
+    case 'DEICE_EVAP_COIL':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        w.coilDeiced = true;
+        w.state.evapFrostPct = 4;
+        if (state.activeFaultIds.has('wic_evap_coil_iced')) {
+          state.activeFaultIds.delete('wic_evap_coil_iced');
+          applyWalkinFaultMutations(state, w);
+          pushMsg(state, 'Evaporator coil completely de-iced — fin airflow restored!');
+        } else {
+          pushMsg(state, 'Evaporator coil cleared of light frost.');
+        }
+      }
+      break;
+
+    case 'CLEAN_WALKIN_CONDENSER':
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        w.condenserCleaned = true;
+        w.state.condCoilDirtyPct = 4;
+        if (state.activeFaultIds.has('wic_dirty_condenser')) {
+          state.activeFaultIds.delete('wic_dirty_condenser');
+          applyWalkinFaultMutations(state, w);
+          pushMsg(state, 'Rooftop condenser coil cleaned — head pressure normalized!');
+        } else {
+          pushMsg(state, 'Rooftop condenser coil was already clean.');
+        }
+      }
+      break;
+
+    case 'REPLACE_WALKIN_PART':
+      if (isWalkinState(state) && isWalkinSwapPartKey(cmd.part)) {
+        stageSwappablePart(state, cmd.part);
+      }
+      break;
+
     case 'LOG_RETURN_VISIT': {
       const reqId = state.ticket.requiredSpecialtyToolId;
       if (!reqId) {
@@ -3808,6 +4909,50 @@ function createSimEngineImpl(
         };
         state.pendingInvoice = blockedInvoice;
         return emitSnapshot(blockedInvoice);
+      }
+      if (isWalkinState(state)) {
+        const w = state.walkin!;
+        const leftSet = collectActiveUnstowedTools(state);
+        const manifest: WorkmanshipManifest = {
+          ticketId: state.ticket.ticketId,
+          applianceId: state.ticket.applianceId,
+          fastenersInstalled: 0,
+          fastenersRequired: 0,
+          panelsReinstalled: !w.doorOpen && !w.evapGuardRemoved && !w.evapElecOpen && !w.condHoodRemoved && !w.condElecOpen && !w.timerCoverOpen,
+          lotoStillInstalled: state.lotoInstalled,
+          disconnectClosed: state.elec.disconnectClosed,
+          disconnectDoorClosed: !w.condElecOpen,
+          toolsLeftInUnit: leftSet,
+          jumpersLeftInUnit: [],
+          maxSpadeResistanceOhm: 0.08,
+          capacitorDischargedBeforeTest: true,
+          liveDeadLiveCompleted: state.safetyViolations.length === 0,
+          vacuumMicronsFinal: w.state.vacuumMicrons,
+          vacuumDecayPassed: true,
+          epaLeakLogSubmitted: Boolean(cmd.epaLog),
+          epaLeakLogRequired: state.ticket.epaLeakLogRequired,
+          condenserCleaned: w.condenserCleaned,
+          leakRepaired: !state.activeFaultIds.has('wic_low_charge'),
+          activeFaultIdsRemaining: Array.from(state.activeFaultIds),
+          wastedParts: [...state.wastedParts],
+          safetyViolations: [...state.safetyViolations],
+          elapsedSec: state.elapsedSimSec,
+          refrigerantAddedLbs: state.refrigerantAddedLbs,
+          nitrogenPurgedOnRepair: true,
+          usedLoanerRecovery: false,
+          chargeMethodViolation: state.chargeMethodViolation,
+          uninstalledParts: WALKIN_SWAP_PART_KEYS.filter(
+            (k) => state.physicalParts[k].mountedState === 'removed'
+          ),
+          componentScrewsMissing: 0,
+          miswiredCount: 0,
+          detachedWireCount: 0,
+          beforePhotoTaken: state.beforePhotoTaken,
+          lotoUsedProperly: state.lotoUsedProperly
+        };
+        const invoice = calculateJobInvoice(state.ticket, manifest, cmd.difficulty ?? 'apprentice');
+        state.pendingInvoice = invoice;
+        return emitSnapshot(invoice);
       }
       if (isPitcoState(state)) {
         const f = state.fryer!;

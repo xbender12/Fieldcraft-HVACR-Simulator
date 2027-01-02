@@ -63,6 +63,26 @@ export const REFRIGERANT_PT_SPECS: Record<Exclude<RefrigerantId, 'NONE'>, Refrig
     glideAt40F: 0.9,
     notes: 'Commercial walk-ins & ice makers; >=15 lb triggers 2026 EPA 40 CFR 84.106 leak rules.'
   },
+  'R-448A': {
+    id: 'R-448A',
+    safetyClass: 'A1',
+    gwpAr4: 1387,
+    isBlend: true,
+    bubble: { A: 12.9756, B: -2253.27, C: 265.9 },
+    dew: { A: 13.4811, B: -2490.87, C: 271.7 },
+    glideAt40F: 10.1,
+    notes: 'Solstice N40 medium/low-temp commercial retrofit for R-404A. High glide (~10°F): SH uses Dew, SC uses Bubble, liquid charge ONLY.'
+  },
+  'R-449A': {
+    id: 'R-449A',
+    safetyClass: 'A1',
+    gwpAr4: 1397,
+    isBlend: true,
+    bubble: { A: 13.5015, B: -2569.66, C: 285.15 },
+    dew: { A: 11.912, B: -1671.6, C: 220.0 },
+    glideAt40F: 9.1,
+    notes: 'Opteon XP40 medium/low-temp commercial retrofit for R-404A. High glide (~9°F): SH uses Dew, SC uses Bubble, liquid charge ONLY.'
+  },
   'R-134a': {
     id: 'R-134a',
     safetyClass: 'A1',

@@ -77,6 +77,8 @@ $$P_{\text{psia}}(T_C) = \exp\!\left(A + \frac{B}{T_C + C}\right), \qquad T_C(P_
 | `R-454B` | A2L / 466 | `13.1987, -2267.46, 266.83` | `13.4429, -2408.80, 274.25` | `2.3°F` | Bub `112.0` / Dew `107.0 psig` |
 | `R-32` | A2L / 675 | `13.4470, -2350.54, 270.85` | *(Pure)* | `0.0°F` | `121.0 psig` |
 | `R-404A` | A1 / 3922 | `12.9826, -2286.23, 268.92` | `12.9790, -2273.67, 267.04` | `0.9°F` | Bub `86.9` / Dew `85.4 psig` |
+| `R-448A` | A1 / 1387 | `12.9756, -2253.27, 265.90` | `13.4811, -2490.87, 271.70` | `10.1°F` | 25°F: Bub `64.8` / Dew `50.7 psig` |
+| `R-449A` | A1 / 1397 | `13.5015, -2569.66, 285.15` | `11.9120, -1671.60, 220.00` | `9.1°F` | 25°F: Bub `64.0` / Dew `50.4 psig` |
 | `R-134a` | A1 / 1430 | `12.6436, -2183.50, 245.44` | *(Pure)* | `0.0°F` | `35.0 psig` |
 | `R-290` | A3 / 3 | `12.3068, -2134.72, 264.30` | *(Pure)* | `0.0°F` | `63.9 psig` |
 
@@ -101,6 +103,10 @@ $$P_{\text{psia}}(T_C) = \exp\!\left(A + \frac{B}{T_C + C}\right), \qquad T_C(P_
   - **Career Calendar & Regional Seasonal Climate (`v0.11.0`, `climateProfiles.ts`, `calendar.ts`, `scenarioGenerator.ts`)**: Advances in-game dates (`Jun 15` start, leap-year safe) across Career calls and maps seasons (`spring`/`summer`/`fall`/`winter`) into realistic regional ambient bands (`50–112°F` clamped outdoor AC, `74–104°F` commercial kitchen) fed straight into `stepVaporCycle` and `stepOilVat`. Guided tutorials (`OB-01`–`OB-04`, `FRY-01`–`FRY-03`, `LAB-01`–`LAB-04`) lock deterministic `tutorial_fixed` conditions.
   - **Welded-Thermostat Runaway Cascade**: Oil surpasses **`375°F`** smoke point (`vatOilSmokeLevel` drives instanced smoke puffs), flue stack climbs **`> 900°F`**, and **`450°F` PP10084 manual-reset Hi-Limit** trips open (killing pilot & main gas). Manual reset (`canResetHiLimit`) stays locked until oil cools **`< 405°F`** (`45°F` cooldown differential).
   - Computes 6 real-time FLIR surface temperatures (`vatOilF`, `flueStackF`, `heatTubesF`, `gasValveBodyF`, `pilotAssemblyF`, `hiLimitBulbF`) and supports NFPA 54 non-corrosive soap-bubble union testing (`APPLY_SOAP_BUBBLES`).
+
+### Commercial Medium-Temp Walk-In Cooler Model (`walkinCircuit.ts`, `walkinCoolerModel.ts`, `v0.16.0` Pass 2)
+- **Two-Zone 208/240 VAC Single-Phase Pump-Down MNA (`walkinCircuit.ts`)**: Zone 1 (rooftop condensing unit: `DISC_L1/L2` → `HPC_IN/OUT` → `LPC_IN/OUT` → `CON_COIL_A/B`, 3-pole contactor, compressor + 25 µF start kit, condenser fan) and Zone 2 (indoor box: Paragon 8145 defrost time clock `TIMER_1/N/3/4` → `TSTAT_1/2` → liquid-line solenoid `SOL_1/2`, evap fans `EFAN_1/2`). Supports cold Ω continuity checks, live-Ω meter fuse blow (`> 15 VAC`), pitted contactor pole drop, and `0.2 Ω` lead resistance.
+- **Thermo & Multi-Refrigerant Coupling (`walkinCoolerModel.ts`)**: Supports **`R-404A`**, **`R-448A`** (`~10.1°F` glide), **`R-449A`** (`~9.1°F` glide), and **`R-134a`** with refrigerant-specific Johnson P70 LPC/HPC cut-out/cut-in limits (`WALKIN_DIAGNOSTIC_THRESHOLDS`), liquid-only charge warnings on zeotropic blends, pump-down cycle (`cooling` / `pumping_down` / `pumped_down` / `defrost` / `hpc_lockout` / `off`), off-cycle defrost (`360 min` / `25 min`), sight-glass flashing, filter-drier ΔT (`> 5°F`), FLIR surface temperatures, and 21 fault modes (`WALKIN_COOLER_FAULTS`).
 
 ## 3. 2026 U.S. Regulatory Compliance Rules (`epaCompliance.ts`)
 

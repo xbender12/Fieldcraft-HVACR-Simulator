@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { CameraPresetKey, getApplianceKind, MeterMode, SimSnapshot } from '@hvac/schema';
 import { LadderSchematic } from './LadderSchematic.js';
 import { PitcoLadderSchematic } from './PitcoLadderSchematic.js';
+import { WalkinLadderSchematic } from './WalkinLadderSchematic.js';
 import {
   getActiveObjective,
   getGeneralWrongRangeWarning,
@@ -64,6 +65,7 @@ export function SchematicModal({
   const recommendedMode = obj?.recommendedMeterMode ?? (wrongRange?.includes('600V~') ? 'VAC_600' : null);
   const isAlertLcd = m.fuseBlown || m.isGhostVoltageWarning;
   const isPitco = getApplianceKind(snapshot.applianceId) === 'pitco_sg14';
+  const isWalkin = getApplianceKind(snapshot.applianceId) === 'walkin_cooler';
   const f = snapshot.fryer;
   const isLive = isPitco ? Boolean(f?.pilotLit) : e.disconnectClosed;
   const hermDetached = e.wires.W_HERM_COMPS?.status === 'detached';
@@ -159,7 +161,17 @@ export function SchematicModal({
         <div class="modal-body schematic-modal-body">
           <div class="schematic-layout">
             <div class="schematic-ladder-pane">
-              {isPitco ? (
+              {isWalkin ? (
+                <WalkinLadderSchematic
+                  snapshot={snapshot}
+                  colorblind={colorblind}
+                  tapProbeTarget={tapProbeTarget}
+                  onProbeNode={(nodeId, which) => {
+                    onProbeNode(nodeId, which);
+                  }}
+                  onProbePair={onProbePair}
+                />
+              ) : isPitco ? (
                 <PitcoLadderSchematic
                   snapshot={snapshot}
                   colorblind={colorblind}
@@ -205,7 +217,9 @@ export function SchematicModal({
                 <span class={`mini-meter-pill ${isLive ? 'live' : 'safe'}`}>
                   {isPitco
                     ? (f?.pilotLit ? 'PILOT LIT' : 'PILOT OUT')
-                    : (isLive ? '240V LIVE' : 'DISC OFF')}
+                    : isWalkin
+                      ? (isLive ? '208/240V' : 'DISC OFF')
+                      : (isLive ? '240V LIVE' : 'DISC OFF')}
                 </span>
               </div>
 

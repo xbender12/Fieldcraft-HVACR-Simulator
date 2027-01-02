@@ -7,8 +7,10 @@ import {
 } from '@hvac/schema';
 import { CARRIER_24SCA436_DEF, CARRIER_24SCA536_DEF } from './appliances/carrierSplitAc.js';
 import { PITCO_SG14_DEF } from './appliances/pitcoSg14.js';
+import { WALKIN_COOLER_DEF } from './appliances/walkinCooler.js';
 import { SPLIT_AC_FAULTS } from './faults/splitAcFaults.js';
 import { PITCO_SG14_FAULTS } from './faults/pitcoSg14Faults.js';
+import { WALKIN_COOLER_FAULTS } from './faults/walkinCoolerFaults.js';
 
 export interface AppliancePluginEntry extends AppliancePluginMeta {
   applianceDef: ApplianceDef;
@@ -56,6 +58,32 @@ export const APPLIANCE_PLUGIN_REGISTRY: Record<ApplianceKind, AppliancePluginEnt
     cameraPresets: PITCO_SG14_DEF.cameraPresets,
     applianceDef: PITCO_SG14_DEF,
     faults: PITCO_SG14_FAULTS
+  },
+  walkin_cooler: {
+    kind: 'walkin_cooler',
+    applianceIds: [WALKIN_COOLER_DEF.id],
+    displayName: WALKIN_COOLER_DEF.displayName,
+    schematicType: 'ac_208v_pumpdown',
+    allowedToolCategories: [
+      'bag',
+      'meter',
+      'manifold',
+      'driver',
+      'wrench',
+      'leak_detector',
+      'recovery',
+      'vacuum',
+      'nitrogen',
+      'thermal',
+      'safety'
+    ],
+    supportsManifold: true,
+    supportsRefrigerant: true,
+    supportsOutdoorEnvironment: true,
+    defaultWorkPreset: 'exterior',
+    cameraPresets: WALKIN_COOLER_DEF.cameraPresets,
+    applianceDef: WALKIN_COOLER_DEF,
+    faults: WALKIN_COOLER_FAULTS
   }
 };
 

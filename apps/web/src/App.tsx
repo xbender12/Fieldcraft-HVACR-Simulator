@@ -89,6 +89,7 @@ import {
 } from './storage/careerDb.js';
 import { ServiceTabletModal, SessionPhoto, TabletTab } from './ui/ServiceTabletModal.js';
 import { HotSidePocketCardModal } from './ui/HotSidePocketCardModal.js';
+import { CoolerPocketCardModal } from './ui/CoolerPocketCardModal.js';
 import { SchematicModal } from './ui/SchematicModal.js';
 import { TutorialCoach } from './ui/TutorialCoach.js';
 import { LoadingScreen } from './ui/LoadingScreen.js';
@@ -157,6 +158,7 @@ export function App() {
   selectedSwapPartRef.current = selectedSwapPart;
   const [showSchematic, setShowSchematic] = useState(false);
   const [showHotCard, setShowHotCard] = useState(false);
+  const [showCoolerCard, setShowCoolerCard] = useState(false);
   const [showPropertyMap, setShowPropertyMap] = useState(false);
   const [keypadCode, setKeypadCode] = useState<string | null>(null);
   const [activeLot, setActiveLot] = useState<GeneratedPropertyLot | null>(null);
@@ -169,6 +171,7 @@ export function App() {
     showKeypad: false,
     showSchematic: false,
     showHotCard: false,
+    showCoolerCard: false,
     showTablet: false,
     showSettings: false,
     hasInvoice: false,
@@ -1454,6 +1457,36 @@ export function App() {
             send({ type: 'MANIFOLD_CONNECT', side, connected: !connected, withLhAdapter: true });
           } else if (data.kind === 'fryer_door') {
             send({ type: 'TOGGLE_FRYER_DOOR', open: !(cur.fryer?.doorOpen ?? false) });
+          } else if (data.kind === 'walkin_door') {
+            send({ type: 'TOGGLE_WALKIN_DOOR', open: !(cur.walkin?.doorOpen ?? false) });
+          } else if (data.kind === 'walkin_panel' && typeof data.panelId === 'string') {
+            const p = data.panelId as 'evap_guard' | 'evap_elec' | 'cond_hood' | 'cond_elec' | 'timer_cover';
+            const currentlyOpen =
+              p === 'evap_guard'
+                ? Boolean(cur.walkin?.evapGuardRemoved)
+                : p === 'evap_elec'
+                  ? Boolean(cur.walkin?.evapElecOpen)
+                  : p === 'cond_hood'
+                    ? Boolean(cur.walkin?.condHoodRemoved)
+                    : p === 'cond_elec'
+                      ? Boolean(cur.walkin?.condElecOpen)
+                      : Boolean(cur.walkin?.timerCoverOpen);
+            send({ type: 'TOGGLE_WALKIN_PANEL', panel: p, open: !currentlyOpen });
+          } else if (data.kind === 'walkin_part' && typeof data.partKey === 'string') {
+            const partKey = data.partKey as import('@hvac/schema').WalkinSwapPartKey;
+            const pp = cur.workspace.physicalParts[partKey];
+            if (pp?.mountedState === 'removed') {
+              if (pp.stagedNew) {
+                send({ type: 'INSTALL_STAGED_PART', part: partKey });
+              } else {
+                flashToast('Order a replacement part from Tablet [T] → Van Parts first.');
+              }
+            } else {
+              send({ type: 'REMOVE_MOUNTED_PART', part: partKey });
+            }
+          } else if (data.kind === 'walkin_staged_part' && typeof data.partKey === 'string') {
+            const partKey = data.partKey as import('@hvac/schema').WalkinSwapPartKey;
+            send({ type: 'INSTALL_STAGED_PART', part: partKey });
           } else if (data.kind === 'gas_valve_union') {
             if (getEffectiveActiveToolId(cur) === 'leak_big_blu') {
               send({ type: 'APPLY_SOAP_BUBBLES', target: 'gas_valve_union' });
@@ -1691,13 +1724,14 @@ export function App() {
       setShowTablet(false);
       setShowSchematic(false);
       setShowHotCard(false);
+      setShowCoolerCard(false);
     }
     sceneRef.current?.setSceneMode(screen);
     requestAnimationFrame(() => sceneRef.current?.resize());
   }, [screen]);
 
   useEffect(() => {
-    const anyModal = showSettings || showPatchNotes || showTerritory || showPropertyMap || !!keypadCode || showTablet || showSchematic || showHotCard || !!invoice || !!snapshot?.pendingBlackBox;
+    const anyModal = showSettings || showPatchNotes || showTerritory || showPropertyMap || !!keypadCode || showTablet || showSchematic || showHotCard || showCoolerCard || !!invoice || !!snapshot?.pendingBlackBox;
     if (anyModal) {
       setHoverInfo(null);
     }
@@ -1707,7 +1741,7 @@ export function App() {
       sceneRef.current?.armWorldClickGuard(180);
     }
     prevAnyModalRef.current = anyModal;
-  }, [screen, showSettings, showPatchNotes, showTerritory, showPropertyMap, keypadCode, showTablet, showSchematic, showHotCard, invoice, snapshot?.pendingBlackBox]);
+  }, [screen, showSettings, showPatchNotes, showTerritory, showPropertyMap, keypadCode, showTablet, showSchematic, showHotCard, showCoolerCard, invoice, snapshot?.pendingBlackBox]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1751,6 +1785,9 @@ export function App() {
         } else if (ms.showHotCard) {
           modalCloseEscGuardUntilRef.current = now + 260;
           setShowHotCard(false);
+        } else if (ms.showCoolerCard) {
+          modalCloseEscGuardUntilRef.current = now + 260;
+          setShowCoolerCard(false);
         } else if (ms.showSchematic) {
           modalCloseEscGuardUntilRef.current = now + 260;
           setShowSchematic(false);
@@ -2162,6 +2199,7 @@ export function App() {
   };
 
   const isPitco = snapshot ? getApplianceKind(snapshot.applianceId) === 'pitco_sg14' : false;
+  const isWalkin = snapshot ? getApplianceKind(snapshot.applianceId) === 'walkin_cooler' : false;
   const activePerks = resolveActiveToolPerks(
     profile.ownedToolIds,
     profile.equippedToolsByCategory,
@@ -2220,6 +2258,7 @@ export function App() {
     showKeypad: !!keypadCode,
     showSchematic,
     showHotCard,
+    showCoolerCard,
     showTablet,
     showSettings,
     hasInvoice: !!invoice,
@@ -2665,12 +2704,23 @@ export function App() {
                           Disconnect Leads
                         </button>
                       )}
-                      {(isPitco ? Boolean(snapshot.fryer?.doorOpen) : snapshot.workspace.elecPanelRemoved) && (
+                      {(isWalkin || (isPitco ? Boolean(snapshot.fryer?.doorOpen) : snapshot.workspace.elecPanelRemoved)) && (
                         <button
                           class={showSchematic ? 'active' : ''}
                           onClick={openSchematicModal}
                         >
                           L: Schematic
+                        </button>
+                      )}
+                      {isWalkin && (
+                        <button
+                          type="button"
+                          class={showCoolerCard ? 'active' : ''}
+                          data-testid="cooler-card-toolbar-btn"
+                          title="Open Walk-In Cooler Pocket Reference Card"
+                          onClick={() => setShowCoolerCard((prev) => !prev)}
+                        >
+                          Cooler Card
                         </button>
                       )}
                       {isPitco && (
@@ -3256,6 +3306,15 @@ export function App() {
             equipSoapTool();
           }}
           onClose={() => setShowHotCard(false)}
+        />
+      )}
+
+      {/* COMPACT WALK-IN COOLER POCKET CARD */}
+      {showCoolerCard && snapshot && isWalkin && (
+        <CoolerPocketCardModal
+          walkin={snapshot.walkin}
+          refrigerant={snapshot.refrigerant}
+          onClose={() => setShowCoolerCard(false)}
         />
       )}
 
