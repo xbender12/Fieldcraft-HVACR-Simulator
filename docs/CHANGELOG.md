@@ -26,6 +26,9 @@ All notable changes to FieldCraft 3D are recorded here in reverse chronological 
 - **#11 — Direct Walk Mode `[E]` Door/Panel Toggle & `ResizeObserver` Coalescing (`sceneManager.ts`)**: Handled `walkin_door`, `walkin_panel`, and `fryer_door` directly in `interactAimedOrEnterWork()` before entering Work Mode; coalesced `ResizeObserver` callbacks inside `requestAnimationFrame` to eliminate console loop warnings.
 - **Regression Tests**: Added 20-seed Walk-In clearance assertions in `proceduralLot.test.ts`, pumped-down `coilTempF` check in `walkinCooler.test.ts`, `REPLACE_WALKIN_DRIER` check in `simEngine.test.ts`, and `[L]` schematic + Van Parts assertions in Playwright `Test 33`.
 
+### Changed (UI — Software Inc.-Style Collapsible Patch Notes)
+- **Full 55-Version History & Categorized Accordion (`apps/web/src/data/patchNotes.ts`, `PatchNotesModal.tsx`, `styles.css`)**: Restored all 55 flat reverse-chronological versions (`0.16.0` down to `0.1.0`: 16 major milestones + 39 micro-patches/hotfixes, including `0.15.2`, `0.15.1`, and `0.14.1`) from git history (`ddb2cc3`) and `CHANGELOG.md`. Organized entries into strictly ordered non-empty categories (`New Features`, `Gameplay & Systems`, `Visuals, 3D & Audio`, `UI & Quality of Life`, and `Adjustments & Fixes` always last). Rebuilt `PatchNotesModal` with a `Major Only` filter toggle, dynamic quick-count pills (omitting `0` counts), smooth CSS `grid-template-rows` expansion, newest-expanded default, and independent multi-open rows (`1280×800` & `390×844` zero overflow). Added `apps/web/src/data/patchNotes.test.ts` and updated `biomeWeather.test.ts` and Playwright `Test 30`.
+
 ### Added (Pass 2 — Walk-In Cooler Simulation, Multi-Refrigerant PT, Full Fault Matrix & Physical Swaps)
 
 ### Added

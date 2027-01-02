@@ -5714,14 +5714,36 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     await page.goto('/?debug=1');
     await waitForSimReady(page);
 
-    // 1. Consolidated Patch Notes modal check at 1280x800 & 390x844
+    // 1. Software Inc.-style collapsible Patch Notes modal check at 1280x800 & 390x844
     await page.locator('.menu-version-pill').click();
-    await expect(page.locator('.pn-hero')).toContainText('v0.16.0');
-    const cardCount = await page.locator('.pn-card').count();
-    expect(cardCount).toBeGreaterThanOrEqual(2);
-    await page.getByRole('button', { name: /Show Older Patch Notes/ }).click();
-    const totalCards = (await page.locator('.pn-card').count()) + 1; // +1 hero
-    expect(totalCards).toBeLessThanOrEqual(13);
+    await expect(page.getByTestId('pn-row-toggle-0.16.0')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('pn-row-toggle-0.15.2')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('pn-row-toggle-0.15.0')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('pn-row-toggle-0.14.0')).toHaveAttribute('aria-expanded', 'false');
+
+    // Expand multiple older rows simultaneously without auto-collapsing others
+    await page.getByTestId('pn-row-toggle-0.15.0').click();
+    await page.getByTestId('pn-row-toggle-0.14.0').click();
+    await expect(page.getByTestId('pn-row-toggle-0.16.0')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('pn-row-toggle-0.15.0')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('pn-row-toggle-0.14.0')).toHaveAttribute('aria-expanded', 'true');
+
+    // Major Only filter hides micro-patches and keeps major milestones visible
+    await page.getByTestId('patchnotes-major-only-toggle').click();
+    await expect(page.getByTestId('patchnotes-major-only-toggle')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('pn-row-toggle-0.15.1')).toHaveCount(0);
+    await expect(page.getByTestId('pn-row-toggle-0.13.2')).toHaveCount(0);
+    await expect(page.getByTestId('pn-row-toggle-0.9.23')).toHaveCount(0);
+    await expect(page.getByTestId('pn-row-toggle-0.16.0')).toBeVisible();
+    await expect(page.getByTestId('pn-row-toggle-0.15.0')).toBeVisible();
+    await expect(page.getByTestId('pn-row-toggle-0.14.0')).toBeVisible();
+    await expect(page.getByTestId('pn-row-toggle-0.1.0')).toBeVisible();
+
+    // Toggle Major Only back off -> micro-patches reappear
+    await page.getByTestId('patchnotes-major-only-toggle').click();
+    await expect(page.getByTestId('pn-row-toggle-0.15.1')).toBeVisible();
+    await expect(page.getByTestId('pn-row-toggle-0.13.2')).toBeVisible();
+
     const pnOverflowDesk = await page.evaluate(() => {
       const el = document.querySelector('.pn-body') as HTMLElement | null;
       return el ? el.scrollWidth > el.clientWidth + 2 : false;
@@ -5729,7 +5751,10 @@ test.describe('FieldCraft 3D v0.13.2 — Career Loop & Tool Shop Playtest Fixes'
     expect(pnOverflowDesk).toBe(false);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    const pnOverflowMob = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    const pnOverflowMob = await page.evaluate(() => {
+      const el = document.querySelector('.pn-body') as HTMLElement | null;
+      return document.documentElement.scrollWidth > window.innerWidth + 2 || (el ? el.scrollWidth > el.clientWidth + 2 : false);
+    });
     expect(pnOverflowMob).toBe(false);
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1280, height: 800 });
